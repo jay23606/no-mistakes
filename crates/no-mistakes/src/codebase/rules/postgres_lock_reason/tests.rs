@@ -18,7 +18,12 @@ fn parse_ts_index(source: &str) -> CommentIndex {
                 .iter()
                 .map(|c| (c.span.start, c.span.end))
                 .collect();
-            CommentIndex::for_ts(source, &LockReasonSyntax::collect(source, program), &spans)
+            let syntax = LockReasonSyntax::collect(source, program);
+            let locks = super::comments_index::LockSites {
+                calls: syntax.call_ends.keys().copied().collect(),
+                ..Default::default()
+            };
+            CommentIndex::for_ts(source, &syntax, &spans, &locks)
         },
     )
     .unwrap()
@@ -421,5 +426,35 @@ fn reason_status_merge_and_multi_tag_parsing_cover_all_branches() {
         assert!(
             !comment::reason_message("a.sql", 1, "for-update", status, "lock-reason").is_empty()
         );
+    }
+}
+
+#[test]
+fn standalone_arrows_keep_their_own_lock_reasons() {
+    use ReasonStatus::{Absent, Valid};
+
+    for (file, expected) in [
+        ("locks.ts", &[Valid, Absent, Valid][..]),
+        (
+            "leading.ts",
+            &[
+                Valid, Absent, Valid, Absent, Valid, Valid, Absent, Valid, Absent,
+            ][..],
+        ),
+        (
+            "trailing.ts",
+            &[Absent, Valid, Valid, Valid, Absent, Valid, Absent][..],
+        ),
+    ] {
+        let source = std::fs::read_to_string(fixture("standalone-arrow-scope").join(file)).unwrap();
+        let index = parse_ts_index(&source);
+        let statuses: Vec<_> = source
+            .match_indices("takeLock(id)")
+            .map(|(offset, _)| {
+                let line = source[..offset].lines().count();
+                index.status_for_ts_offset(line, offset as u32)
+            })
+            .collect();
+        assert_eq!(statuses, expected, "{file}");
     }
 }

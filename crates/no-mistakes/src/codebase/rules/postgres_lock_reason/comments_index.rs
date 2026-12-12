@@ -1,3 +1,7 @@
+use crate::codebase::postgres::check_analysis::file::LockReasonSyntax;
+use crate::codebase::ts_source::SourceStore;
+use std::path::Path;
+
 mod lexers;
 mod lookup;
 mod scan;
@@ -22,6 +26,7 @@ pub(super) struct CommentIndex {
     semicolons: Vec<(usize, usize)>,
     line_starts: Vec<usize>,
     source_len: usize,
+    inherited_by: crate::fx::FxHashMap<(usize, usize), Option<u32>>,
     call_ends: crate::fx::FxHashMap<u32, (usize, usize)>,
     function_scope_changes: Vec<(u32, Option<u32>)>,
 }
@@ -46,6 +51,7 @@ impl CommentIndex {
             semicolons: Vec::new(),
             line_starts: Vec::new(),
             source_len: source.len(),
+            inherited_by: Default::default(),
             call_ends: Default::default(),
             function_scope_changes: Vec::new(),
         }
@@ -98,5 +104,35 @@ impl CommentIndex {
         self.function_scope_changes[..end]
             .last()
             .and_then(|&(_, scope)| scope)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LockSites {
+    pub(super) calls: Vec<u32>,
+    pub(super) origins: Vec<(u32, u32)>,
+}
+
+pub(super) struct TsComments<'a> {
+    pub(super) path: &'a Path,
+    pub(super) sources: &'a SourceStore,
+    pub(super) syntax: Option<&'a LockReasonSyntax>,
+    pub(super) marker: &'a str,
+    pub(super) spans: &'a [(u32, u32)],
+    pub(super) locks: LockSites,
+    pub(super) index: Option<CommentIndex>,
+}
+
+impl TsComments<'_> {
+    pub(super) fn get(&mut self) -> Option<&CommentIndex> {
+        if self.index.is_none() {
+            let syntax = self.syntax?;
+            let source = self.sources.read_source_path(self.path).ok()?;
+            self.index = Some(
+                CommentIndex::for_ts(&source, syntax, self.spans, &self.locks)
+                    .with_marker(self.marker),
+            );
+        }
+        self.index.as_ref()
     }
 }

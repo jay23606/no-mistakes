@@ -1,4 +1,4 @@
-use super::CommentIndex;
+use super::{CommentIndex, CommentSpan, LockSites};
 use crate::codebase::postgres::check_analysis::file::LockReasonSyntax;
 
 impl CommentIndex {
@@ -6,6 +6,7 @@ impl CommentIndex {
         source: &str,
         syntax: &LockReasonSyntax,
         spans: &[(u32, u32)],
+        locks: &LockSites,
     ) -> Self {
         let mut index = Self::empty(source);
         index.line_starts = std::iter::once(0)
@@ -21,7 +22,9 @@ impl CommentIndex {
             .iter()
             .map(|(&start, &end)| (start, index.position(end as usize)))
             .collect();
-        index.function_scope_changes.clone_from(&syntax.function_scope_changes);
+        index
+            .function_scope_changes
+            .clone_from(&syntax.function_scope_changes);
 
         let mut before = 0;
         for &(start, end) in spans {
@@ -31,7 +34,87 @@ impl CommentIndex {
             before = end;
         }
         index.mark_ts_code(source, before, source.len());
+        index.index_arrow_parents(syntax, locks);
         index
+    }
+
+    // Index the scopes that can actually reach each comment. A direct call
+    // keeps its own reason. Two different arrows cannot inherit the same one.
+    fn index_arrow_parents(&mut self, syntax: &LockReasonSyntax, locks: &LockSites) {
+        if syntax.arrow_parents.is_empty() {
+            return;
+        }
+        let mut claims = crate::fx::FxHashMap::default();
+        // Process executors first. SQL alternatives can discover additional
+        // comments but must not compete with their own execution.
+        let mut direct = crate::fx::FxHashSet::default();
+        let calls = locks.calls.iter().map(|&offset| (offset, offset));
+        for (execution, offset) in calls.chain(locks.origins.iter().copied()) {
+            let start = self.position(offset as usize);
+            let scope = self.function_scope_at(offset);
+            // Each entry leads to the enclosing scope. Argument callbacks
+            // have no entry, so a declaration reason cannot cross one.
+            let eligible = |c: &CommentSpan| {
+                std::iter::successors(Some(scope), |current| {
+                    current.and_then(|id| syntax.arrow_parents.get(&id).copied())
+                })
+                .any(|ancestor| ancestor == c.function_scope)
+            };
+            let (comments, above) = self.ts_comments(start, offset);
+            let preceding = above.then(|| self.contiguous_above(start.0, eligible));
+            for comment in comments
+                .iter()
+                .filter(|c| eligible(c))
+                .chain(preceding.into_iter().flatten())
+            {
+                let key = (execution, comment.start_line, comment.start_col);
+                if execution == offset {
+                    direct.insert(key);
+                } else if direct.contains(&key) {
+                    continue;
+                }
+                let owner = scope.filter(|_| comment.function_scope != scope);
+                claims
+                    .entry((comment.start_line, comment.start_col))
+                    .and_modify(|current| {
+                        if *current != owner {
+                            *current = None;
+                        }
+                    })
+                    .or_insert(owner);
+            }
+        }
+        self.inherited_by = claims;
+    }
+
+    pub(super) fn ts_comments(&self, start: (usize, usize), offset: u32) -> (&[CommentSpan], bool) {
+        let line = start.0;
+        let end = self.call_ends.get(&offset).copied().unwrap_or(start);
+        let end_line = end.0;
+        let before_call = self.semicolons.partition_point(|&pos| pos < start);
+        let prev_semi = before_call
+            .checked_sub(1)
+            .map(|idx| self.semicolons[idx])
+            .filter(|&(l, _)| l == line);
+        // A semicolon in a callback body cannot end the surrounding call's statement.
+        let after_call = self.semicolons.partition_point(|&pos| pos < end);
+        let next_semi = self
+            .semicolons
+            .get(after_call)
+            .copied()
+            .filter(|&(l, _)| l <= end_line);
+        let after_prev = prev_semi.map_or((1, 1), |(l, c)| (l, c + 1));
+        let trailing_limit = match next_semi {
+            Some((l, c)) if self.last_code_col(l) > c => (l, c),
+            Some((l, _)) => (l, usize::MAX),
+            None => (end_line, usize::MAX),
+        };
+        let first = self
+            .comments
+            .partition_point(|c| (c.end_line, c.end_col) < after_prev.max((line, 1)));
+        let rest = &self.comments[first..];
+        let count = rest.partition_point(|c| (c.start_line, c.start_col) <= trailing_limit);
+        (&rest[..count], prev_semi.is_none())
     }
 
     fn position(&self, offset: usize) -> (usize, usize) {

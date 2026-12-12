@@ -49,6 +49,21 @@ callback body. A reason inside a callback belongs to that callback's scope.
 A same-line reason immediately after a concise arrow's expression also belongs
 to that callback. A reason comment on the next statement applies to that statement.
 
+Sibling arrow functions can run independently. A reason inside one arrow
+covers only that arrow, even when both locks appear on the same line.
+A reason just outside an arrow can also apply when only that arrow has
+a configured lock that can use the comment. This includes a reason above an
+object property or after an array element's comma. A declaration reason
+can reach through curried arrows. Unrelated calls do not compete for it.
+
+Only the second call below needs a reason.
+
+```ts
+const handlers = [
+  () => /* lock-reason: prevents: duplicate claims; writer: retry */ takeLock(1), () => takeLock(2),
+];
+```
+
 A reason comment missing `prevents:`, missing `writer:`, or missing
 both is reported with a diagnostic naming the missing part.
 `no-mistakes: deadlock-safe -- ...` comments explain lock ordering, not why the

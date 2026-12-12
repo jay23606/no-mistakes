@@ -1,7 +1,8 @@
 mod transaction;
 mod variant;
 
-use super::findings::{push_undeclared_executors, unanalyzable_finding, FileOutcome, TsComments};
+use super::comments_index::TsComments;
+use super::findings::{push_undeclared_executors, unanalyzable_finding, FileOutcome};
 use super::options::CompiledOptions;
 use crate::codebase::check_facts::SqlFactContext;
 use crate::codebase::postgres::{EmbeddedSqlCall, EmbeddedSqlKind};
@@ -42,12 +43,18 @@ pub(super) fn collect(
         let (versions, remaining) = statements.split_at(variant_count(call));
         statements = remaining;
         let unresolved = is_unresolved_call(call, versions.is_empty());
+        // Register every configured site before the first comment lookup.
+        let positions = if unresolved {
+            Vec::new()
+        } else {
+            variant::origins::prepare(&mut ctx, call, versions)
+        };
         let effect = transactions.effect(call, versions, unresolved);
-        prepared_calls.push((call, versions, unresolved, effect, span));
+        prepared_calls.push((call, versions, unresolved, effect, span, positions));
     }
     // An executor runs after calls evaluated inside its arguments.
     prepared_calls.sort_by_key(|(call, ..)| call.execution_range.1);
-    for (call, versions, unresolved, effect, span) in prepared_calls {
+    for (call, versions, unresolved, effect, span, positions) in prepared_calls {
         let prior_gaps = ctx.out.unanalyzable.len();
         let inherited = transactions.record(call, effect);
         if unresolved {
@@ -57,8 +64,17 @@ pub(super) fn collect(
                 "executor SQL could not be resolved",
             ));
         } else {
-            for (variant_index, statement) in versions.iter().enumerate() {
-                variant::check_variant(&mut ctx, call, variant_index, statement, inherited);
+            for (variant_index, (statement, positions)) in
+                versions.iter().zip(positions).enumerate()
+            {
+                variant::check_variant(
+                    &mut ctx,
+                    call,
+                    variant_index,
+                    statement,
+                    inherited,
+                    positions,
+                );
             }
         }
         if ctx.out.unanalyzable.len() > prior_gaps {
@@ -67,7 +83,10 @@ pub(super) fn collect(
                 span,
                 call.line,
                 (&options.embedded, false),
-                call.sql_text.iter().chain(call.variants.iter().map(|variant| &variant.sql_text)).map(String::as_str),
+                call.sql_text
+                    .iter()
+                    .chain(call.variants.iter().map(|variant| &variant.sql_text))
+                    .map(String::as_str),
             );
         }
     }
