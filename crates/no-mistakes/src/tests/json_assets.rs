@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod diff;
+mod join;
 mod keys;
 mod selection;
 mod uses;
@@ -26,6 +27,7 @@ struct AssetChange {
     file: PathBuf,
     accessors: HashSet<String>,
     keys: Option<Vec<ChangedKey>>,
+    trace_readers: bool,
 }
 
 impl JsonAssetChanges {
@@ -44,27 +46,68 @@ impl JsonAssetChanges {
         {
             return changes;
         }
+        let mut joins = join::Joins {
+            root,
+            args,
+            collected,
+            sources,
+            revisions,
+            tables: BTreeMap::new(),
+        };
+        let patterns: Vec<_> = policies
+            .iter()
+            .map(|(pattern, policy)| {
+                let matcher = globset::GlobBuilder::new(pattern)
+                    .literal_separator(true)
+                    .build()
+                    .ok()
+                    .map(|glob| glob.compile_matcher());
+                (pattern, matcher, policy)
+            })
+            .collect();
         for path in &collected.files {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
             let relative = relative_slash_path(root, path);
-            let Some(policy) = policies.get(&relative) else {
+            let mut matches = patterns.iter().flat_map(|(source, pattern, policy)| {
+                let primary = (*source == &relative
+                    || pattern
+                        .as_ref()
+                        .is_some_and(|glob| glob.is_match(&relative)))
+                .then_some((*policy, None));
+                let steps = policy
+                    .key_join
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, step)| step.file == relative)
+                    .map(|(index, _)| (*policy, Some(index)));
+                primary.into_iter().chain(steps)
+            });
+            let Some((policy, start)) = matches.next() else {
                 continue;
             };
-            let keys = match diff::asset_keys(args, collected, sources, revisions, path, policy) {
-                Ok(keys) => Some(keys),
+            if matches.any(|other| other != (policy, start)) {
+                changes.warnings.push(fallback_warning(
+                    relative,
+                    "multiple JSON asset policies apply",
+                ));
+                continue;
+            }
+            let (keys, trace_readers) = match joins.keys(path, policy, start) {
+                Ok((keys, trace)) => (Some(keys), trace),
                 Err(error) => {
                     changes
                         .warnings
                         .push(fallback_warning(relative, &format!("{error:#}")));
-                    None
+                    (None, false)
                 }
             };
             changes.assets.push(AssetChange {
                 file: path.clone(),
                 accessors: policy.accessors.iter().cloned().collect(),
                 keys,
+                trace_readers,
             });
         }
         let keys: HashSet<_> = changes
@@ -77,14 +120,14 @@ impl JsonAssetChanges {
         let accessors: HashSet<_> = changes
             .assets
             .iter()
-            .filter(|asset| asset.keys.as_ref().is_some_and(|keys| !keys.is_empty()))
+            .filter(|asset| asset.trace_readers)
             .flat_map(|asset| asset.accessors.iter().cloned())
             .collect();
-        if !keys.is_empty() || !accessors.is_empty() {
+        if changes.assets.iter().any(|asset| asset.trace_readers) {
             let assets = changes
                 .assets
                 .iter()
-                .filter(|asset| asset.keys.as_ref().is_some_and(|keys| !keys.is_empty()))
+                .filter(|asset| asset.trace_readers)
                 .map(|asset| asset.file.clone())
                 .collect();
             changes.uses = Some(Arc::new(JsonKeyUseIndex::new(keys, accessors, assets)));
