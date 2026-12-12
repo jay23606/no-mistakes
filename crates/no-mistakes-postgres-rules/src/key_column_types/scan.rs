@@ -88,7 +88,7 @@ pub fn evaluate(
 pub(super) fn eligible_tables(catalog: &SchemaCatalog) -> impl Iterator<Item = &CatalogTable> {
     catalog.tables().filter(|table| {
         catalog.shape_category_known(&table.name, Category::Columns)
-            && catalog.shape_category_known(&table.name, Category::Constraints)
+            && catalog.shape_non_primary_constraints_known(&table.name)
     })
 }
 
@@ -117,8 +117,13 @@ fn add_key_finding(
     key_kind: KeyKind<'_>,
     findings: &mut Vec<RuleFinding>,
 ) {
+    let covered = match key_kind {
+        KeyKind::Primary(_) => None,
+        KeyKind::Foreign { name, .. } => catalog.covered_key_columns(&table.name, name),
+    };
     let failures = names
         .iter()
+        .filter(|name| !covered.is_some_and(|columns| columns.contains(*name)))
         .filter(|name| catalog.shape_column_type_known(&table.name, name))
         .filter_map(|name| {
             let column = table.columns.iter().find(|column| column.name == *name);

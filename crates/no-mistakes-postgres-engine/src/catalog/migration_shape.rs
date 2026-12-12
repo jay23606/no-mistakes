@@ -23,7 +23,9 @@ pub(super) struct MigrationLocations {
     column_types: BTreeMap<String, BTreeMap<String, column_types::ReplayType>>,
     complete_before_type_gaps: bool,
     pub(super) unobserved_view_moves: bool,
+    pub(super) covered_key_columns: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     known_primary_keys: BTreeSet<String>,
+    known_non_primary_constraints: BTreeSet<String>,
     pub(super) first: Option<SchemaProvenance>,
     pub(super) system_inventory_gaps: BTreeSet<String>,
     ordering_columns: BTreeMap<String, BTreeSet<String>>,
@@ -105,7 +107,7 @@ impl SchemaCatalog {
                 continue;
             }
             let table = format_relation_key(&key.0, &key.1, schema);
-            locations.add_primary_key(&table, &relation.coverage);
+            locations.add_constraint_coverage(&table, &relation.coverage);
             let object = match relation.kind {
                 SchemaRelationKind::Table | SchemaRelationKind::PartitionedTable => {
                     CatalogObjectRef::Table(table.clone())

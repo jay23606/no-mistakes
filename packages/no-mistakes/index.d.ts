@@ -134,6 +134,12 @@ export function fetches(
 export function flow(
   options: WithInvocationOptions<FlowOptions>,
 ): Promise<WithInvocationResult<FlowReport>>;
+/**
+ * Run configured checks, including migration-backed PostgreSQL key type checks.
+ * An unresolved partition primary index preserves local foreign-key findings throughout the subtree.
+ * Key-type checks retain inherited leaf findings for columns no visible ancestor can check.
+ * Migration-backed query checks recognize inherited foreign keys on direct leaf writes.
+ */
 export function check(
   options?: WithInvocationOptions<CheckOptions>,
 ): Promise<WithInvocationResult<CheckReport>>;
