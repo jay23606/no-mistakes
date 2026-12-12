@@ -2,12 +2,12 @@ use super::model::SchemaProvenance;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) mod view_calls;
-
+mod conditional_rename;
 mod functions;
+pub(crate) mod view_calls;
+pub use conditional_rename::ConditionalRename;
 pub(crate) use functions::SchemaFunctionRelations;
 pub use functions::{SchemaFunction, SchemaFunctionArgument, SchemaFunctionKey};
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaEnum {
     pub values: Vec<String>,
@@ -28,6 +28,11 @@ pub struct SchemaView {
     /// Original identity creation, which can precede a replacement definition.
     #[serde(skip)]
     pub(crate) creation_step: Option<usize>,
+    // The original binding still drives replay. Only observed reads can select a rename.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) conditional_renames: BTreeSet<ConditionalRename>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natural_join_columns: Option<BTreeSet<String>>,
     pub definition: String,
     pub dependencies: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

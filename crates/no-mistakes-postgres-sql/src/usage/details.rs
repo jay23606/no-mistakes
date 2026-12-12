@@ -22,7 +22,7 @@ pub(super) fn type_reference(kind: &DataType) -> Option<String> {
     }
 }
 
-pub(super) fn join_reads(table: &TableWithJoins, columns: &mut BTreeSet<String>) {
+pub fn join_reads(table: &TableWithJoins, columns: &mut BTreeSet<String>) {
     if let TableFactor::NestedJoin {
         table_with_joins, ..
     } = &table.relation
@@ -50,7 +50,7 @@ pub(super) fn join_reads(table: &TableWithJoins, columns: &mut BTreeSet<String>)
     }
 }
 
-pub(super) fn join_constraint(operator: &JoinOperator) -> Option<&JoinConstraint> {
+pub(crate) fn join_constraint(operator: &JoinOperator) -> Option<&JoinConstraint> {
     use JoinOperator::*;
     Some(match operator {
         Join(value)
@@ -75,7 +75,7 @@ pub(super) fn join_constraint(operator: &JoinOperator) -> Option<&JoinConstraint
     })
 }
 
-pub(crate) fn qualified_stars(args: &[FunctionArg]) -> impl Iterator<Item = &ObjectName> {
+pub fn qualified_stars(args: &[FunctionArg]) -> impl Iterator<Item = &ObjectName> {
     args.iter().filter_map(|argument| {
         let value = match argument {
             FunctionArg::Named { arg, .. }
