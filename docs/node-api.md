@@ -1525,6 +1525,23 @@ appears as an `invalid-baseline` finding. See the
 `testsPlan({ root, framework: "vitest", changedFiles })` uses the CLI's
 export-level barrel tracing for dependency selection. When a reason follows
 a named re-export, its `path` includes the hop as `file#export`.
+Vitest tracks eager initialization through runtime imports. Changes to
+closed array and object literals or lazily loaded modules
+select the tests that reach those dependencies through the barrel.
+With a unified diff, the planner also retains runtime paths for removed
+initializers and changes to the static runtime dependency sequence.
+Local and workspace loads through `await import()` or `require()` at
+module scope run during initialization. A TypeScript alias to another
+file preserves the workspace entry as a possible runtime path.
+Asset imports, tracked file reads and immediately invoked functions
+also propagate changes through module initialization. An
+instance field does so when the module constructs the class. Tests that
+call an exported factory keep dependencies such as JSON assets imported
+dynamically by instance fields and auto-accessors. TypeScript can
+erase a load when a value re-export becomes type-only, so diffs also
+compare the order of surviving TypeScript imports and runtime re-exports.
+This accounts for transforms that retain or erase empty re-exports.
+An awaited promise callback can load a workspace module during initialization.
 
 ## Test plan fallback policy
 

@@ -1,9 +1,17 @@
 // no-mistakes-disable-file test-correspondence: CLI subprocess test exercises the compiled no-mistakes binary
 use crate::common::{fixture, run, stdout};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn plan(changed: &str) -> Value {
-    let root = fixture("vitest-barrel-by-export");
+    plan_fixture("vitest-barrel-by-export", changed)
+}
+
+fn plan_fixture(name: &str, changed: &str) -> Value {
+    plan_input(name, "--changed-file", changed)
+}
+
+fn plan_input(name: &str, option: &str, input: &str) -> Value {
+    let root = fixture(name);
     let output = run(&[
         "tests",
         "plan",
@@ -12,8 +20,8 @@ fn plan(changed: &str) -> Value {
         root.to_str().unwrap(),
         "--environment",
         "pullRequest",
-        "--changed-file",
-        changed,
+        option,
+        input,
         "--format",
         "json",
     ]);
@@ -96,5 +104,129 @@ fn vitest_traces_initialization_through_star_reexports() {
             "ambient/registered.ts",
             "tests/registered.test.ts"
         ])
+    );
+}
+
+#[test]
+fn vitest_barrel_initialization_keeps_runtime_and_type_paths_distinct() {
+    let fixture = "vitest-barrel-initialization";
+    let cases: &[(&str, &[&str])] = &[
+        // TypeScript resolves the shim while Vitest loads the package entry.
+        (
+            "packages/lamp/boot.ts",
+            &[
+                "tests/active.test.ts",
+                "tests/chained.test.ts",
+                "tests/inline.test.ts",
+                "tests/load.test.ts",
+                "tests/standby.test.ts",
+                "tests/started.test.ts",
+            ],
+        ),
+        (
+            "packages/lamp/install.ts",
+            &["tests/lazy.test.ts", "tests/registered.test.ts"],
+        ),
+        (
+            "packages/lamp/setting.ts",
+            &["tests/lazy.test.ts", "tests/registered.test.ts"],
+        ),
+        (
+            "src/config.json",
+            &["tests/asset.test.ts", "tests/local-loaders.test.ts"],
+        ),
+        (
+            "src/local-boot.ts",
+            &[
+                "tests/immediate.test.ts",
+                "tests/local-await.test.ts",
+                "tests/local-loaders.test.ts",
+                "tests/via-call.test.ts",
+            ],
+        ),
+        (
+            "src/local-required.cjs",
+            &[
+                "tests/invoked.test.ts",
+                "tests/local-loaders.test.ts",
+                "tests/local-require.test.ts",
+                "tests/via-apply.test.ts",
+            ],
+        ),
+        (
+            "src/setting.txt",
+            &["tests/local-loaders.test.ts", "tests/resource.test.ts"],
+        ),
+        ("src/range.json", &["tests/meter.test.ts"]),
+        ("src/scale.json", &["tests/meter.test.ts"]),
+        ("src/swatches.ts", &["tests/swatches.test.ts"]),
+        ("src/shape.ts", &["tests/shape.test.ts"]),
+        (
+            "src/computed.ts",
+            &["tests/curated-label.test.ts", "tests/swatches.test.ts"],
+        ),
+    ];
+    let mut reports = serde_json::Map::new();
+    for (changed, expected) in cases {
+        let plan = plan_fixture(fixture, changed);
+        assert_eq!(
+            plan["groups"][0]["selected"],
+            json!(expected),
+            "{changed}: {plan:#}"
+        );
+        reports.insert((*changed).to_owned(), plan["selected_tests"].clone());
+    }
+    insta::assert_snapshot!(
+        "vitest_barrel_initialization_selected_tests",
+        serde_json::to_string_pretty(&reports).unwrap()
+    );
+}
+
+#[test]
+fn vitest_reaches_instance_initializers_through_factories() {
+    let fixture = "vitest-barrel-initialization";
+    let factory = plan_fixture(fixture, "src/brightness.cjs");
+    assert_eq!(
+        factory["groups"][0]["selected"],
+        json!(["tests/build.test.ts"])
+    );
+}
+
+#[test]
+fn vitest_keeps_removed_initializers_and_narrows_literal_edits() {
+    let name = "vitest-barrel-initialization";
+    let plan = |file: &str| plan_input(name, "--diff", fixture(name).join(file).to_str().unwrap());
+    assert_eq!(
+        plan("tones.diff")["groups"][0]["selected"],
+        json!(["tests/tones.test.ts"])
+    );
+    assert_eq!(
+        plan("elide.diff")["groups"][0]["selected"],
+        json!(["tests/evening.test.ts"])
+    );
+    assert_eq!(
+        plan("order.diff")["groups"][0]["selected"],
+        json!(["tests/order.test.ts"])
+    );
+    assert_eq!(
+        plan("empty-export.diff")["groups"][0]["selected"],
+        json!(["tests/silent.test.ts"])
+    );
+    for ext in ["mjs", "ts"] {
+        assert_eq!(
+            plan(&format!("format-{ext}.diff"))["groups"][0]["selected"],
+            json!([format!("tests/format-{ext}.test.ts")]),
+        );
+    }
+    for patch in ["remove-effect.diff", "remove-reexport.diff"] {
+        assert_eq!(
+            plan(patch)["groups"][0]["selected"],
+            json!(["tests/curated-label.test.ts", "tests/swatches.test.ts"]),
+            "{patch}"
+        );
+    }
+    assert_eq!(
+        plan("literal-edit.diff")["groups"][0]["selected"],
+        json!(["tests/swatches.test.ts"])
     );
 }
