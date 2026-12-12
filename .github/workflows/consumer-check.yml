@@ -139,6 +139,9 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Cache consumer-check workspace artifacts by source
         id: consumer-check-workspace-cache
+        # Historical source refs without extractor cleanup must build without this cache.
+        if: ${{ hashFiles('.github/scripts/linux-cache-discard.mts') != '' }}
+        continue-on-error: true
         timeout-minutes: 3
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -149,7 +152,17 @@ jobs:
             target/consumer-check
             target/.rustc_info.json
             ${{ runner.temp }}/consumer-check-cargo-inputs
+      - name: Discard incomplete consumer-check workspace cache restore
+        # Extraction errors can look like ordinary misses. Trust only a matched key.
+        if: >-
+          ${{ !cancelled() && steps.consumer-check-workspace-cache.outcome != 'skipped' &&
+              (steps.consumer-check-workspace-cache.outcome != 'success' ||
+               !steps.consumer-check-workspace-cache.outputs.cache-matched-key) }}
+        timeout-minutes: 2
+        shell: bash
+        run: node .github/scripts/linux-cache-discard.mts consumer-check
       - name: Restore verified consumer-check compiler input timestamps
+        if: ${{ steps.consumer-check-workspace-cache.outcome == 'success' && steps.consumer-check-workspace-cache.outputs.cache-matched-key }}
         timeout-minutes: 2
         shell: bash
         run: |
@@ -172,13 +185,19 @@ jobs:
         run: cargo build --locked --profile consumer-check -p no-mistakes --bin no-mistakes
       - name: Record verified consumer-check compiler inputs
         id: consumer-check-cache-capture
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.consumer-check-workspace-cache.outputs.cache-hit != 'true' }}
+        if: >-
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+              steps.consumer-check-workspace-cache.outcome == 'success' && steps.consumer-check-workspace-cache.outputs.cache-primary-key &&
+              steps.consumer-check-workspace-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
         run: node .github/scripts/cargo-cache-inputs.mts capture "$GITHUB_WORKSPACE" "$RUNNER_TEMP/consumer-check-cargo-inputs"
       - name: Save verified workspace artifacts
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.consumer-check-workspace-cache.outputs.cache-hit != 'true' && steps.consumer-check-cache-capture.outcome == 'success' }}
+        if: >-
+          ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+              steps.consumer-check-workspace-cache.outcome == 'success' && steps.consumer-check-workspace-cache.outputs.cache-primary-key &&
+              steps.consumer-check-workspace-cache.outputs.cache-hit != 'true' && steps.consumer-check-cache-capture.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

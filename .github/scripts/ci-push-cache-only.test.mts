@@ -94,6 +94,7 @@ const ALLOWED_STEPS = {
     "Install Rust",
     "Cache Linux runtime artifacts",
     "Cache Linux workspace artifacts by source",
+    "Discard incomplete Linux workspace cache restore",
     "Restore verified Linux compiler input timestamps",
     "Build Linux CLI",
     "Build Linux N-API addon",
@@ -405,7 +406,7 @@ test("consumer-check keeps thin-LTO profile parity across rust-cache, workspace 
     restore.uses.match(/^actions\/cache\/restore@([a-f0-9]{40})$/)[1],
     save.uses.match(/^actions\/cache\/save@([a-f0-9]{40})$/)[1],
   );
-  assert.equal(restore.if, undefined, "manual dispatches may also restore workspace cache");
+  assert.equal(restore.if?.includes("github.event_name"), false, "manual dispatches may also restore workspace cache");
   for (const token of [
     "consumer-check-workspace-v1-",
     "steps.rust-toolchain.outputs.cachekey",
