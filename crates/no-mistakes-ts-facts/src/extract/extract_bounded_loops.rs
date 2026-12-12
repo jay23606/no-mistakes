@@ -1,13 +1,13 @@
 impl ImportCollector {
     fn record_chunk_calls(&mut self, statement: &oxc_ast::ast::ForStatement<'_>) {
-        if !self.collect_per_item_calls || self.inside_per_item(statement.span) {
+        if !self.collect_query_chunk_proofs || self.inside_per_item(statement.span) {
             return;
         }
         let Some((counter, array, step)) = chunk_loop(self, statement) else {
             return;
         };
         let mut guards = CursorGuards {
-            chunk_arguments: true,
+            chunk_source: Some((self, array)),
             ..CursorGuards::default()
         };
         guards.visit_statement(&statement.body);
@@ -22,10 +22,7 @@ impl ImportCollector {
             || guards.bindings.contains(counter)
             || self.slice_source_written(&guards, array)
             || guards.bindings.contains(array)
-            || self
-                .chunk_step_member_roots(step)
-                .iter()
-                .any(|root| guards.escaped.contains(root))
+            || self.chunk_parent_escaped(step, &guards.escaped)
             || self.chunk_step_roots(step).iter().any(|root| {
                 guards.bindings.contains(root)
                     || written_roots.contains(root.as_str())
@@ -57,7 +54,7 @@ impl ImportCollector {
     fn chunk_tags_trusted(
         &self,
         body: &Statement<'_>,
-        guards: &CursorGuards,
+        guards: &CursorGuards<'_>,
         written_roots: &FxHashSet<&str>,
     ) -> bool {
         if guards.chunk_tags.is_empty() {

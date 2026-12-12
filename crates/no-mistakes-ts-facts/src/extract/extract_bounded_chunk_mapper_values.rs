@@ -15,6 +15,33 @@ impl MapperReads<'_, '_> {
             );
             return;
         }
+        if let Some(Expression::LogicalExpression(logical)) =
+            value.map(Expression::get_inner_expression)
+        {
+            use oxc_ast::ast::LogicalOperator;
+            let left = crate::syntax_helpers::unwrap_ts_wrappers(&logical.left);
+            let take_right = match logical.operator {
+                LogicalOperator::And => literal_truthiness(left),
+                LogicalOperator::Or => literal_truthiness(left).map(|truthy| !truthy),
+                LogicalOperator::Coalesce => self.scalar_fallback(left).then_some({
+                    matches!(left, Expression::NullLiteral(_) | Expression::Identifier(_))
+                }),
+            };
+            if let Some(right) = take_right {
+                self.record_return(Some(if right { &logical.right } else { left }));
+                return;
+            }
+            // Both operands can supply the result. A scalar fallback is safe
+            // under an element-dependent left operand, as for a conditional.
+            let previous_return = std::mem::take(&mut self.parameter_return);
+            self.record_return(Some(&logical.left));
+            let fallback = self.literal_fallback;
+            self.literal_fallback |= self.parameter_return;
+            self.parameter_return |= previous_return;
+            self.record_return(Some(&logical.right));
+            self.literal_fallback = fallback;
+            return;
+        }
         self.parameter = false;
         if let Some(value) = value {
             self.visit_expression(value);
@@ -24,7 +51,15 @@ impl MapperReads<'_, '_> {
         self.parameter &= !known_literal;
         self.parameter_return |= self.parameter;
         self.supported_returns &=
-            self.parameter || (self.literal_fallback && (known_literal || value.is_some_and(scalar_overwrite)));
+            self.parameter || (self.literal_fallback && (known_literal || value.is_some_and(|value| self.scalar_fallback(value))));
+    }
+
+    fn scalar_fallback(&self, value: &Expression<'_>) -> bool {
+        let value = crate::syntax_helpers::unwrap_ts_wrappers(value);
+        scalar_overwrite(value)
+            || (matches!(value, Expression::Identifier(id) if id.name == "undefined"
+                && !self.spans.contains_key(&id.span.start))
+                && matches!(self.collector.value_expression(value), extract_value_flow::ValueExpression::Undefined))
     }
 
     fn visit_guarded_branches<T>(

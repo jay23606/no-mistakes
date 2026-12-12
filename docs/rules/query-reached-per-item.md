@@ -289,10 +289,38 @@ element or index parameter in the returned value preserves the batch.
 An element-dependent conditional can select distinct literal values, as in
 `chunk.map(row => row.active ? 'active' : 'inactive')`. Identical arms and
 indexed fallbacks such as `rows[i].active` still report.
-A mapper can also capture a local `const` snapshot of the chunk counter, and a
+For a short-circuit return, each possible result must satisfy the mapper proof.
+Only reachable mapper results count. For example, `null ?? id` always returns `id`.
+A guarded scalar literal or the global value `undefined` can serve as a fallback, while `id ?? ids[i]`
+can repeat the same indexed input for every missing element and reports. A
+mapper can also capture a local `const` snapshot of the chunk counter, and a
 mapper-local binding can reuse the batch's name. A write to a literal array index on the input keeps a
 direct slice eligible. Reassigning the input or its slice method removes that
-proof.
+proof. Passing the input array or a known alias to a helper inside the loop
+also removes the proof because the helper can replace the method.
+This includes a possible input selected from a literal such as
+`({primary: ids, backup})[key]` or passed through `...[ids]`. A direct
+spread `...ids` passes only the elements. A mapper parameter named `ids`
+also refers to its own value, so passing that parameter preserves the proof.
+Reading the input or its known alias with `ids.includes(value)` or `ids.join()`, calling a method
+on an element, and mapping a fresh slice inline preserve the batch.
+A local alias and array destructuring alone keep the proof. Passing the
+alias to a helper or storing it in a container loses it.
+Passing `options[key]` or `{ ...options }` to a helper can expose a nested limit such as
+`options.batch.limit` and invalidate the proof. Logging `options[key].limit` only reads the number.
+A literal key such as `profiles["api.example"]` is one property, distinct from `profiles.api.example`.
+Reading `ids[i]` exposes only the element.
+Storing the boolean result of `ids === original` keeps the proof. Inline predicates for `some`, `filter`, `every`,
+`find` and `findIndex` may read the element and index. A callback that can
+access the whole array through its third argument can change the source. Selecting
+an alias from a nested or conditional array can expose the source itself.
+Passing a parent of a nested clamp operand, such as `options.batch` for
+`options.batch.limit`, lets a helper change the step between the slice
+and the increment. Such a loop loses its batch exemption. Reading the scalar
+limit with dot notation or a literal bracket key preserves it.
+A mapper parameter that shadows the limit object has its own properties.
+Calling a custom method on the actual limit object can change the step,
+even if that method shares a name with an array method.
 Passing the slice in an SQL parameter array, a substitution in an imported
 `sql-template-strings` tag or its immutable alias, or a spread tuple such as
 `read(...[chunk])` also counts. A batch length or an independent array-literal

@@ -1,0 +1,39 @@
+effects:
+  postgres:
+    targets:
+      - { module: ./rows.mjs, export: readRows }
+rules:
+  - rule: query-reached-per-item
+    scope: repository
+    options:
+      effects: [postgres]
+  - rule: no-single-enqueue-in-loop
+    scope: repository
+    options:
+      single:
+        - { module: ./handlers.mjs, export: Standard.enqueue }
+        - { module: ./handlers.mjs, export: Queue.enqueue }
+        - { module: ./relative.mjs, export: Queue.enqueue }
+        - module: "."
+          export: submitOne
+        - module: ./relative.mjs
+          export: sendOne
+        - module: ./factory.mjs
+          export: sendParcel
+        - module: parcel-api
+          export: enqueueParcel
+      bulk:
+        - { module: ./handlers.mjs, export: Standard.sendBatch }
+        - { module: ./handlers.mjs, export: Queue.sendBatch }
+        - { module: ./relative.mjs, export: Queue.sendBatch }
+        - module: "."
+          export: submitBatch
+        - module: ./relative.mjs
+          export: sendBatch
+        - module: bulk-api
+          export: scheduleParcel
+        - module: ./bulk.mjs
+          export: scheduleMany
+        - module: ./factory.mjs
+          export: sendBatch
+      singleExportPattern: '^(sendBatch|submitBatch|(Queue|Alias|Separate|Standard)[.]sendBatch)$'

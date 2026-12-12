@@ -83,10 +83,17 @@ impl ImportCollector {
         true
     }
 
-    fn slice_source_written(&self, guards: &CursorGuards, array: &str) -> bool {
-        let origin = self.array_origin(array);
-        let same_array =
-            |root: &str| root == array || (origin.is_some() && self.array_origin(root) == origin);
+    fn same_chunk_source(&self, array: &str, root: &str) -> bool {
+        root == array
+            || self
+                .array_origin(array)
+                .is_some_and(|origin| self.array_origin(root) == Some(origin))
+    }
+
+    fn slice_source_written(&self, guards: &CursorGuards<'_>, array: &str) -> bool {
+        let same_array = |root: &str| {
+            guards.source_aliases.contains(root) || self.same_chunk_source(array, root)
+        };
         guards.writes.keys().any(|target| {
             let (root, property) = target
                 .split_once('.')
@@ -94,6 +101,64 @@ impl ImportCollector {
                     (root, Some(property))
                 });
             !property.is_some_and(array_index_property) && same_array(root)
-        }) || (origin.is_some() && guards.escaped.iter().any(|root| same_array(root)))
+        }) || guards.escaped.iter().any(|root| same_array(root))
+    }
+}
+
+impl CursorGuards<'_> {
+    fn is_source(&self, name: &str) -> bool {
+        self.source_aliases.contains(name)
+            || self
+                .chunk_source
+                .is_some_and(|(collector, source)| collector.same_chunk_source(source, name))
+    }
+
+    fn record_chunk_declaration(&mut self, declaration: &oxc_ast::ast::VariableDeclarator<'_>) {
+        let Some(init) = declaration.init.as_ref().map(Expression::get_inner_expression) else {
+            return;
+        };
+        let Expression::Identifier(id) = init else {
+            // A container can expose the original array through a later property read.
+            if matches!(init, Expression::ObjectExpression(_) | Expression::ArrayExpression(_))
+                || chunk_alternatives(init).is_some()
+            {
+                self.record_escape(init);
+            }
+            return;
+        };
+        if self.is_source(id.name.as_str()) {
+            // Array destructuring takes elements. A local alias still exposes
+            // the original array if it is later passed to a helper or written.
+            if matches!(&declaration.id, BindingPattern::ArrayPattern(_)) {
+                return;
+            }
+            if let Some(name) = binding_identifier_name(&declaration.id) {
+                self.source_aliases.insert(name.to_owned());
+                return;
+            }
+        }
+        self.escaped.insert(id.name.to_string());
+    }
+
+    // Return whether the callback can be walked under its own parameter bindings.
+    fn record_chunk_receiver(
+        &mut self,
+        member: &oxc_ast::ast::MemberExpression<'_>,
+        call: &CallExpression<'_>,
+    ) -> bool {
+        let method = member.static_property_name().and_then(|name| name.as_str());
+        if matches!(member.object().get_inner_expression(), Expression::Identifier(id) if self.is_source(id.name.as_str())) {
+            match method {
+                Some("slice" | "includes" | "join" | "indexOf" | "lastIndexOf" | "at") => return false,
+                Some("some" | "filter" | "every" | "find" | "findIndex" | "map")
+                    if matches!(call.arguments.as_slice(), [arg] if arg.as_expression().is_some_and(bounded_callback_hides_source)) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        self.record_escape(member.object());
+        method == Some("map")
     }
 }

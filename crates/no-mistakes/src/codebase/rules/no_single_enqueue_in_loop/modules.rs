@@ -1,5 +1,7 @@
 use crate::codebase::check_facts::CheckFactMap;
-use crate::codebase::dependencies::graph::{KnownCallTargetRef, ResolvedCallSite};
+use crate::codebase::dependencies::graph::{
+    DepGraph, ImportTarget, KnownCallTargetRef, ResolvedCallSite,
+};
 use crate::codebase::ts_resolver::{
     normalize_path, ImportResolution, ScopedImportResolver, TsConfigCatalog,
     WorkspaceFallbackResolver,
@@ -27,15 +29,31 @@ pub(crate) fn module_catalog<'a>(
     })
 }
 
+type ModuleFiles = BTreeMap<String, BTreeSet<PathBuf>>;
+
+#[derive(Default)]
 pub(in crate::codebase::rules) struct ResolvedModules {
+    pub(in crate::codebase::rules) scopes: BTreeMap<PathBuf, Option<usize>>,
+    pub(in crate::codebase::rules) scoped: BTreeMap<Option<usize>, ModuleFiles>,
     pub(in crate::codebase::rules) files: BTreeMap<String, BTreeSet<PathBuf>>,
 }
 
 impl ResolvedModules {
     pub(super) fn empty() -> Self {
-        Self {
-            files: BTreeMap::new(),
+        Self::default()
+    }
+
+    pub(super) fn local_files(&self, file: &Path, module: &str) -> Option<&BTreeSet<PathBuf>> {
+        let files = self.files(module)?;
+        if files.is_empty() {
+            return None;
         }
+        // A relative selector can name a producer outside the caller's project.
+        if matches!(module, "." | "..") || module.starts_with("./") || module.starts_with("../") {
+            return Some(files);
+        }
+        let scope = self.scopes.get(&normalize_path(file))?;
+        self.scoped.get(scope)?.get(module)
     }
 
     pub(in crate::codebase::rules) fn files(&self, module: &str) -> Option<&BTreeSet<PathBuf>> {
@@ -75,9 +93,7 @@ pub(in crate::codebase::rules) fn resolve_modules(
         None => IndexedWorkspaceMap::default(),
     };
     let fallback = WorkspaceFallbackResolver::new(&resolver, &workspace, &visible);
-    Ok(ResolvedModules {
-        files: resolved_files(&fallback, catalog.catalog, &modules, facts),
-    })
+    Ok(resolved_files(&fallback, catalog.catalog, &modules, facts))
 }
 
 fn resolved_files(
@@ -85,30 +101,31 @@ fn resolved_files(
     catalog: &TsConfigCatalog,
     modules: &BTreeSet<String>,
     facts: &CheckFactMap,
-) -> BTreeMap<String, BTreeSet<PathBuf>> {
+) -> ResolvedModules {
+    let mut result = ResolvedModules::empty();
     let mut seen = BTreeSet::new();
-    let mut importers = Vec::new();
     for file in facts.graph_file_universe() {
         let file = normalize_path(file);
         let Some(dir) = file.parent() else {
             continue;
         };
         let scope = catalog.resolver_scope_index_for(&file);
-        if seen.insert((dir.to_path_buf(), scope)) {
-            importers.push(file);
+        result.scopes.insert(file.clone(), scope);
+        if !seen.insert((dir.to_path_buf(), scope)) {
+            continue;
         }
-    }
-    let mut files = BTreeMap::new();
-    for module in modules {
-        let mut resolved = BTreeSet::new();
-        for importer in &importers {
-            if let Some(path) = resolver.resolve(module, importer) {
-                resolved.insert(normalize_path(&path));
+        let local = result.scoped.entry(scope).or_default();
+        for module in modules {
+            let files = result.files.entry(module.clone()).or_default();
+            let scoped = local.entry(module.clone()).or_default();
+            if let Some(path) = resolver.resolve(module, &file) {
+                let path = normalize_path(&path);
+                files.insert(path.clone());
+                scoped.insert(path);
             }
         }
-        files.insert(module.clone(), resolved);
     }
-    files
+    result
 }
 
 pub(in crate::codebase::rules) fn matches_resolved(
@@ -119,8 +136,52 @@ pub(in crate::codebase::rules) fn matches_resolved(
     if files.is_empty() || site.has_unknown_target() || site.targets().is_empty() {
         return false;
     }
-    site.targets()
-        .all(|candidate| matches_resolved_candidate(files, export, candidate.target))
+    site.targets().all(|candidate| {
+        candidate.node.is_none() && matches_resolved_candidate(files, export, candidate.target)
+    })
+}
+
+// An inherited method's owner can differ from its receiver. Compare both
+// exported receiver bindings without changing the graph's call target.
+pub(super) fn matches_enqueue_export(
+    graph: &DepGraph,
+    caller: &Path,
+    files: &BTreeSet<PathBuf>,
+    export: &str,
+    target: KnownCallTargetRef<'_>,
+    known_callable: bool,
+) -> bool {
+    if !known_callable {
+        return matches_resolved_candidate(files, export, target);
+    }
+    let KnownCallTargetRef::ModuleExport {
+        specifier,
+        export_path,
+        ..
+    } = target
+    else {
+        return false;
+    };
+    let (Some((class, method)), Some((receiver, member))) =
+        (export.rsplit_once('.'), export_path.rsplit_once('.'))
+    else {
+        return false;
+    };
+    let Some(ImportTarget::File(import)) = graph
+        .import_targets
+        .get(caller)
+        .and_then(|m| m.get(specifier))
+    else {
+        return false;
+    };
+    method == member
+        && graph
+            .file_export_binding(import, receiver)
+            .is_some_and(|binding| {
+                files
+                    .iter()
+                    .any(|path| graph.file_export_binding(path, class) == Some(binding))
+            })
 }
 
 pub(in crate::codebase::rules) fn matches_resolved_candidate(
