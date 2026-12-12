@@ -7,7 +7,8 @@ pub(super) fn project(
     members: &[FlowValue],
     alternatives: &[ResolvedCallSite],
     dispatch: &ResolvedCallSite,
-) -> Vec<Vec<ForwardedAssertionSite>> {
+) -> Vec<AssertionMember> {
+    let facts = flow.facts;
     let dispatch_call = flow.indexes.file(flow.facts, &dispatch.file);
     let dispatch_call = dispatch_call
         .as_ref()
@@ -24,16 +25,26 @@ pub(super) fn project(
                 },
             ) = &alternative.target_node
             else {
-                return Vec::new();
+                return AssertionMember::default();
             };
             let Some(invocations) = calls.get(&(file.to_path_buf(), *owner)) else {
-                return Vec::new();
+                return AssertionMember::default();
             };
-            invocations
+            let Some(target) = facts.get_ts_facts(file) else { return AssertionMember::default() };
+            let defaults = invocations.slots.iter()
+                .filter_map(|&slot| {
+                    default_decision(member, dispatch_call, facts.get_ts_facts(&dispatch.file), slot).map(|runs| (slot, runs))
+                })
+                .collect::<Vec<_>>();
+            let projections = invocations.callbacks
                 .iter()
-                .map(|(call, parameter)| {
+                .filter_map(|(call, parameter)| {
+                    let execution = call.callback_execution(target, &defaults);
+                    if execution == Some(false) {
+                        return None;
+                    }
                     let value = match bound_argument(member, parameter.index) {
-                        BoundArgument::Known(file, argument) => flow.value(file, argument),
+                        BoundArgument::Known(file, argument, _) => flow.value(file, argument),
                         BoundArgument::Unknown => FlowValue::Unknown,
                         BoundArgument::Written(position) => {
                             dispatch_argument(flow, dispatch, dispatch_call, position)
@@ -44,15 +55,20 @@ pub(super) fn project(
                     } else {
                         value
                     };
-                    let site = tracking::exact_callback(flow, call, value);
-                    ForwardedAssertionSite {
+                    let site = if execution.is_none() {
+                        unknown_projection(call)
+                    } else {
+                        tracking::exact_callback(flow, call, value)
+                    };
+                    Some(ForwardedAssertionSite {
                         site,
                         table_members: None,
                         failed_sources: std::mem::take(&mut flow.callback_failures),
                         canonical_parameter: None,
-                    }
+                    })
                 })
-                .collect()
+                .collect();
+            AssertionMember { projections, defaults }
         })
         .collect()
 }
@@ -67,4 +83,24 @@ fn dispatch_argument(
         flow.value(&dispatch.file, argument)
     })
     .unwrap_or(FlowValue::Undefined)
+}
+
+fn default_decision(member: &FlowValue, dispatch: Option<&ValueCall>, caller: Option<&TsFileFacts>, slot: usize) -> Option<bool> {
+    let value = match bound_argument(member, slot) {
+        BoundArgument::Known(_, _, true) => return Some(false),
+        BoundArgument::Known(_, value, false) => value,
+        BoundArgument::Unknown => return None,
+        BoundArgument::Written(position) => {
+            let call = dispatch?;
+            if call.spread_at.is_some_and(|spread| position >= spread) {
+                return None;
+            }
+            if invocation_argument::defined_literal(caller, call, position) {
+                return Some(false);
+            }
+            let Some(value) = call.arguments.get(position) else { return Some(true) };
+            value
+        }
+    };
+    sites::selects_default(value)
 }

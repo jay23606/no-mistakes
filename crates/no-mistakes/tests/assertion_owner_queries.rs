@@ -158,7 +158,6 @@ fn assertion_owner_queries_do_not_credit_conditional_parameter_initializers() {
     let root = forwarded_fixture();
     for producer in [
         "explicitInitializerOverride",
-        "omittedInitializer",
         "explicitRestInitializerOverride",
         "explicitComputedInitializerOverride",
         "uninvokedComputedDefault",
@@ -180,6 +179,44 @@ fn assertion_owner_queries_do_not_credit_conditional_parameter_initializers() {
             .any(|node| node["symbol"] == "computedKeyProof"),
         "{report}"
     );
+}
+
+#[test]
+fn assertion_owner_queries_use_the_active_default_and_skip_generator_bodies() {
+    let root = forwarded_fixture();
+    for (producer, expected) in [
+        ("omittedGenerator", true),
+        ("undefinedGenerator", true),
+        ("suppliedGenerator", false),
+        ("unknownGenerator", false),
+        ("nestedArgument", true),
+        ("conditionalArm", false),
+        ("chainedOverride", false),
+        ("chainedOmission", true),
+        ("boundFactory", true),
+        ("boundOmitted", true),
+        ("dispatchedNull", false),
+        ("dispatchedUndefined", true),
+        ("dispatchedSpread", false),
+        ("boundUndefined", true),
+        ("boundSkipped", false),
+        ("boundUncertain", false),
+    ] {
+        let producer = format!("review-regressions.mts#{producer}");
+        let report = dependency_report(&root, &producer, &["assertion-owner"]);
+        let files = report["files"].as_array().unwrap();
+        assert_eq!(
+            files.iter().any(|node| node["symbol"] == "verify"),
+            expected,
+            "{report}"
+        );
+    }
+    let report = dependency_report(
+        &root,
+        "boundaries.mts#omittedInitializer",
+        &["assertion-owner"],
+    );
+    assert_eq!(report["files"][0]["symbol"], "scenario", "{report}");
 }
 
 #[test]
@@ -261,6 +298,7 @@ fn assertion_owner_queries_preserve_unknown_factory_bindings() {
 fn assertion_owner_review_regressions_check_json_snapshot() {
     let root = forwarded_fixture();
     let failure = root.with_file_name("source-failure");
+    let setup = |name: &'static str| (name, failure.clone(), failure.join(format!("{name}.yml")));
     let callback = root.with_file_name("callback");
     crate::check_json_snapshot::assert_saved_fixture_checked(
         "coverage_producer_assertion_owner_review_regressions",
@@ -304,11 +342,17 @@ fn assertion_owner_review_regressions_check_json_snapshot() {
             ("shadowed", callback.clone(), callback.join("shadowed.yml")),
             ("unused", callback.clone(), callback.join("unused.yml")),
             ("slots", callback.clone(), callback.join("slots.yml")),
-            (
-                "initializer-source-failure",
-                failure.clone(),
-                failure.join("initializer-source-failure.yml"),
-            ),
+            setup("forwardedUnknown"),
+            setup("forwardedOmitted"),
+            setup("forwardedSupplied"),
+            setup("boundNumeric"),
+            setup("boundUndefined"),
+            setup("directNumeric"),
+            setup("initializer-supplied"),
+            setup("initializer-omitted"),
+            setup("initializer-explicitUndefined"),
+            setup("initializer-unknown"),
+            setup("initializer-source-failure"),
             (
                 "review-table-proofs",
                 root.clone(),
@@ -320,7 +364,21 @@ fn assertion_owner_review_regressions_check_json_snapshot() {
         &[],
         &mut |document| {
             for case in [
+                "boundNumeric",
+                "directNumeric",
+                "forwardedSupplied",
+                "initializer-supplied",
+            ] {
+                assert_eq!(document[case]["exitCode"], 0);
+            }
+            for case in [
                 "initializer-source-failure",
+                "initializer-omitted",
+                "initializer-explicitUndefined",
+                "initializer-unknown",
+                "boundUndefined",
+                "forwardedUnknown",
+                "forwardedOmitted",
                 "executed",
                 "relayed",
                 "selected",

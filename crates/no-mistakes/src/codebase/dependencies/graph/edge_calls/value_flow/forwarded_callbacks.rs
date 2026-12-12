@@ -9,7 +9,14 @@ mod sites;
 pub(super) use sites::{assertion_execution_site, invoked_parameter, is_generator_target};
 use sites::{record_edges, unknown_projection, value_call};
 
-type ParameterCalls<'a> = FxHashMap<(PathBuf, CallableId), Vec<(&'a ResolvedCallSite, ValueParameter)>>;
+type ParameterCalls<'a> = FxHashMap<(PathBuf, CallableId), ParameterSites<'a>>;
+
+#[derive(Default)]
+struct ParameterSites<'a> {
+    callbacks: Vec<(&'a ResolvedCallSite, ValueParameter)>,
+    // Only slots with an occurrence can change an assertion traversal.
+    slots: std::collections::BTreeSet<usize>,
+}
 
 pub(in super::super::super) fn project_forwarded_callbacks(
     inputs: &GraphEdgeBuildInputs<'_>,
@@ -18,34 +25,7 @@ pub(in super::super::super) fn project_forwarded_callbacks(
     indexes: &CallableResolutionIndexes,
     pass: &mut CallPass,
 ) {
-    let mut parameter_calls: ParameterCalls<'_> = fx_map();
-    for site in &pass.sites {
-        if let Some((parameter, in_body)) = invoked_parameter(site, facts, indexes) {
-            if let Some(owner) = site.caller_id {
-                pass.assertion_sites
-                    .parameter_invocations
-                    .entry(site.file.clone())
-                    .or_default()
-                    .insert(
-                        site.offset,
-                        ForwardedAssertionSite {
-                            site: unknown_projection(site),
-                            table_members: None,
-                            failed_sources: Default::default(),
-                            canonical_parameter: None,
-                        },
-                    );
-                // Parameter initializers execute conditionally. Preserve the
-                // unknown occurrence until the active entry can prove it runs.
-                if in_body {
-                    parameter_calls
-                        .entry((site.file.clone(), owner))
-                        .or_default()
-                        .push((site, parameter));
-                }
-            }
-        }
-    }
+    let parameter_calls = sites::parameter_calls(&pass.sites, &mut pass.assertion_sites, facts, indexes);
     if parameter_calls.is_empty() {
         return;
     }
@@ -85,6 +65,9 @@ pub(in super::super::super) fn project_forwarded_callbacks(
         let Some(calls) = parameter_calls.get(&(file.to_path_buf(), *owner)) else {
             continue;
         };
+        let Some(target_facts) = facts.get_ts_facts(file) else {
+            continue;
+        };
         let Some(index) = indexes.file(facts, &outer.file) else {
             continue;
         };
@@ -101,11 +84,25 @@ pub(in super::super::super) fn project_forwarded_callbacks(
         else {
             continue;
         };
+        // Argument layout is independent of whether this call runs. The
+        // enclosing entry gates traversal into nested initializer calls.
+        let defaults = sites::defaults_for_call(&mut flow, &outer.file, call, &calls.slots);
+        let defaults = if defaults.is_empty() {
+            &[][..]
+        } else {
+            pass.assertion_sites.defaults.entry(outer.file.clone()).or_default()
+                .entry((outer.offset, outer.invocation)).or_default()
+                .entry(outer.source_callee.clone()).or_insert(defaults).as_slice()
+        };
         if !assertion_execution_site(outer, file_facts) {
             continue;
         }
         let table = file_facts.value_flow.for_of.runner_dispatches.get(&outer.offset);
-        for (inner, parameter) in calls {
+        for (inner, parameter) in &calls.callbacks {
+            let execution = inner.callback_execution(target_facts, defaults);
+            if execution == Some(false) {
+                continue;
+            }
             let mut require_all_targets = false;
             let mut canonical_parameter = None;
             let value = flow
@@ -113,7 +110,7 @@ pub(in super::super::super) fn project_forwarded_callbacks(
                     &outer.file,
                     call,
                     parameter.index,
-                    |flow, file, position, expression| {
+                    |flow, file, position, _, expression| {
                         if let Some((_, members)) =
                             table.filter(|(argument, _)| Some(*argument) == position)
                         {
@@ -140,7 +137,10 @@ pub(in super::super::super) fn project_forwarded_callbacks(
             if let (Some(caller), Some(parameter)) = (outer.caller_id, canonical_parameter) {
                 demands.push((outer.file.clone(), caller, parameter));
             }
-            let (site, table_members) = if let (true, FlowValue::Choice(members)) =
+            // Unknown execution retains import prerequisites without a target or edge.
+            let (site, table_members) = if execution.is_none() {
+                (unknown_projection(inner), None)
+            } else if let (true, FlowValue::Choice(members)) =
                 (require_all_targets, &value)
             {
                 let mut site = unknown_projection(inner);

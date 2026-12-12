@@ -96,13 +96,35 @@ canonical graph's syntactic treatment.
 When a helper invokes a forwarded callback, a failed local import on the
 callback’s export path appears in `incomplete` even if the producer also
 asserts directly. This also applies when one helper forwards the callback
-to another. Passing the callback without invoking it does not require that
+to another. For `run(callback, setup = callback())`, an unknown setup
+argument retains the callback’s source requirement without proving execution.
+A known non-undefined setup skips that requirement, including a literal
+supplied through `.bind(null, callback, 1)`. When factory branches agree on
+the bound argument layout, later callbacks stay traceable even if only one
+branch proves a bound slot contains a literal. Passing the callback without invoking it does not require that
 source for this rule.
 
 A configured factory-built assertion keeps its exported name when passed
 as a callback through either a named import or a namespace import. For
 example, `invoke(api.check)` can match the configured export `check` of
 the module imported as `api`.
+
+For `function* prepare(cb, setup = cb()) { yield setup }`, both
+`prepare(verify)` and `prepare(verify, undefined)` run `verify` before the
+iterator advances. Ordinary helpers use the same argument test.
+`prepare(verify, null)` skips the default and its source prerequisites.
+An unknown argument keeps those prerequisites without proving execution.
+A conditional argument inside `cb(flag ? 1 : 2)` still calls `cb`, while
+`flag ? cb() : null` leaves the call uncertain. Generator bodies stay deferred.
+A nested call keeps its own argument choices. For example, if an outer
+default calls `inner(1)`, the first parameter of `inner` skips its default.
+For a bound runner-table member, the preset arguments come before the
+arguments from the dispatcher when selecting a callback default.
+An eager default that calls a runner table must satisfy its member checks.
+A traversal limit that prevents those checks leaves the result uncertain.
+Each rule application stops at its configured assertions. A table behind
+such an assertion creates no obligation for that application, even when
+the traversal budget runs out before reaching the assertion.
 
 For a bounded runner table, an empty selected group has no member obligations and
 does not discard its sibling groups. For an external runner such as `spawnSync`, the rule
