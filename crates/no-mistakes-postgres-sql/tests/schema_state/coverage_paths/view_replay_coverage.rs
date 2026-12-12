@@ -122,3 +122,50 @@ fn view<'a>(state: &'a SchemaState, name: &str) -> &'a SchemaView {
         .as_ref()
         .unwrap()
 }
+
+#[test]
+fn cte_wildcards_freeze_in_source_order_before_later_ddl() {
+    let state = replay("cte-wildcards.sql");
+    let delivery = view(&state, "delivery");
+    assert!(delivery.has_proven_definition(), "{}", delivery.definition);
+    assert!(delivery
+        .definition
+        .contains("SELECT seq, sent FROM public.packets"));
+    assert!(delivery
+        .definition
+        .contains("SELECT number, delivered FROM batch"));
+    assert_eq!(
+        state.relation("public", "delivery").unwrap().columns[0].data_type,
+        "bigint"
+    );
+    assert!(view(&state, "renamed")
+        .definition
+        .contains("SELECT number, delivered FROM batch"));
+    assert_eq!(
+        view(&state, "ambiguous").definition_gap().as_deref(),
+        Some("cannot prove ordered source columns for wildcard batch.*")
+    );
+}
+
+#[test]
+fn wildcard_gaps_identify_the_unavailable_projection() {
+    let state = replay("cte-wildcards.sql");
+    assert!(view(&state, "labeled")
+        .definition
+        .contains("SELECT number FROM batch"));
+    for (name, item) in [
+        ("recursive_batch", "batch.*"),
+        ("combined_batch", "batch.*"),
+        ("excess_names", "batch.*"),
+        ("excess_aliases", "item.*"),
+        ("joined_batch", "p.*"),
+    ] {
+        assert_eq!(
+            view(&state, name).definition_gap(),
+            Some(format!(
+                "cannot prove ordered source columns for wildcard {item}"
+            )),
+            "{name}"
+        );
+    }
+}

@@ -1,0 +1,33 @@
+{
+  "formatVersion": 2,
+  "coverage": "complete",
+  "schema": "public",
+  "tables": {
+    "parcels": {
+      "columns": {
+        "id": { "dataType": "integer", "nullable": true, "ordinalPosition": 1 },
+        "weight": { "dataType": "integer", "nullable": true, "ordinalPosition": 2 }
+      }
+    }
+  },
+  "views": {
+    "ranked": {
+      "definition": " WITH batch AS (\n         SELECT (parcels.id + 1) AS score\n           FROM public.parcels\n          ORDER BY (parcels.id + 1)\n        )\n SELECT score\n   FROM batch;"
+    },
+    "routed": {
+      "definition": " SELECT id AS parcel,\n    weight AS id\n   FROM public.parcels\n  ORDER BY parcels.id;"
+    },
+    "redirected": {
+      "definition": " SELECT id AS parcel,\n    weight AS id\n   FROM public.parcels\n  ORDER BY parcels.id;"
+    },
+    "repeated": {
+      "definition": "WITH batch AS (SELECT weight AS id, weight AS id, id AS parcel FROM public.parcels ORDER BY 3) SELECT parcel FROM batch;"
+    },
+    "same_input": {
+      "definition": "WITH batch AS (SELECT parcels.id, parcels.id, parcels.weight FROM public.parcels ORDER BY parcels.id) SELECT weight FROM batch;"
+    },
+    "same_alias": {
+      "definition": "WITH batch AS (SELECT parcels.weight AS id, parcels.weight AS id, parcels.id AS parcel FROM public.parcels ORDER BY parcels.weight) SELECT parcel FROM batch;"
+    }
+  }
+}
