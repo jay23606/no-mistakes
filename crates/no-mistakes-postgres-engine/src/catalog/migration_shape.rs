@@ -28,6 +28,7 @@ pub(super) struct MigrationLocations {
     known_non_primary_constraints: BTreeSet<String>,
     pub(super) first: Option<SchemaProvenance>,
     pub(super) system_inventory_gaps: BTreeSet<String>,
+    uncertain_comments: BTreeMap<String, BTreeSet<String>>,
     ordering_columns: BTreeMap<String, BTreeSet<String>>,
     /// Tables the ordering snapshot carries rows for; `Some` only when the
     /// projection ran with ordering evidence. Strict resolution treats a
@@ -132,6 +133,9 @@ impl SchemaCatalog {
                     continue;
                 };
                 if !resolved.get(key).is_some_and(|set| set.contains(&category)) {
+                    if category == Category::Columns {
+                        locations.record_uncertain_comments(&table, relation);
+                    }
                     locations
                         .unknown
                         .entry(table.clone())
