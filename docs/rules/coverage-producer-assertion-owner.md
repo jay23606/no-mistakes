@@ -37,7 +37,7 @@ export function produceCoverage() { execute(); }
 function neverCalled() { strictEqual(1, 1); }
 ```
 
-## Explicit callbacks
+## Migrating callbacks and computed members
 
 In the [forwarded callback fixture](../../test-cases/rules/coverage-producer-assertion-owner-forwarded/fixture/boundaries.mts),
 `unownedArgument` passes `unowned` to `runStep`. The helper invokes that callback,
@@ -45,9 +45,14 @@ which only awaits `Promise.resolve()`. An assertion in a different caller's
 callback cannot satisfy this producer. With `unanalyzable: advise`, the check
 still exits with status 1 because the callback is known and has no assertion.
 
-```sh
-no-mistakes check --root test-cases/rules/coverage-producer-assertion-owner-forwarded/fixture --config unowned-argument.yml --format json
-```
+An omitted or explicitly `undefined` callback can select an empty default,
+which also produces a missing-owner error. Creating an object evaluates its
+computed keys but leaves method bodies and parameter defaults unexecuted.
+A dynamic read that may invoke an inline getter remains advisory under
+`advise` because the selected property is unknown.
+
+See the [migration examples](../../plugins/no-mistakes/skills/no-mistakes/references/rules/coverage-producer-assertion-owner.md#migrating-callbacks-and-computed-members)
+for the call paths and fixes.
 
 ## Valid example
 
