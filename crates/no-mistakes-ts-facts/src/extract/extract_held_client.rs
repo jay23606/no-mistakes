@@ -1,18 +1,18 @@
 use super::extract_held_client_closure::record_closure_guards;
 use super::extract_held_client_flow::Flow;
 use super::extract_held_client_flow_exits::Exits;
-use super::extract_held_client_helpers::collect_awaited_calls;
+use super::extract_held_client_helpers::{collect_awaited_calls, suspension_end};
 use super::ImportCollector;
 use crate::extract::CallableId;
 use crate::fx::{FxHashMap, FxHashSet};
 use crate::syntax_helpers::unwrap_ts_wrappers;
 use oxc_ast::ast::{AwaitExpression, BindingPattern, Expression, Statement};
 
-/// Span where `client_name` from `await <pool>.connect()` may still be checked out.
+/// Span where `client_names` from `await <pool>.connect()` may still be checked out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldClientCheckout {
     pub owner: Option<CallableId>,
-    pub client_name: String,
+    pub client_names: Vec<String>,
     pub connect_call_start: u32,
     pub connect_call_end: u32,
     pub hold_start: u32,
@@ -24,16 +24,17 @@ pub struct HeldClientCheckout {
 pub struct HeldClosureGuard {
     pub owner: CallableId,
     pub name: String,
-    /// Every path releases `name` before `.query` / `.connect` on another receiver.
-    pub releases_before_pool: bool,
-    /// Every path releases `name` before `fetch` or another non-pool call.
-    pub releases_before_external: bool,
+    pub last_release: u32,
+    pub after_release: Vec<u32>,
 }
 
 /// Opt-in facts collected for cross-module PostgreSQL held-client analysis.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeldClientFacts {
     pub enabled: bool,
+    pub reassigned: FxHashSet<CallableId>,
+    pub array_receivers: FxHashSet<(u32, u32)>,
+    pub first_suspension: FxHashMap<CallableId, u32>,
     /// Links `(scope, binding_name)` of an immutable binding initialized directly
     /// by `new ...(...)` to `(new_expr.span.start, new_expr.span.end)`.
     pub binding_constructs: FxHashMap<(usize, String), (u32, u32)>,
@@ -87,6 +88,22 @@ impl ImportCollector {
             .push((new_expr.span.start, new_expr.span.end));
     }
 
+    pub(super) fn note_array_receiver(&mut self, call: &oxc_ast::ast::CallExpression<'_>) {
+        let facts = &mut self.value_flow.held_client;
+        if facts.enabled {
+            if let Expression::StaticMemberExpression(member) = unwrap_ts_wrappers(&call.callee) {
+                if matches!(
+                    unwrap_ts_wrappers(&member.object),
+                    Expression::ArrayExpression(_)
+                ) {
+                    facts
+                        .array_receivers
+                        .insert((call.span.start, call.span.end));
+                }
+            }
+        }
+    }
+
     pub(super) fn note_held_client_await(&mut self, await_expr: &AwaitExpression<'_>) {
         if !self.value_flow.held_client.enabled {
             return;
@@ -109,6 +126,12 @@ impl ImportCollector {
         }
         if let Some(owner) = self.current_function_id() {
             if self.held_client_guarded.insert(owner) {
+                if let Some(end) = statements.iter().find_map(suspension_end) {
+                    self.value_flow
+                        .held_client
+                        .first_suspension
+                        .insert(owner, end);
+                }
                 record_closure_guards(
                     statements,
                     owner,
@@ -122,6 +145,7 @@ impl ImportCollector {
             out: &mut self.value_flow.held_client.checkouts,
             seen: &mut self.held_client_covered,
             track_throws: false,
+            replaying_finalizer: false,
             replaying_loop: false,
         }
         .list(statements, &mut Vec::new(), &mut Exits::default());

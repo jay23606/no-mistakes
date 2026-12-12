@@ -1,8 +1,9 @@
 use super::extract_held_client_flow::Flow;
 use super::extract_held_client_hold::{clone_at, reset_at, union_holds, Hold};
-use oxc_ast::ast::{Statement, TryStatement};
+use oxc_ast::ast::{BindingPattern, Statement, TryStatement, VariableDeclarationKind};
+use oxc_span::GetSpan;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Exit {
     Return,
     Throw,
@@ -51,6 +52,57 @@ impl Exits {
 }
 
 impl Flow<'_> {
+    pub(super) fn list(
+        &mut self,
+        statements: &[Statement<'_>],
+        active: &mut Vec<Hold>,
+        exits: &mut Exits,
+    ) -> bool {
+        let mut locals = Vec::new();
+        for stmt in statements {
+            if let Statement::VariableDeclaration(decl) = stmt {
+                if decl.kind != VariableDeclarationKind::Var {
+                    for item in &decl.declarations {
+                        if let BindingPattern::BindingIdentifier(id) = &item.id {
+                            locals.push(id.name.as_str());
+                        }
+                    }
+                }
+            }
+        }
+        if locals.is_empty() {
+            return self.statements(statements, active, exits);
+        }
+
+        // A block binding hides its outer namesake on entry. Only surviving
+        // checkouts regain those outer names on normal and abrupt exits.
+        let mut hidden = Vec::new();
+        for hold in active.iter_mut() {
+            hold.names.retain(|name| {
+                if locals.contains(&name.as_str()) {
+                    hidden.push((hold.connect_call_start, name.clone()));
+                    return false;
+                }
+                true
+            });
+        }
+        let mut paths = Exits::default();
+        let normal = self.statements(statements, active, &mut paths);
+        for hold in active
+            .iter_mut()
+            .chain(paths.0.iter_mut().flat_map(|(_, holds)| holds))
+        {
+            hold.names.retain(|name| !locals.contains(&name.as_str()));
+            for (start, name) in &hidden {
+                if *start == hold.connect_call_start {
+                    hold.names.push(name.clone());
+                }
+            }
+        }
+        exits.append(paths, statements.last().map_or(0, |stmt| stmt.span().end));
+        normal
+    }
+
     pub(super) fn cover_try(
         &mut self,
         stmt: &TryStatement<'_>,
@@ -77,35 +129,49 @@ impl Flow<'_> {
         self.track_throws = track_outer_throws;
         if let Some(finalizer) = &stmt.finalizer {
             let start = finalizer.span.start;
-            let incoming = paths
-                .0
-                .iter()
-                .fold(clone_at(active, start), |all, (_, holds)| {
-                    union_holds(all, clone_at(holds, start), start)
-                });
-            let mut finished = incoming.clone();
-            if self.list(&finalizer.body, &mut finished, exits) {
-                retain_finished(active, &incoming, &finished);
+            // Keep normal and abrupt paths separate. A returning branch can
+            // lose an alias that still identifies the client on fallthrough.
+            // Only the first input can recursively split again. On a replay
+            // join nested inputs conservatively so depth cannot multiply walks.
+            let replay = self.replaying_finalizer;
+            if replay {
+                let joined = paths
+                    .0
+                    .iter()
+                    .fold(clone_at(active, start), |all, (_, holds)| {
+                        union_holds(all, clone_at(holds, start), start)
+                    });
                 for (_, holds) in &mut paths.0 {
-                    retain_finished(holds, &incoming, &finished);
+                    holds.clone_from(&joined);
                 }
-            } else {
-                return false;
+                if normal {
+                    *active = joined;
+                }
             }
+            let mut results = Vec::new();
+            let mut finish = |holds: &mut Vec<Hold>| {
+                let input = reset_at(std::mem::take(holds), start);
+                // Equivalent inputs need only one walk, including nested finally blocks.
+                for (before, after, falls_through) in &results {
+                    if before == &input {
+                        holds.clone_from(after);
+                        return *falls_through;
+                    }
+                }
+                holds.clone_from(&input);
+                self.replaying_finalizer = replay || !results.is_empty();
+                let falls_through = self.list(&finalizer.body, holds, exits);
+                results.push((input, holds.clone(), falls_through));
+                falls_through
+            };
+            if normal {
+                normal = finish(active);
+            }
+            paths.0.retain_mut(|(_, holds)| finish(holds));
+            self.replaying_finalizer = replay;
         }
         exits.append(paths, at);
         *active = reset_at(std::mem::take(active), at);
         normal
     }
-}
-
-fn retain_finished(holds: &mut Vec<Hold>, incoming: &[Hold], finished: &[Hold]) {
-    // A finalizer release removes that checkout from every path. A checkout
-    // created by the finalizer is present whichever path entered it.
-    let had = |list: &[Hold], hold: &Hold| {
-        list.iter()
-            .any(|other| other.connect_call_start == hold.connect_call_start)
-    };
-    holds.retain(|hold| had(finished, hold));
-    holds.extend(finished.iter().filter(|hold| !had(incoming, hold)).cloned());
 }

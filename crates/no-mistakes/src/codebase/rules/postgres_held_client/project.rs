@@ -115,12 +115,16 @@ fn project_file(
         .iter()
         .filter_map(|s| resolve_spec(s))
         .collect();
-    let mut module_callables: FxHashMap<String, u32> = tf
-        .callable_bindings
-        .iter()
-        .filter(|(s, _, _)| *s == 0)
-        .map(|(_, name, id)| (name.clone(), id.0))
-        .collect();
+    let mut module_callables = FxHashMap::default();
+    let mut scoped_callables = FxHashMap::default();
+    for (scope, name, id) in &tf.callable_bindings {
+        let bindings = if *scope == 0 {
+            &mut module_callables
+        } else {
+            scoped_callables.entry(*scope).or_default()
+        };
+        bindings.insert(name.clone(), id.0);
+    }
     if let Some((id, _)) = tf.callable_scope_ids.iter().find(|(_, n)| n == "default") {
         module_callables.entry("default".to_owned()).or_insert(id.0);
     }
@@ -164,6 +168,7 @@ fn project_file(
         imports,
         exports,
         star_reexports,
+        scoped_callables,
         module_callables,
         binding_constructs,
         callable_returns,
@@ -171,7 +176,14 @@ fn project_file(
         closure_guards,
         parameters,
         local_aliases,
+        reassigned: flow.held_client.reassigned.iter().map(|id| id.0).collect(),
         generator_callables: flow.generator_callables.iter().map(|id| id.0).collect(),
+        first_suspension: flow
+            .held_client
+            .first_suspension
+            .iter()
+            .map(|(id, end)| (id.0, *end))
+            .collect(),
         call_sites,
     }
 }

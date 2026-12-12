@@ -35,6 +35,33 @@ until every path has released that client — the rule reports:
 A same-file helper that releases the closed-over client on every path before
 its pool or `fetch` call is not reported. Passing the held pool into a parameter
 the helper queries is still reported.
+A helper can also release a client passed directly as an argument. An argument
+captured earlier with `.bind()` cannot establish that the current checkout was
+released. Calls in release arguments run before the release, including through aliases.
+
+A `finally` block updates aliases separately on normal and returning paths.
+If an awaited release helper fails while evaluating a release argument, the
+caller still holds the checkout in `catch`. In an eager mapper, the first
+nested `await` can suspend execution before later arguments run. For example,
+in `await wrap(await prepare(), pool.query(sql))` the query runs after the
+mapper suspends. A short-circuited `await` may never run, so it cannot
+guarantee that a later query waits for release.
+An awaited `Promise.race` or `Promise.any` can settle before every mapper
+finishes. The rule checks eager work up to the first suspension. It follows
+joined mappers through completion for `Promise.all` and `Promise.allSettled`.
+
+A joined mapper can be an inline function or a named repository function.
+
+Reassigning a variable leaves the original checkout outstanding. For example,
+after `const original = client` and `client = replacement`, a pool query
+still reports until `original.release()`. A direct alias can also release
+the checkout while both names still refer to it.
+
+Inside an awaited helper, a `break` or `continue` can skip the release in a
+`do` loop.
+A local no-op before release is safe too. A call that reaches a configured
+external module or queries the held pool still counts, even through another
+helper.
 
 The hold follows `if`/`else` (a client stays held when any path skips
 `release()`), loops (a `while` that might not run keeps the hold), and

@@ -3,7 +3,7 @@ use super::extract_held_client_flow_exits::{Exit, Exits};
 use super::extract_held_client_helpers::awaited_connect_span;
 use super::extract_held_client_hold::{close_name, extend, flush, Hold};
 use super::extract_held_client_release::ReleaseHelpers;
-use super::extract_held_client_release::{assignment_parts, release_statement_name};
+use super::extract_held_client_release::{assignment_parts, release_statement};
 use crate::extract::CallableId;
 use crate::fx::FxHashSet;
 use oxc_ast::ast::{BindingPattern, Expression, Statement, VariableDeclarationKind};
@@ -14,11 +14,12 @@ pub(super) struct Flow<'a> {
     pub(super) out: &'a mut Vec<HeldClientCheckout>,
     pub(super) seen: &'a mut FxHashSet<usize>,
     pub(super) track_throws: bool,
+    pub(super) replaying_finalizer: bool,
     pub(super) replaying_loop: bool,
 }
 
 impl Flow<'_> {
-    pub(super) fn list(
+    pub(super) fn statements(
         &mut self,
         statements: &[Statement<'_>],
         active: &mut Vec<Hold>,
@@ -27,7 +28,10 @@ impl Flow<'_> {
         self.seen.insert(statements.as_ptr() as usize);
         let helpers = ReleaseHelpers::new(statements);
         for stmt in statements {
-            if let Some(name) = helpers.released_client(stmt) {
+            if let Some((name, may_throw)) = helpers.released_client(stmt) {
+                if may_throw && self.track_throws {
+                    exits.add(Exit::Throw, active, stmt.span().start);
+                }
                 extend(active, stmt.span().end);
                 close_name(active, name, stmt.span().end, self.owner, self.out);
                 continue;
@@ -58,8 +62,18 @@ impl Flow<'_> {
         active: &mut Vec<Hold>,
         exits: &mut Exits,
     ) -> bool {
-        if let Some(name) = release_statement_name(stmt) {
-            close_name(active, name, stmt.span().start, self.owner, self.out);
+        if let Some((name, arguments_may_throw)) = release_statement(stmt) {
+            // Argument evaluation precedes release and can throw with the checkout held.
+            let at = if arguments_may_throw {
+                if self.track_throws {
+                    exits.add(Exit::Throw, active, stmt.span().start);
+                }
+                extend(active, stmt.span().end);
+                stmt.span().end
+            } else {
+                stmt.span().start
+            };
+            close_name(active, name, at, self.owner, self.out);
             return true;
         }
         if self.track_throws && may_throw(stmt) {
@@ -80,7 +94,7 @@ impl Flow<'_> {
                         if let (BindingPattern::BindingIdentifier(ident), Some(init)) =
                             (&declarator.id, &declarator.init)
                         {
-                            take_checkout(active, ident.name.as_str(), init, end);
+                            self.bind(active, ident.name.as_str(), Some(init), end);
                         }
                     }
                 } else {
@@ -90,11 +104,7 @@ impl Flow<'_> {
             Statement::ExpressionStatement(_) => {
                 extend(active, stmt.span().end);
                 if let Some((name, init)) = assignment_parts(stmt) {
-                    flush(active, self.owner, self.out);
-                    active.retain(|hold| hold.name != name);
-                    if let Some(init) = init {
-                        take_checkout(active, name, init, stmt.span().end);
-                    }
+                    self.bind(active, name, init, stmt.span().end);
                 }
             }
             Statement::ReturnStatement(_)
@@ -121,17 +131,37 @@ impl Flow<'_> {
         }
         true
     }
-}
 
-fn take_checkout(active: &mut Vec<Hold>, name: &str, init: &Expression<'_>, start: u32) {
-    if let Some((connect_call_start, connect_call_end)) = awaited_connect_span(init) {
-        active.push(Hold {
-            name: name.to_owned(),
-            connect_call_start,
-            connect_call_end,
-            start,
-            end: start,
-        });
+    fn bind(
+        &mut self,
+        active: &mut Vec<Hold>,
+        name: &str,
+        init: Option<&Expression<'_>>,
+        start: u32,
+    ) {
+        // Rebinding changes which names can release a checkout, never its lifetime.
+        let source = init.map(crate::syntax_helpers::unwrap_ts_wrappers);
+        for hold in active.iter_mut() {
+            let alias = matches!(source, Some(Expression::Identifier(id)) if hold.names.iter().any(|n| n == id.name.as_str()));
+            if alias == hold.names.iter().any(|n| n == name) {
+                continue;
+            }
+            flush(std::slice::from_mut(hold), self.owner, self.out);
+            hold.names.retain(|n| n != name);
+            if alias {
+                hold.names.push(name.to_owned());
+            }
+        }
+        let Some(init) = init else { return };
+        if let Some((connect_call_start, connect_call_end)) = awaited_connect_span(init) {
+            active.push(Hold {
+                names: vec![name.to_owned()],
+                connect_call_start,
+                connect_call_end,
+                start,
+                end: start,
+            });
+        }
     }
 }
 

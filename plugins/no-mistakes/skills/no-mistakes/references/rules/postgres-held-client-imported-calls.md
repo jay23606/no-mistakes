@@ -54,6 +54,32 @@ call whose resolved callee is a repository function when:
     export from an external module, or a method on a receiver constructed or
     imported from an external module.
 
+Reassigning a client variable leaves its checkout open. An intact alias can
+still release it. A same-file helper can release a captured client or one
+passed directly, including through a matching object property. Releasing a
+different local client with the same name does not count. A bound argument
+may have captured an earlier value.
+
+A `finally` block updates aliases separately on normal and returning paths.
+If an awaited release helper fails while evaluating a release argument, the
+caller still holds the checkout in `catch`. In an eager mapper, the first
+nested `await` can suspend execution before later arguments run. For example,
+in `await wrap(await prepare(), pool.query(sql))` the query runs after the
+mapper suspends. A short-circuited `await` may never run, so it cannot
+guarantee that a later query waits for release.
+An awaited `Promise.race` or `Promise.any` can settle before every mapper
+finishes. The rule checks eager work up to the first suspension. It follows
+joined mappers through completion for `Promise.all` and `Promise.allSettled`.
+
+A `break` or `continue` can skip a release in a loop. A `finally` block also
+runs on those exits. Calls in a release argument, a parameter default, or a
+loop condition can run before release, as can calls inside an inline or named
+mapper passed to an eager array method
+or an awaited promise continuation. Creating a lazy iterator or registering
+a timer alone does not execute the callback. An async mapper can suspend
+before the external call. Waiting for its tasks before release can still
+hold the client across that call.
+
 Pool identity tracks `const p = new Pool(...)` bindings where `Pool` comes from
 `pg` or a module listed in `extraModules`, as well as calls to repository pool
 factory functions (including across imports and re-exports) that return
@@ -244,6 +270,10 @@ Unknown option keys, empty `module`/`export`/`extraModules`/`externalModules`/
 `callbackArgument` and `poolArgument` values fail configuration validation.
 
 ## Fix
+
+Keep a reference to the checked-out client until you release it. Move the
+release before any exit that could skip it, or release in a `finally` block
+before doing external work. Evaluate external calls outside the checkout.
 
 Pass the held transaction client (`tx`) into the helper so it runs on the
 already checked-out connection, or move the pool query or external call outside
