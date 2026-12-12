@@ -284,3 +284,86 @@ fn vitest_keeps_project_scope_seeding_for_server_projects_with_routes() {
     assert_eq!(plan["inventory"]["sources"]["projects"], 104);
     assert_eq!(plan["inventory"]["total_files"], 104);
 }
+
+#[test]
+fn imported_projects_keep_the_runner_inventory_during_graph_preparation() {
+    let plan = report_for(
+        "playwright-imported-projects",
+        &[
+            "tests",
+            "plan",
+            "playwright",
+            "--changed-file",
+            "src/path.ts",
+        ],
+    );
+    assert_eq!(
+        plan["selected_tests"][0]["test_file"], "browser/orders.spec.ts",
+        "{plan}"
+    );
+}
+
+#[test]
+fn imported_projects_keep_route_only_dependents_and_test_targets() {
+    let fixture = "playwright-imported-projects";
+    let page = "app/orders/page.tsx";
+    let plan = report_for(
+        fixture,
+        &["tests", "plan", "playwright", "--changed-file", page],
+    );
+    let selected = &plan["selected_tests"][0];
+    assert_eq!(selected["test_file"], "browser/route.spec.ts", "{plan}");
+    assert_eq!(selected["reasons"][0]["via"], json!(["route"]));
+    assert_eq!(selected["targets"][0]["project"], "browser");
+    let graph = report_for(fixture, &["dependents", page]);
+    assert_eq!(
+        graph["files"][0]["path"], "browser/route.spec.ts",
+        "{graph}"
+    );
+    assert_eq!(graph["files"][0]["via"], json!(["route-test"]));
+}
+
+#[test]
+fn imported_projects_keep_direct_imports_for_unresolved_factories() {
+    let plan = report_for(
+        "playwright-factory-arguments",
+        &[
+            "tests",
+            "plan",
+            "playwright",
+            "--changed-file",
+            "src/path.ts",
+        ],
+    );
+    assert_eq!(
+        plan["selected_tests"][0]["test_file"], "browser/orders.spec.ts",
+        "{plan}"
+    );
+}
+
+#[test]
+fn imported_projects_keep_package_aliases_and_project_base_url() {
+    let plan = report_for(
+        "playwright-scoped-projects",
+        &[
+            "tests",
+            "plan",
+            "playwright",
+            "--changed-file",
+            "app/orders/page.tsx",
+        ],
+    );
+    let selected = plan["selected_tests"].as_array().unwrap();
+    assert_eq!(selected.len(), 2, "{plan}");
+    assert_eq!(
+        selected[0]["test_file"], "suite/browser/route.spec.ts",
+        "{plan}"
+    );
+    assert_eq!(
+        selected[1]["test_file"], "suite/inherited/orders.spec.ts",
+        "{plan}"
+    );
+    let targets = selected[1]["targets"].as_array().unwrap();
+    let projects: Vec<_> = targets.iter().map(|target| &target["project"]).collect();
+    assert_eq!(projects, ["defaults", "partial"], "{plan}");
+}

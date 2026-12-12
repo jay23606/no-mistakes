@@ -5,6 +5,22 @@ use crate::playwright::ast;
 use anyhow::Result;
 use oxc_ast::ast::Program;
 use std::path::Path;
+
+#[derive(Debug)]
+pub(crate) struct UnresolvedProjects(std::path::PathBuf);
+
+impl std::fmt::Display for UnresolvedProjects {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: cannot determine Playwright projects. Use an inline array of project objects.",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for UnresolvedProjects {}
+
 pub fn parse(source: &str, config_dir: &Path) -> Result<PlaywrightConfig> {
     parse_from_path(source, Path::new("playwright.config.ts"), config_dir)
 }
@@ -21,7 +37,7 @@ fn parse_program(
     path: &Path,
     config_dir: &Path,
 ) -> Result<PlaywrightConfig> {
-    let (config, failures) = parse_program_partial(program, source, path, config_dir)?;
+    let (config, failures) = parse_program_partial(program, source, path, config_dir, None)?;
     if let Some((_, error)) = failures.into_iter().next() {
         return Err(error);
     }
@@ -34,8 +50,17 @@ pub(super) fn parse_partial(
     path: &Path,
     config_dir: &Path,
 ) -> Result<(PlaywrightConfig, ProjectFailures)> {
+    parse_selection(source, path, config_dir, None)
+}
+
+pub(super) fn parse_selection(
+    source: &str,
+    path: &Path,
+    config_dir: &Path,
+    graph: Option<(&super::GraphProjects<'_>, Option<&str>)>,
+) -> Result<(PlaywrightConfig, ProjectFailures)> {
     ast::with_program(path, source, |program, source| {
-        parse_program_partial(program, source, path, config_dir)
+        parse_program_partial(program, source, path, config_dir, graph)
     })?
 }
 
@@ -44,6 +69,7 @@ fn parse_program_partial(
     source: &str,
     path: &Path,
     config_dir: &Path,
+    graph: Option<(&super::GraphProjects<'_>, Option<&str>)>,
 ) -> Result<(PlaywrightConfig, ProjectFailures)> {
     let bindings = top_level_object_bindings(program);
     let Some(root_object) = default_export_object(program) else {
@@ -71,6 +97,10 @@ fn parse_program_partial(
     let mut projects = Vec::new();
     let mut failures = Vec::new();
     for project_object in project_objects {
+        let Some(project_object) = project_object else {
+            failures.push((None, UnresolvedProjects(path.to_owned()).into()));
+            continue;
+        };
         match parse_options(project_object, source, path, &bindings) {
             Ok(options) => projects.push(merge_project(config_dir, &root_options, Some(options))),
             Err(error) => {
@@ -78,6 +108,29 @@ fn parse_program_partial(
                     .and_then(|value| super::literals::optional_string(value, source));
                 failures.push((name, error));
             }
+        }
+    }
+    if let Some((graph, _)) = graph.filter(|(_, selected)| {
+        selected
+            .zip(root_options.name.as_deref())
+            .is_none_or(|(want, name)| want == name)
+            && failures.iter().any(|(_, e)| e.is::<UnresolvedProjects>())
+    }) {
+        let recovered = graph.resolve(
+            program,
+            root_object,
+            source,
+            path,
+            config_dir,
+            &root_options,
+        )?;
+        failures.retain(|(_, e)| !e.is::<UnresolvedProjects>());
+        // Runner resolution visits the whole list in source order, including
+        // literals. Matching by name and globs would collapse distinct regexes.
+        if !recovered.is_empty() {
+            projects = recovered;
+        } else if projects.is_empty() {
+            projects.push(merge_project(config_dir, &root_options, None));
         }
     }
     Ok((
