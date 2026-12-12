@@ -65,7 +65,12 @@ to use its template's column types. For example, if the template defines
 `sensor_number bigint`, a cast of that column to text on a matching runtime
 table clears the UUID check. The declaration leaves the generated table's
 indexes unobserved. A transformed UUID predicate that needs index evidence
-abstains with `unobserved-expression-index-state`. A join can use a bare
+abstains with `unobserved-runtime-index-inventory`. For example, a declaration
+alone cannot establish whether an index supports `reading_id::text = $1`.
+Strict checks report this missing evidence. A matching migration index on
+the other side of a join can instead leave only its operational state
+unknown. That case retains the expression-index warning.
+A join can use a bare
 probe key only when the lookup value is independent of the probed row.
 A separate mandatory equality in the same `ON` clause can supply that lookup.
 For example, the second equality below can select rows from `b` before the
@@ -80,7 +85,7 @@ LEFT JOIN public.sensor_readings_202602 AS b
 ```
 
 With only a runtime declaration for `b`, the rule abstains with
-`unobserved-expression-index-state`. Removing the second equality, putting
+`unobserved-runtime-index-inventory`. Removing the second equality, putting
 it under `OR`, binding a different alias or key, or reading the whole row
 through `row_to_json(b.*)` leaves the finding on
 `a.reading_id`. A resolved column from an outer query can supply the lookup
