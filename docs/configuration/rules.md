@@ -102,10 +102,12 @@ project-relative components alongside export-kind selections. Use a top-level
 
 [`complexity`](../../plugins/no-mistakes/skills/no-mistakes/references/rules/complexity.md#options-and-defaults) caps per-function McCabe
 cyclomatic complexity for TS/JS (from the shared `oxc` parse) and Rust (`syn`).
-Configure `options.max` (default `15`), ordered per-folder `options.thresholds`
-(`paths` and `max`), optional `options.baselineFile` and inline
-`options.exceptions` ratchets, and `options.countOptionalChaining` (default
-`false`).
+Configure `options.max` (default `15` per function) and optional `options.fileMax`
+(sum of all function scores). Ordered `options.thresholds` use `paths` and
+either or both positive limits. The first match for each limit wins.
+The committed `options.baselineFile` stores `fileTotals` separately from
+function `entries`. Inline `options.exceptions` apply to functions only.
+`options.countOptionalChaining` defaults to `false`.
 
 [`coverage-patch`](../rules/coverage-patch.md) checks the instrumented changed
 lines using a Git base and merged LCOV inputs. By default, `aggregate: diff`

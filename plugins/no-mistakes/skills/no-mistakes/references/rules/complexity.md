@@ -23,9 +23,11 @@ rules:
       - src/**/*.{ts,tsx,js,jsx,rs}
     options:
       max: 4
+      fileMax: 50
       thresholds:
         - paths: ["src/parsers/**"]
           max: 8
+          fileMax: 75
 ```
 
 ## What it catches
@@ -69,10 +71,21 @@ The configuration loader rejects unknown option names before scanning any files.
 
 - `max` (`number`, optional, default: `15`): Default maximum cyclomatic
   complexity allowed per function. Must be a positive integer (`>= 1`).
-- `thresholds` (`Array<{ paths: string[], max: number }>`, optional, default:
-  `[]`): Ordered per-folder overrides. The **first** entry whose repository-relative
-  glob matches a file determines that file's threshold; unmatched files fall
-  back to `options.max`.
+- `fileMax` is a positive integer, off by default. It caps the sum of all
+  function scores in a fully analyzed file. SCC counts tokens, so recalculate
+  limits from McCabe scores before migrating.
+- `thresholds` accepts ordered entries with `paths` and at least one of
+  `max` or `fileMax`. Each limit uses the first matching entry that supplies
+  it, then its global setting. A folder can enable file totals on its own.
+- To grandfather a file, add
+  `{"file":"src/legacy.ts","max":55}` to the optional `fileTotals` array in
+  the version 1 baseline. Function entries and inline exceptions remain
+  separate. With `fileMax: 50`, totals 51–55 pass, 56 fails, and reaching 50
+  flags the entry for removal. File totals apply only where a file limit is
+  active. Start with the three
+  largest contributors. Simplify branching or move a cohesive responsibility
+  into another module. Only `no-mistakes-disable-file complexity` suppresses
+  a file total. Line directives affect individual functions.
 - `baselineFile` (`string`, optional): Repository-relative path to a committed
   JSON baseline file (`version: 1`). Each entry `{ file, symbol, max, reason? }`
   sets a ratchet ceiling for an existing complex function (using `::`-qualified
@@ -216,8 +229,9 @@ which returns a `ComplexityReport` containing `filesAnalyzed`, `functions`
 (`FunctionComplexity[]`), and `unanalyzable` (`ComplexityUnanalyzableFile[]`).
 `filesAnalyzed` counts fully analyzed files. A partially analyzed Rust file can
 contribute completed function scores and one unanalyzable entry per opaque macro.
-Rule configuration types `ComplexityRuleOptions`, `ComplexityFolderThreshold`,
-`ComplexityBaselineEntry`, `ComplexityBaseline`, `ComplexityOptions`,
+Rule configuration types `ComplexityRuleOptions`, `ComplexityThreshold`,
+`ComplexityFolderThreshold`, `ComplexityFileOnlyThreshold`,
+`ComplexityBaselineEntry`, `ComplexityFileTotal`, `ComplexityBaseline`, `ComplexityOptions`,
 `ComplexityReport`, `FunctionComplexity`, and `ComplexityUnanalyzableFile` are
 exported from `no-mistakes`.
 

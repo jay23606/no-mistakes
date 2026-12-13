@@ -89,3 +89,26 @@ export function routeRequest(
 ```
 
 Configuration, options, fix steps, suppression syntax, and effort behavior live in the [skill reference](../../plugins/no-mistakes/skills/no-mistakes/references/rules/complexity.md).
+
+## File totals
+
+A file can accumulate many branches while every function stays small.
+With `max: 4` and `fileMax: 3`, these functions score 2 and 1 and pass at 3.
+
+```ts
+export const magnitude = (x: number) => x < 0 ? -x : x;
+export const identity = (x: number) => x;
+```
+
+As a counterexample, replacing the second function with
+`const clamp = (x: number) => x < 0 ? 0 : x` raises the total to 4. Each
+function still passes. The file finding names the three largest contributors
+or all of them if fewer. Simplify branches or move independent responsibilities
+to another module. Extracting a helper in the same file adds a base point.
+
+The optional total sums existing McCabe scores, including the starting point
+for each nested callable. SCC counts tokens, so its limits need recalibration.
+Only fully analyzed files get totals. With a limit of 40, a version 1 baseline
+`{"version":1,"entries":[],"fileTotals":[{"file":"src/legacy.ts","max":50}]}` allows 50 and rejects 51.
+At 40 or below the entry is stale. Only a file-wide suppression applies to
+the total because it has no single source line.

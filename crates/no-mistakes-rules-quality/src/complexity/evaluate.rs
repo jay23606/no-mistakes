@@ -1,4 +1,5 @@
 use super::options::{CompiledComplexityOptions, RULE_ID};
+use super::total::check_total;
 use no_mistakes_metrics::FunctionComplexity;
 use no_mistakes_rule_kernel::baseline::{BaselineIndex, BaselineSource};
 use no_mistakes_rule_kernel::file_diagnostics::{sorted, AnalysisDiagnostics, Unanalyzable};
@@ -17,6 +18,7 @@ pub struct EvaluateRequest<'a> {
     pub files: &'a [FileComplexityInput],
     pub options: &'a CompiledComplexityOptions,
     pub baseline: &'a BaselineIndex,
+    pub file_totals: Option<&'a BaselineIndex>,
     pub baseline_file: Option<&'a str>,
     pub unanalyzable_policy: Unanalyzable,
     pub custom_message: Option<&'a str>,
@@ -36,6 +38,7 @@ pub fn evaluate(request: EvaluateRequest<'_>) -> AnalysisDiagnostics {
 
     for input in request.files {
         if input.unanalyzable.is_empty() {
+            check_total(&request, input, &mut diagnostics);
             analyzed_files.insert(input.file.as_str());
         }
         for mut unanalyzable in input.unanalyzable.iter().cloned() {
