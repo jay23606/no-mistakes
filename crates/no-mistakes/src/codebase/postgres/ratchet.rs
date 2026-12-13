@@ -12,7 +12,7 @@ mod gaps;
 pub(crate) mod native;
 pub(crate) use native::input_failures;
 mod non_ts;
-pub(crate) use fingerprint::{fingerprints, CallFingerprints};
+pub(crate) use fingerprint::{fingerprints, sql_fingerprint, CallFingerprints};
 
 type Span = (u32, u32);
 
@@ -112,7 +112,7 @@ pub(crate) fn collect(
                 });
                 let exemption = calls
                     .reasons
-                    .get(&site.line)
+                    .get(&span)
                     .cloned()
                     .or_else(|| site.take_rule_exemption());
                 RatchetSqlSite {

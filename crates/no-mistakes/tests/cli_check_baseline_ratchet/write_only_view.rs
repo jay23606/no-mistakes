@@ -29,7 +29,7 @@ fn write_only_baseline_escapes_rendered_text_and_preserves_matching() {
     let pending = &report["baselineRatchet"]["new"][0];
     let original = pending["message"].as_str().unwrap();
     assert!(original.contains("retained##[literal]::name"), "{report}");
-    assert_eq!(pending["fingerprint"], "28cfb2b75acb6e2687c771b1bc6404e7");
+    assert_eq!(pending["fingerprint"], "a3b67fd1d7413c68ce2406bc633393a6");
 
     fs::remove_file(root.path().join("write-only-baseline.json")).unwrap();
     let initialized = invoke(

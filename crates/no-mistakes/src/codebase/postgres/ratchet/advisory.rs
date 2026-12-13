@@ -13,39 +13,20 @@ impl CheckFactMap {
     pub(crate) fn baseline_native_statement(
         &self,
         path: &Path,
-        (line, column): (usize, usize),
+        position: (usize, usize),
     ) -> Option<String> {
-        self.native_statement_at(path, (line, column))
+        self.native_statement_at(path, position)
             .map(|(_, digest)| digest.clone())
     }
 
-    fn native_statement_at(
-        &self,
-        path: &Path,
-        (line, column): (usize, usize),
-    ) -> Option<&(sqlparser::tokenizer::Span, String)> {
-        let native = self.postgres().ratchet_native_files.get(path)?;
-        let point = (line as u64, column as u64).into();
-        let index = native
-            .statements
-            .partition_point(|(span, _)| span.end <= point);
-        let statement = native.statements.get(index)?;
-        (statement.0.start <= point && point < statement.0.end).then_some(statement)
+    pub(crate) fn record_baseline_offset(&self, finding: &RuleFinding, sql: &str) {
+        self.record_baseline_offset_digest(finding, fingerprint::sql_fingerprint(sql));
     }
 
-    pub(crate) fn record_baseline_offset(&self, finding: &RuleFinding, sql: &str) {
+    pub(super) fn record_baseline_offset_digest(&self, finding: &RuleFinding, digest: String) {
         if let (Some(sink), Some(target)) = (&self.baseline_sql_gaps, &finding.target) {
             sink.offsets
                 .entry((finding.file.clone(), finding.line, target.clone()))
-                .or_default()
-                .insert(fingerprint::sql_fingerprint(sql));
-        }
-    }
-
-    pub(crate) fn record_baseline_advisory(&self, verdict: &SqlObligationVerdict, digest: String) {
-        if let Some(sink) = &self.baseline_sql_gaps {
-            sink.advisories
-                .entry(advisory_key(verdict))
                 .or_default()
                 .insert(digest);
         }
@@ -61,7 +42,7 @@ impl CheckFactMap {
             sink.advisory_owners
                 .entry(advisory_key(verdict))
                 .or_default()
-                .insert(owner, digest);
+                .insert((owner, digest));
         }
     }
 
@@ -74,12 +55,7 @@ impl CheckFactMap {
             .as_ref()
             .and_then(|sink| {
                 let owners = sink.advisory_owners.get(&advisory_key(verdict))?;
-                Some(
-                    owners
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect(),
-                )
+                Some(owners.iter().cloned().collect())
             })
             .unwrap_or_default()
     }
@@ -96,6 +72,12 @@ impl CheckFactMap {
         let Some((_, digest)) = self.native_statement_at(path, position) else {
             return;
         };
+        let digest = match finding.target.as_deref() {
+            Some(target) if !target.is_empty() => {
+                crate::check_ratchet::fingerprint([digest.as_str(), target])
+            }
+            _ => digest.clone(),
+        };
         sink.native_findings
             .entry((
                 finding.rule.clone(),
@@ -105,7 +87,7 @@ impl CheckFactMap {
             ))
             .or_default()
             .entry((position.0 as u64, position.1 as u64))
-            .or_insert_with(|| digest.clone());
+            .or_insert(digest);
     }
 }
 
@@ -116,6 +98,8 @@ fn advisory_key(verdict: &SqlObligationVerdict) -> SqlAdvisoryKey {
         verdict.file.clone(),
         verdict.span,
         verdict.subcheck.clone(),
+        verdict.status as u8,
+        verdict.residual_reasons.clone(),
     )
 }
 
@@ -124,16 +108,6 @@ pub(crate) fn advisory_digest(
     facts: &CheckFactMap,
     verdict: &SqlObligationVerdict,
 ) -> Option<String> {
-    if let Some(digest) = facts.baseline_sql_gaps.as_ref().and_then(|sink| {
-        let digests = sink.advisories.get(&advisory_key(verdict))?;
-        Some(if digests.len() == 1 {
-            digests.first()?.clone()
-        } else {
-            crate::check_ratchet::fingerprint(digests.iter())
-        })
-    }) {
-        return Some(digest);
-    }
     let path = root.join(&verdict.file);
     let embedded = facts.embedded_sql(&path, &verdict.profile).ok();
     let call = embedded.and_then(|file| {

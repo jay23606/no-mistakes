@@ -13,7 +13,7 @@ type Span = (u32, u32);
 #[derive(Default)]
 pub(crate) struct CallFingerprints {
     pub(super) calls: BTreeMap<Span, String>,
-    pub(super) reasons: BTreeMap<usize, String>,
+    pub(super) reasons: BTreeMap<Span, String>,
 }
 
 pub(crate) fn fingerprints(
@@ -72,12 +72,29 @@ pub(crate) fn fingerprints(
         .iter()
         .filter(|comment| comment.is_line())
         .filter_map(|comment| {
-            let span = comment.content_span();
-            let reason = reason(source.get(span.start as usize..span.end as usize)?)?;
+            let content = comment.content_span();
+            let reason = reason(source.get(content.start as usize..content.end as usize)?)?;
             let line = lines.partition_point(|offset| *offset <= comment.span.end as usize);
             let start = lines[line - 1];
             let leading = source[start..comment.span.start as usize].trim().is_empty();
-            Some((line + usize::from(leading), reason.to_owned()))
+            let call = if leading {
+                let target_start = *lines.get(line)?;
+                let target_end = lines.get(line + 1).copied().unwrap_or(source.len());
+                spans
+                    .range((target_start as u32, 0)..)
+                    .next()
+                    .copied()
+                    .filter(|span| (span.0 as usize) < target_end)?
+            } else {
+                spans
+                    .range((start as u32, 0)..(comment.span.start, 0))
+                    .copied()
+                    .max_by_key(|s| {
+                        let at = if s.1 <= comment.span.start { s.1 } else { s.0 };
+                        (at, std::cmp::Reverse(s.0))
+                    })?
+            };
+            Some((call, reason.to_owned()))
         })
         .collect();
     let calls = crate::ast::with_cached_tokens(path, program, |tokens| {
@@ -160,7 +177,7 @@ fn canonical_js_token(
     inner.map_or_else(|| text.to_owned(), |inner| format!("{kind:?}:{inner}"))
 }
 
-pub(super) fn sql_fingerprint(sql: &str) -> String {
+pub(crate) fn sql_fingerprint(sql: &str) -> String {
     crate::check_ratchet::fingerprint(
         no_mistakes_postgres_sql::parse::fingerprint_text::from_source(sql, false),
     )
