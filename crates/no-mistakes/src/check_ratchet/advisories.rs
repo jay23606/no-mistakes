@@ -12,6 +12,7 @@ use std::{
 mod coverage;
 mod detail;
 mod duplicate;
+pub(super) mod legacy;
 mod merged;
 mod native;
 pub(super) mod offsets;
@@ -22,40 +23,14 @@ use duplicate::{directive_line_rule, duplicate_identity, duplicate_site, externa
 use source::{line_at, without_line_directive};
 type FindingKey = (String, String, usize, String);
 type FindingMeta = (Option<String>, Option<String>);
+type SqlDigest = (String, Vec<String>);
+type OwnerDigest = (Option<String>, String, Option<Vec<String>>);
 #[derive(Default)]
 pub struct SqlFingerprints(
-    BTreeMap<FindingKey, VecDeque<Option<String>>>,
-    BTreeMap<FindingKey, Vec<(Option<String>, String)>>,
+    BTreeMap<FindingKey, VecDeque<Option<SqlDigest>>>,
+    BTreeMap<FindingKey, Vec<OwnerDigest>>,
     BTreeMap<FindingKey, VecDeque<FindingMeta>>,
 );
-
-impl SqlFingerprints {
-    fn take(
-        &mut self,
-        root: &Path,
-        facts: &CheckFactMap,
-        (rule, file, line, message): (&str, &str, usize, &str),
-        (target, import): (Option<&str>, Option<&str>),
-        span: Option<(u32, u32)>,
-    ) -> Option<String> {
-        if !rule.starts_with("postgres-") {
-            return None;
-        }
-        let key = (rule.into(), file.into(), line, message.into());
-        if let Some(digest) = self.0.get_mut(&key).and_then(VecDeque::pop_front).flatten() {
-            return Some(digest);
-        }
-        let locate = crate::codebase::postgres_analysis::hooks().ratchet_sql_line_digest;
-        let statement = locate(&resolve(root, Path::new(file)), facts, line, span)?;
-        let target = detail::normalized_target(rule, target, import);
-        let import = import.unwrap_or("");
-        if target.is_empty() && import.is_empty() {
-            Some(fingerprint([statement.as_str()]))
-        } else {
-            Some(fingerprint([statement.as_str(), target.as_ref(), import]))
-        }
-    }
-}
 pub fn sites(
     root: &Path,
     sources: &SourceStore,
