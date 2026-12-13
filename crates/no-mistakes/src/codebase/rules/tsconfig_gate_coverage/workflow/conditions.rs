@@ -1,4 +1,3 @@
-use serde_yaml::Value;
 use std::collections::BTreeMap;
 
 mod condition_values;
@@ -25,14 +24,16 @@ pub(super) use evaluation::{
 };
 pub(super) use evaluation::{
     expression_bool, expression_bool_with_status_and_environment, job_statically_disabled,
-    job_statically_enabled, job_statically_enforcing, job_statically_not_enforcing,
-    job_timeout_minutes_validity, job_tolerates_failure, step_timeout_minutes_validity,
+    job_statically_disabled_for_need, job_statically_enabled, job_statically_enforcing,
+    job_statically_not_enforcing, job_timeout_minutes_validity, job_tolerates_failure,
+    step_timeout_minutes_validity,
 };
 pub(in crate::codebase::rules::tsconfig_gate_coverage::workflow) use inputs::with_workflow_name;
 pub(super) use inputs::{
     callee_inputs, callee_secrets, direct_inputs, inputs_with_matrix_values,
     inputs_with_needs_results, inputs_with_static_strategy_position_values,
-    inputs_with_strategy_configuration_values, MatrixState, SecretAvailability, SecretState,
+    inputs_with_strategy_configuration_values, CalleeSecrets, MatrixState, NeedsJobResults,
+    SecretAvailability, SecretState,
 };
 use inputs::{
     event_action_value, event_base_ref_value, event_head_ref_value, event_name_value,
@@ -41,6 +42,7 @@ use inputs::{
 use resolution::condition_input_value;
 pub(crate) use resolution::context_output_name;
 pub(crate) use static_values::complete_expression_static_string_value;
+use static_values::static_value_string;
 pub(super) use step_evaluation::{
     continue_on_error_value, step_condition_with_status, step_continue_on_error_value_valid,
 };
@@ -160,26 +162,6 @@ pub(crate) fn resolve_static_interpolations(
                 .and_then(static_value_string)
             })
     })
-}
-
-fn static_value_string(value: Value) -> Option<String> {
-    match value {
-        Value::Bool(value) => Some(value.to_string()),
-        Value::Number(value) => Some(value.to_string()),
-        Value::String(value) => Some(value),
-        Value::Null => Some(String::new()),
-        Value::Sequence(_) | Value::Mapping(_) | Value::Tagged(_) => None,
-    }
-}
-
-fn static_yaml_value(value: Value) -> StaticValue {
-    match value {
-        Value::Bool(value) => StaticValue::Bool(value),
-        Value::Number(value) => StaticValue::Number(value.to_string()),
-        Value::String(value) => StaticValue::String(value),
-        Value::Null => StaticValue::Null,
-        Value::Sequence(_) | Value::Mapping(_) | Value::Tagged(_) => StaticValue::NonStringable,
-    }
 }
 
 #[cfg(all(test, any(nm_shard_all, nm_shard_2)))]
