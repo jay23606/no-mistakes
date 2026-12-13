@@ -1,16 +1,15 @@
-use crate::lockfile::pnpm::{
-    parse_importers_for_impact, PnpmImpactImporter, PnpmImporterDependency,
-};
+mod declared;
+use crate::lockfile::pnpm::{PnpmImpactImporter, PnpmImporterDependency};
+pub(super) use declared::{scope_optional, Declared};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn importer_change_names(
-    old: &str,
-    new: &str,
+    old_importers: &[PnpmImpactImporter],
+    new_importers: &[PnpmImpactImporter],
+    declared: &Declared<'_>,
     changed: impl IntoIterator<Item = String>,
-) -> Vec<String> {
+) -> BTreeSet<String> {
     let mut impacted: BTreeSet<String> = changed.into_iter().collect();
-    let old_importers = parse_importers_for_impact(old);
-    let new_importers = parse_importers_for_impact(new);
     let old_by_path: BTreeMap<_, _> = old_importers
         .iter()
         .map(|importer| (&importer.path, importer))
@@ -21,42 +20,34 @@ pub(super) fn importer_change_names(
         .collect();
     let paths: BTreeSet<_> = old_importers
         .iter()
-        .chain(&new_importers)
+        .chain(new_importers)
         .map(|importer| &importer.path)
         .collect();
     for path in paths {
         let old = old_by_path.get(path).copied();
         let new = new_by_path.get(path).copied();
         if old != new {
-            add_changed_importer_dependency_names(&mut impacted, old, new);
+            add_changed_importer_dependency_names(&mut impacted, declared, old, new);
         }
     }
-    for importer in new_importers.into_iter().chain(old_importers) {
-        for dependency in dependencies(importer) {
+    for importer in new_importers.iter().chain(old_importers) {
+        for dependency in super::importer_dependencies(importer) {
             if dependency
                 .resolution_name
                 .as_ref()
                 .is_some_and(|name| impacted.contains(name))
                 || impacted.contains(&dependency.alias)
             {
-                impacted.insert(dependency.alias);
+                impacted.insert(dependency.alias.clone());
             }
         }
     }
-    impacted.into_iter().collect()
-}
-
-fn dependencies(importer: PnpmImpactImporter) -> impl Iterator<Item = PnpmImporterDependency> {
-    importer
-        .dependencies
-        .into_iter()
-        .chain(importer.dev_dependencies)
-        .chain(importer.optional_dependencies)
-        .chain(importer.peer_dependencies)
+    impacted
 }
 
 fn add_changed_importer_dependency_names(
     impacted: &mut BTreeSet<String>,
+    declared: &Declared<'_>,
     old: Option<&PnpmImpactImporter>,
     new: Option<&PnpmImpactImporter>,
 ) {
@@ -94,12 +85,13 @@ fn add_changed_importer_dependency_names(
             }),
         ),
     ] {
-        add_changed_dependency_group(impacted, old, new);
+        add_changed_dependency_group(impacted, declared, old, new);
     }
 }
 
 fn add_changed_dependency_group(
     impacted: &mut BTreeSet<String>,
+    declared: &Declared<'_>,
     old: &[PnpmImporterDependency],
     new: &[PnpmImporterDependency],
 ) {
@@ -111,6 +103,20 @@ fn add_changed_dependency_group(
         .copied()
         .collect();
     for alias in aliases {
+        if let (Some(before), Some(after)) = (old_by_alias.get(alias), new_by_alias.get(alias)) {
+            if before.specifier == after.specifier
+                && before.resolution_name == after.resolution_name
+            {
+                if let Some((peers, complete)) =
+                    super::graph::changed_peers(&before.version, &after.version, declared)
+                {
+                    impacted.extend(peers);
+                    if complete {
+                        continue;
+                    }
+                }
+            }
+        }
         for dependency in old_by_alias
             .get(alias)
             .copied()
@@ -128,4 +134,27 @@ fn add_changed_dependency_group(
             }
         }
     }
+}
+
+pub(super) fn changed_importer_paths(
+    previous: &[PnpmImpactImporter],
+    current: &[PnpmImpactImporter],
+) -> BTreeSet<String> {
+    let old_by_path: BTreeMap<_, _> = previous
+        .iter()
+        .map(|importer| (&importer.path, importer))
+        .collect();
+    let new_by_path: BTreeMap<_, _> = current
+        .iter()
+        .map(|importer| (&importer.path, importer))
+        .collect();
+    old_by_path
+        .keys()
+        .chain(new_by_path.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|path| old_by_path.get(path) != new_by_path.get(path))
+        .cloned()
+        .collect()
 }

@@ -1553,6 +1553,16 @@ appears as an `invalid-baseline` finding. See the
 [rule](rules/postgres-lock-inventory.md) and
 [command](cli/postgres-lock-inventory.md) for keys and baseline workflow.
 
+## pnpm peer changes
+
+`testsPlan` and `impactedChecks` share the CLI's dependency selection.
+When only a resolved pnpm peer suffix changes, a peer that a workspace
+directly resolves at its old or new version supplies the dependency reason.
+Tests that reach the peer only
+through the carrying package stay out of the plan, even with an unchanged
+patch hash. An auto-installed peer or a changed patch hash keeps the carrying
+package's importers in scope.
+
 ## Vitest barrel tracing
 
 `testsPlan({ root, framework: "vitest", changedFiles })` uses the CLI's

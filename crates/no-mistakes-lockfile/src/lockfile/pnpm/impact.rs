@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod graph;
 mod importer_changes;
 use graph::{changed_locator_closures, dependency_locator, env_changed_package_names};
-use importer_changes::importer_change_names;
+use importer_changes::{changed_importer_paths, importer_change_names};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PnpmLocator {
@@ -35,18 +35,19 @@ pub fn plan_impact(
     new: &str,
     changed: impl IntoIterator<Item = String>,
 ) -> PnpmLockfileImpact {
-    let old_importers = parse_importers_for_impact(old);
-    let new_importers = parse_importers_for_impact(new);
-    let old_index = importer_locator_index(&old_importers);
-    let new_index = importer_locator_index(&new_importers);
-
+    let previous = parse_importers_for_impact(old);
+    let current = parse_importers_for_impact(new);
+    let before = importer_locator_index(&previous);
+    let after = importer_locator_index(&current);
+    let declared = importer_changes::Declared::new(&before, &after);
+    let changes = |names| importer_change_names(&previous, &current, &declared, names);
     let mut names = BTreeSet::new();
     let mut covered_names = BTreeSet::new();
     let mut optional_candidates = BTreeSet::new();
     let mut paths: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-    for entry in changed_locator_closures(old, new) {
-        let index = if entry.is_new { &new_index } else { &old_index };
+    for entry in changed_locator_closures(old, new, &before, &after, &declared) {
+        let index = if entry.is_new { &after } else { &before };
         let mut covered = false;
         for locator in &entry.closure {
             let Some(matches) = index.get(locator) else {
@@ -76,11 +77,9 @@ pub fn plan_impact(
         }
     }
 
-    let direct_importer_names: BTreeSet<_> = importer_change_names(old, new, std::iter::empty())
-        .into_iter()
-        .collect();
-    let changed_importers = changed_importer_paths(&old_importers, &new_importers);
-    for importer in new_importers.iter().chain(&old_importers) {
+    let direct_importer_names = changes(Vec::new());
+    let changed_importers = changed_importer_paths(&previous, &current);
+    for importer in current.iter().chain(&previous) {
         if !changed_importers.contains(&importer.path) {
             continue;
         }
@@ -105,16 +104,12 @@ pub fn plan_impact(
         .into_iter()
         .filter(|name| !covered_names.contains(name) || env_changed.contains(name))
         .collect();
-    names.extend(importer_change_names(old, new, uncovered_changed));
-
-    let optional_names = optional_candidates
-        .into_iter()
-        .filter(|name| !names.contains(name))
-        .collect();
-
+    names.extend(changes(uncovered_changed));
+    optional_candidates.retain(|name| !names.contains(name));
+    importer_changes::scope_optional(&current, &mut optional_candidates, &mut paths);
     PnpmLockfileImpact {
         names: names.into_iter().collect(),
-        optional_names,
+        optional_names: optional_candidates.into_iter().collect(),
         importer_paths: paths
             .into_iter()
             .map(|(name, paths)| (name, paths.into_iter().collect()))
@@ -171,27 +166,4 @@ fn importer_dependencies(
         .chain(&importer.dev_dependencies)
         .chain(&importer.optional_dependencies)
         .chain(&importer.peer_dependencies)
-}
-
-fn changed_importer_paths(
-    old_importers: &[PnpmImpactImporter],
-    new_importers: &[PnpmImpactImporter],
-) -> BTreeSet<String> {
-    let old_by_path: BTreeMap<_, _> = old_importers
-        .iter()
-        .map(|importer| (&importer.path, importer))
-        .collect();
-    let new_by_path: BTreeMap<_, _> = new_importers
-        .iter()
-        .map(|importer| (&importer.path, importer))
-        .collect();
-    old_by_path
-        .keys()
-        .chain(new_by_path.keys())
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|path| old_by_path.get(path) != new_by_path.get(path))
-        .cloned()
-        .collect()
 }
