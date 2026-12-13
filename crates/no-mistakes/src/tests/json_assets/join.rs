@@ -54,7 +54,20 @@ impl Joins<'_> {
             }
             let table = self.table(step, git).with_context(|| label(index, step))?;
             let mut mapped = BTreeMap::new();
-            for key in keys {
+            for mut key in keys {
+                if !key.object_ids.is_empty() {
+                    // With multiple interior levels a matching field may be a
+                    // sibling record's ID, even when only one row matches.
+                    let single_level = key.object_ids.len() == 1;
+                    key.spellings.extend(key.object_ids);
+                    let mut matches = key.spellings.iter().filter(|id| table.contains_key(*id));
+                    ensure!(
+                        single_level && matches.nth(1).is_none(),
+                        "ambiguous JSON object ID for {:?} in {}",
+                        key.name,
+                        label(index, step)
+                    );
+                }
                 // Source paths have multiple spellings. Later steps emit literal keys.
                 for alias in key
                     .spellings
@@ -159,6 +172,7 @@ fn literal_keys(mapped: BTreeMap<String, bool>) -> Vec<ChangedKey> {
     mapped
         .into_iter()
         .map(|(name, added)| ChangedKey {
+            object_ids: Vec::new(),
             spellings: BTreeSet::from([name.clone()]),
             name,
             added,
