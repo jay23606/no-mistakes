@@ -27,6 +27,7 @@ pub(crate) fn check_with_graph_and_session(
     facts: &CheckFactMap,
     sources: Option<&crate::codebase::ts_source::SourceStore>,
     session: Option<&crate::codebase::analysis_session::AnalysisSession>,
+    suppressed: &mut Vec<no_mistakes_rule_kernel::suppression::SuppressedFinding>,
 ) -> Result<Vec<RuleFinding>> {
     let root = crate::codebase::ts_resolver::normalize_path(root);
     let root = root.as_path();
@@ -174,7 +175,7 @@ pub(crate) fn check_with_graph_and_session(
             }
             callback_params::emit_findings(
                 &callback_params::EmitContext {
-                    root, options: &options, audit: &audit, kind, message,
+                    root, options: &options, audit: &audit, kind, message, sources, index: &param_index,
                     excluded: &excluded, reachable: &reachable, reported_offsets: &reported_offsets, session,
                 },
                 arg_candidates,
@@ -185,10 +186,11 @@ pub(crate) fn check_with_graph_and_session(
             allow::finish(root, facts, sources, &filter, &options, &audit)
                 .into_iter()
                 .chain(languages::collect(root, config, application, &options, &audit, session)?)
-                .map(|finding| (0, finding)),
+                .map(|finding| traces::Pending::new(0, finding)),
         );
     }
-    Ok(traces::finalize_findings(findings))
+    traces::label_findings(&mut findings);
+    Ok(callback_params::account_downstream(root, sources, findings, suppressed))
 }
 #[cfg(all(test, any(nm_shard_all, nm_shard_2)))]
 mod allow_tests;

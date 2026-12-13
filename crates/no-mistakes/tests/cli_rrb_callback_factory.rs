@@ -105,3 +105,97 @@ fn query_reached_per_item_callback_awaited_member_selector_check_json_snapshot()
         ],
     );
 }
+
+#[test]
+fn query_reached_per_item_forwarded_suppression_check_json_snapshot() {
+    let dir = "query-reached-per-item/forwarded-executor";
+    let reports = super::super::super::check_json_snapshot::assert_saved_fixture_report(
+        "query_reached_per_item_forwarded_suppression",
+        &[rule("forwarded", dir, ".no-mistakes.yml")],
+        &[],
+        &["--include-suppressed"],
+    );
+    let records = reports["forwarded"]["report"]["suppressed"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        records.iter().filter(|record| record["line"] == 58).count(),
+        1
+    );
+    for line in [53, 54] {
+        assert!(records
+            .iter()
+            .any(|record| record["line"] == line && record["directive"]["line"] == 8));
+    }
+}
+
+#[test]
+fn query_reached_per_item_outer_routes_check_json_snapshot() {
+    let dir = "query-reached-per-item/forwarded-executor-routes";
+    let reports = super::super::super::check_json_snapshot::assert_saved_fixture_report(
+        "query_reached_per_item_outer_routes",
+        &[rule("routes", dir, ".no-mistakes.yml")],
+        &[],
+        &["--include-suppressed"],
+    );
+    let report = &reports["routes"]["report"];
+    let mut lines = report["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["line"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            11, 19, 41, 42, 42, 50, 58, 71, 81, 85, 123, 131, 157, 167, 167, 199, 212, 217, 233,
+            237, 253
+        ]
+    );
+    assert_eq!(report["advisories"][0]["line"], 41);
+    let records = report["suppressed"].as_array().unwrap();
+    for occurrence in [1, 2] {
+        let suffix = format!("(occurrence {occurrence})");
+        assert!(
+            records
+                .iter()
+                .any(|item| item["line"] == 168
+                    && item["reason"].as_str().unwrap().ends_with(&suffix))
+        );
+    }
+    for line in [23, 80, 103, 111, 149, 184, 188, 206, 229, 257] {
+        assert!(records
+            .iter()
+            .any(|item| item["line"] == line && item["sourceFile"] == "pages.mts"));
+    }
+    assert!(records
+        .iter()
+        .any(|item| item["line"] == 25 && item["directive"]["line"] == 24));
+}
+
+#[test]
+fn query_reached_per_item_capped_routes_check_json_snapshot() {
+    let dir = "query-reached-per-item/forwarded-executor-capped";
+    let reports = super::super::super::check_json_snapshot::assert_saved_fixture_report(
+        "query_reached_per_item_capped_routes",
+        &[
+            rule("default", dir, ".no-mistakes.yml"),
+            rule("exempt", dir, "capped.yml"),
+        ],
+        &[],
+        &["--include-suppressed"],
+    );
+    let mut lines = reports["default"]["report"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["line"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    lines.sort_unstable();
+    assert_eq!(lines, [14, 28]);
+    assert!(reports["exempt"]["report"]["rules"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
