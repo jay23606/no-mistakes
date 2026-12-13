@@ -180,6 +180,14 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         ("conditional.config.ts", "browser"),
         ("conditional-options.config.ts", "."),
         ("type-only.config.ts", "desktop"),
+        ("initializer-copy.config.ts", "browser"),
+        ("initializer-shadow.config.ts", "browser"),
+        ("initializer-stored.config.ts", "browser"),
+        ("initializer-unrelated.config.ts", "browser"),
+        ("initializer-local-accessor.config.ts", "browser"),
+        ("initializer-local-method.config.ts", "browser"),
+        ("initializer-index.config.ts", "browser"),
+        ("initializer-read.config.ts", "browser"),
         ("computed-restored.config.ts", "desktop"),
         ("computed-unrelated.config.ts", "browser"),
     ] {
@@ -195,6 +203,38 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         "computed-direct.config.ts",
         "computed-method.config.ts",
         "mutated.config.ts",
+        "initializer-spread-call.config.ts",
+        "initializer-local-getter.config.ts",
+        "initializer-pattern-object.config.ts",
+        "initializer-pattern-plain.config.ts",
+        "initializer-sparse.config.ts",
+        "initializer-key-write.config.ts",
+        "initializer-method-write.config.ts",
+        "initializer-uninitialized.config.ts",
+        "initializer-pattern-rest.config.ts",
+        "initializer-pattern-nested.config.ts",
+        "initializer-pattern-default.config.ts",
+        "initializer-pattern-computed.config.ts",
+        "initializer-pattern-array.config.ts",
+        "initializer-pattern-array-default.config.ts",
+        "initializer-getter.config.ts",
+        "initializer-index-getter.config.ts",
+        "initializer-index-shift.config.ts",
+        "initializer-outer-alias.config.ts",
+        "initializer-outer-array.config.ts",
+        "initializer-outer-object.config.ts",
+        "initializer-direct-key.config.ts",
+        "initializer-direct-index.config.ts",
+        "initializer-member-cycle.config.ts",
+        "initializer-member-missing.config.ts",
+        "initializer-member-computed.config.ts",
+        "initializer-member-accessor.config.ts",
+        "initializer-member-dynamic.config.ts",
+        "initializer-alias.config.js",
+        "initializer-import.config.ts",
+        "initializer-iterator.config.ts",
+        "initializer-opaque.config.ts",
+        "initializer-write.config.ts",
         "config-branch.config.ts",
         "config-mutation.config.ts",
         "logical-projects.config.ts",
@@ -221,6 +261,10 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
             .expect(file)
             .is::<super::UnresolvedProjects>());
     }
+    assert_eq!(
+        load("initializer-empty.config.ts").unwrap().projects.len(),
+        1
+    );
     let empty = load("empty.config.ts").unwrap();
     assert_eq!(empty.projects.len(), 1);
     assert!(load("spread.config.ts")

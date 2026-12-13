@@ -1,4 +1,9 @@
+use super::super::ExprMap;
 use super::{shared, unwrap_ts_wrappers, Ctx, Expression, ObjectPropertyKind};
+
+mod literals;
+mod source;
+use source::{safe_read, Scope};
 
 // Only prove absence. An opaque branch or a computed key can still override
 // inherited selection options, so do not evaluate either branch or guess which one will run.
@@ -70,31 +75,38 @@ pub(in crate::integration_tests::test_config::playwright::project_arrays) fn pre
 }
 
 // Calls and writes can change a previously bound list while the spread runs.
+pub(in crate::integration_tests::test_config::playwright::project_arrays) fn is_static_initializer(
+    expression: &Expression<'_>,
+    local: &ExprMap<'_>,
+    outer: &ExprMap<'_>,
+) -> bool {
+    static_read(expression, Some(Scope { local, outer }))
+}
+
 fn is_static_read(expression: &Expression<'_>) -> bool {
+    static_read(expression, None)
+}
+
+fn static_read(expression: &Expression<'_>, bindings: Option<Scope<'_, '_>>) -> bool {
     let mut pending = vec![expression];
     while let Some(value) = pending.pop() {
-        match unwrap_ts_wrappers(value) {
+        let value = unwrap_ts_wrappers(value);
+        if bindings.is_some_and(|scope| !safe_read(value, scope)) {
+            return false;
+        }
+        match value {
             Expression::Identifier(_)
             | Expression::ArrowFunctionExpression(_)
             | Expression::FunctionExpression(_) => {}
             literal if literal.is_literal() => {}
             Expression::ArrayExpression(array) => {
-                for element in &array.elements {
-                    let Some(item) = element.as_expression() else {
-                        return false;
-                    };
-                    pending.push(item);
+                if !literals::array_reads(array, bindings, &mut pending) {
+                    return false;
                 }
             }
             Expression::ObjectExpression(object) => {
-                for property in &object.properties {
-                    let ObjectPropertyKind::ObjectProperty(field) = property else {
-                        return false;
-                    };
-                    if field.key.is_computed() {
-                        return false;
-                    }
-                    pending.push(&field.value);
+                if !literals::object_reads(object, bindings, &mut pending) {
+                    return false;
                 }
             }
             Expression::ConditionalExpression(choice) => {
@@ -105,7 +117,11 @@ fn is_static_read(expression: &Expression<'_>) -> bool {
                 if matches!(
                     unwrap_ts_wrappers(&member.expression),
                     Expression::StringLiteral(_)
-                ) =>
+                ) || (bindings.is_some()
+                    && matches!(
+                        unwrap_ts_wrappers(&member.expression),
+                        Expression::NumericLiteral(_)
+                    )) =>
             {
                 pending.push(&member.object)
             }

@@ -331,7 +331,25 @@ A conditional spread with simple reads and only unrelated options leaves
 selection intact, including `...(enabled && { workers: 1 })` and alternatives
 that spread nothing such as `undefined`, `false` or `null`. Factories returning
 a list or a spread config can hide tests through mutations or earlier return
-branches. Plans retain known projects and warn in either case.
+branches. This includes a variable initializer such as
+`const count = projects.push(desktop)` before `return projects`. Previously
+the plan could show just the original projects without a warning. Now it
+keeps those projects and reports incomplete discovery. A simple read such
+as `const count = projects.length` leaves the selection complete. A copy
+of a known array or plain data object can also be complete, including
+`{ ...projects[0] }` when the element is a plain object. Spreading an
+unknown source, an object with a getter, or a custom iterable can execute
+code. Direct reads such as `defaults[0].retries` can also run a getter.
+Reading a stored length or a data property beside a differently named
+getter does not run that getter.
+
+Within a project factory, the planner tracks local declarations with a
+single name and an initializer. Destructuring can run getters, iterators,
+computed keys or default expressions. Even a harmless pattern or an
+uninitialized local falls outside that analysis and makes discovery
+incomplete. For plain data, use `const retries = defaults.retries` in
+place of `const { retries } = defaults` and initialize locals where
+they are declared.
 
 Vitest plans retain unresolved setup diagnostics when an untraceable lockfile
 change also triggers full-suite fallback. In a generic plan, `--include-glob`

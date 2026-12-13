@@ -1688,7 +1688,12 @@ backend route. See [backend changes in Playwright plans](cli/tests-plan.md#backe
 `testsImpact()` includes the same `test-config-fallback` diagnostic in `warnings`
 when unresolved Vitest setup adds a test to the impact report.
 
-If Playwright project discovery is incomplete, `testsPlan()` and
+Playwright project discovery can be incomplete when a helper initializes
+a variable with a call that may mutate the returned list or spreads a
+source that may execute a getter or custom iterator. Direct property reads
+can invoke getters too. The factory analysis only tracks initialized
+local names, so destructuring and uninitialized declarations also make
+discovery incomplete. For incomplete configurations, `testsPlan()` and
 `testsImpact()` keep known matches and report `test-config-fallback` in
 `warnings` with `fallback_triggered` set. `testsPlan()` rejects under
 `unresolvedConfig: "error"`. The `dependencies()` and `dependents()` reports
