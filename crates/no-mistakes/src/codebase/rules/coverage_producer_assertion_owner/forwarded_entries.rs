@@ -1,10 +1,10 @@
 use super::*;
-use crate::codebase::dependencies::graph::{AssertionInput, ForwardedAssertionSite};
+use crate::codebase::dependencies::graph::{AssertionInput, AssertionMember, ForwardedAssertionSite};
 
 type Bindings<'a> = Vec<(usize, &'a AssertionInput)>;
 
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
-pub(super) struct EntryKey<'a> {
+pub(in super::super) struct EntryKey<'a> {
     projections: &'a [ForwardedAssertionSite],
     defaults: &'a [(usize, bool)],
     supplied: Bindings<'a>,
@@ -118,7 +118,7 @@ impl<'a> Entry<'a> {
         }
     }
 
-    pub(super) fn key(&self) -> EntryKey<'a> {
+    pub(in super::super) fn key(&self) -> EntryKey<'a> {
         self.key.clone()
     }
 }

@@ -1,88 +1,20 @@
 use super::*;
-use crate::codebase::dependencies::graph::{AssertionMember, ForwardedAssertionSite};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 #[path = "forwarded_entries.rs"]
 mod entries;
 pub(super) use entries::{handle_conditional_dispatch, model_contracts, Entry};
 #[path = "required_frontier.rs"]
 mod required_frontier;
 pub(super) use required_frontier::RequiredFrontier;
-
-#[derive(Default)]
-pub(super) struct Targets<'a> {
-    ordinary: FxHashMap<NodeId, Vec<Entry<'a>>>,
-    required: FxHashMap<NodeId, Vec<Entry<'a>>>,
-    scoped: BTreeSet<NodeId>,
-}
-
-impl<'a> Targets<'a> {
-    pub(super) fn add(&mut self, target: &NodeId, entry: Entry<'a>) {
-        self.ordinary.entry(target.clone()).or_default().push(entry);
-    }
-
-    pub(super) fn add_scoped(&mut self, target: &NodeId) {
-        self.scoped.insert(target.clone());
-        self.add(target, Entry::default());
-    }
-
-    pub(super) fn retain_proven_targets(&mut self, site: &ResolvedCallSite) {
-        self.scoped.extend(site.target_nodes().cloned());
-    }
-
-    fn require_target(&mut self, target: &NodeId, entry: Entry<'a>) {
-        let entries = self.required.entry(target.clone()).or_default();
-        if !entries.contains(&entry) {
-            entries.push(entry);
-            self.scoped.insert(target.clone());
-        }
-    }
-
-    pub(super) fn require(
-        &mut self,
-        (cx, node): (&Context<'_, '_>, &NodeId),
-        table: &'a ForwardedAssertionSite,
-        members: &'a [AssertionMember],
-        out: &mut Outcome,
-    ) {
-        if members.is_empty() {
-            return;
-        }
-        let assertions = &cx.options.assertions;
-        let mut unknown = table.site.has_unknown_target();
-        for (alternative, member) in table.site.alternatives.iter().zip(members) {
-            if alternative.has_unknown_target() {
-                // A known fallback does not establish what this member executes.
-                unknown = true;
-                continue;
-            }
-            for candidate in alternative.targets() {
-                if candidate.node.is_none_or(|node| !generator(node, cx.facts))
-                    && assertions
-                        .iter()
-                        .any(|selector| selector.matches_target(candidate.target))
-                {
-                    out.assertion = true;
-                } else if let Some(target) = candidate.node {
-                    self.require_target(target, Entry::member(member));
-                } else {
-                    let mut matched = false;
-                    for contract in cx.contracts {
-                        if contract.matches_member(node, candidate.target) {
-                            // The configured owner does not receive the runner's arguments.
-                            self.require_target(&contract.to, Entry::default());
-                            matched = true;
-                        }
-                    }
-                    unknown |= !matched;
-                }
-            }
-        }
-        if unknown {
-            out.unresolved_members = true;
-            out.dispatch(&table.site, "runner table member target is unknown");
-        }
-    }
-}
+#[path = "traversal_budget.rs"]
+mod budget;
+pub(super) use budget::Budget;
+#[path = "traversal_memo.rs"]
+mod memo;
+pub(super) use memo::{WalkMemo, WalkTrace};
+#[path = "traversal_targets.rs"]
+mod targets;
+pub(super) use targets::Targets;
 
 pub(super) struct Visit<'a> {
     pub(super) node: NodeId,
@@ -95,15 +27,17 @@ type Seen<'a> = FxHashSet<VisitKey<'a>>;
 
 pub(super) struct Frontier<'a> {
     seen: Seen<'a>,
+    covered_by_memo: FxHashMap<VisitKey<'a>, usize>,
+    pending_covered: Vec<(VisitKey<'a>, usize)>,
     queue: VecDeque<Visit<'a>>,
 }
 
 impl<'a> Frontier<'a> {
     pub(super) fn new(visit: Visit<'a>) -> Self {
         Self {
-            seen: [(visit.node.clone(), visit.entry.key())]
-                .into_iter()
-                .collect(),
+            seen: [(visit.node.clone(), visit.entry.key())].into_iter().collect(),
+            covered_by_memo: FxHashMap::default(),
+            pending_covered: Vec::new(),
             queue: VecDeque::from([visit]),
         }
     }
@@ -112,19 +46,43 @@ impl<'a> Frontier<'a> {
         self.queue.pop_front()
     }
 
+    fn is_covered(&self, target: &VisitKey<'a>, next_depth: usize) -> bool {
+        self.covered_by_memo
+            .get(target)
+            .is_some_and(|&covered_depth| covered_depth <= next_depth)
+    }
+
+    fn materialize_and_check(
+        &mut self,
+        target: &VisitKey<'a>,
+        next_depth: usize,
+        max_depth: usize,
+        budget: &Budget<'a>,
+        memo: &WalkMemo<'a>,
+    ) -> bool {
+        if !self.pending_covered.is_empty() {
+            let pending = std::mem::take(&mut self.pending_covered);
+            memo.collect_covered(pending, max_depth, budget, &mut self.covered_by_memo);
+        }
+        self.is_covered(target, next_depth)
+    }
+
     pub(super) fn enqueue(
         &mut self,
         cx: &Context<'_, '_>,
-        (node, depth): (&NodeId, usize),
+        (node, depth, node_id): (&NodeId, usize, usize),
         targets: Targets<'a>,
-        (required, budget): (&mut RequiredFrontier<'a>, &mut Budget<'a>),
-        out: &mut Outcome,
+        (required, budget, memo, mut trace): (
+            &mut RequiredFrontier<'a>,
+            &mut Budget<'a>,
+            &WalkMemo<'a>,
+            Option<&mut WalkTrace<'a>>,
+        ),
+        (node_out, walk_out): (&mut Outcome, &mut Outcome),
     ) {
-        let max_depth = cx.options.max_depth.unwrap_or(64);
-        let max_nodes = cx.options.max_nodes.unwrap_or(10000);
-        let mut ordinary = targets.ordinary;
-        let mut members = targets.required;
-        let mut reachable = targets.scoped;
+        let limits = (cx.options.max_depth.unwrap_or(64), cx.options.max_nodes.unwrap_or(10000));
+        let (mut ordinary, mut members, mut reachable) =
+            (targets.ordinary, targets.required, targets.scoped);
         reachable.extend(
             cx.graph
                 .dependencies_of_node(node)
@@ -135,64 +93,85 @@ impl<'a> Frontier<'a> {
         );
         for target in &reachable {
             for entry in members.remove(target).into_iter().flatten() {
-                required.enqueue(
-                    Visit {
-                        node: target.clone(),
-                        depth: depth + 1,
-                        entry,
-                    },
-                    node,
-                    (max_depth, max_nodes),
-                    budget,
-                    out,
-                );
+                if let Some(trace) = trace.as_deref_mut() {
+                    trace.record_required(node_id);
+                }
+                let visit = Visit { node: target.clone(), depth: depth + 1, entry };
+                required.enqueue(visit, node, limits, budget, node_out);
             }
             for entry in ordinary.remove(target).into_iter().flatten() {
-                let key = (target.clone(), entry.key());
-                if self.seen.contains(&key) {
-                    continue;
-                }
-                if !budget.admit(&key, depth + 1, (max_depth, max_nodes), node, out) {
-                    out.unresolved_members |= entry.reaches_runner_table(cx, target);
-                    continue;
-                }
-                self.seen.insert(key);
-                self.queue.push_back(Visit {
-                    node: target.clone(),
-                    depth: depth + 1,
+                self.enqueue_ordinary(
+                    cx,
+                    (node, target, depth, node_id),
                     entry,
-                });
+                    limits,
+                    (budget, memo, trace.as_deref_mut()),
+                    (node_out, walk_out),
+                );
             }
         }
     }
-}
 
-pub(super) struct Budget<'a>(Seen<'a>);
-
-impl<'a> Budget<'a> {
-    pub(super) fn new(root: &Visit<'a>) -> Self {
-        Self([(root.node.clone(), root.entry.key())].into_iter().collect())
-    }
-
-    fn admit(
+    fn enqueue_ordinary(
         &mut self,
-        key: &VisitKey<'a>,
-        depth: usize,
-        (max_depth, max_nodes): (usize, usize),
-        parent: &NodeId,
-        out: &mut Outcome,
-    ) -> bool {
-        let exhausted = self.0.len() >= max_nodes && !self.0.contains(key);
-        if depth > max_depth {
-            out.limit("maxDepth", max_depth, parent);
+        cx: &Context<'_, '_>,
+        (node, target, depth, node_id): (&NodeId, &NodeId, usize, usize),
+        entry: Entry<'a>,
+        limits: (usize, usize),
+        (budget, memo, trace): (&mut Budget<'a>, &WalkMemo<'a>, Option<&mut WalkTrace<'a>>),
+        (node_out, walk_out): (&mut Outcome, &mut Outcome),
+    ) {
+        let (max_depth, _) = limits;
+        let next_depth = depth + 1;
+        let key = (target.clone(), entry.key());
+        if self.seen.contains(&key) {
+            if let Some(trace) = trace {
+                trace.record_seen_edge(node_id, &key);
+            }
+            return;
         }
-        if exhausted {
-            out.limit("maxNodes", max_nodes, parent);
+        let has_memo = !memo.is_empty();
+        let in_budget = has_memo && budget.contains(&key);
+        if self.is_covered(&key, next_depth)
+            || (next_depth > max_depth
+                && in_budget
+                && self.materialize_and_check(&key, next_depth, max_depth, budget, memo))
+        {
+            if let Some(trace) = trace {
+                trace.record_covered_edge(node_id, &key, next_depth, max_depth, memo);
+            }
+            return;
         }
-        if depth > max_depth || exhausted {
-            return false;
+        let (admitted, depth_limited, node_limited) =
+            budget.admit_checked(&key, next_depth, limits, node, node_out);
+        if !admitted {
+            if let Some(trace) = trace {
+                trace.record_cutoff(node_id, depth_limited, node_limited);
+            }
+            node_out.unresolved_members |= entry.reaches_runner_table(cx, target);
+            return;
         }
-        self.0.insert(key.clone());
-        true
+        if has_memo {
+            if let Some(summary) = memo.get(&key, next_depth, max_depth) {
+                self.seen.insert(key.clone());
+                self.pending_covered.push((key.clone(), next_depth));
+                memo::apply_summary(summary, walk_out);
+                if let Some(trace) = trace {
+                    trace.record_memo_hit(node_id, key.clone(), (key, summary));
+                }
+                return;
+            }
+            if in_budget && self.materialize_and_check(&key, next_depth, max_depth, budget, memo) {
+                if let Some(trace) = trace {
+                    trace.record_covered_edge(node_id, &key, next_depth, max_depth, memo);
+                }
+                return;
+            }
+        }
+        self.seen.insert(key.clone());
+        if let Some(trace) = trace {
+            trace.record_edge(node_id, key);
+        }
+        self.queue.push_back(Visit { node: target.clone(), depth: next_depth, entry });
     }
 }
