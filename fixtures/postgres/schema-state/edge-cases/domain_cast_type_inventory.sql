@@ -199,6 +199,55 @@ AS 'CREATE DOMAIN overload_items.item_id AS integer; SELECT 1';
 ALTER TABLE public.validation_seed ADD COLUMN sequence_id integer DEFAULT nextval(123);
 CREATE TABLE public.overload_cast (CHECK (NULL::item_id IS NULL));
 
+CREATE SCHEMA select_overload_items;
+SET search_path TO select_overload_items, public;
+CREATE FUNCTION public.setval(integer) RETURNS integer LANGUAGE sql
+AS 'CREATE DOMAIN select_overload_items.item_id AS integer; SELECT 1';
+SELECT setval(123);
+CREATE TABLE public.overload_select_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA ctas_overload_items;
+SET search_path TO ctas_overload_items, public;
+CREATE FUNCTION public.currval(integer) RETURNS integer LANGUAGE sql
+AS 'CREATE DOMAIN ctas_overload_items.item_id AS integer; SELECT 1';
+CREATE TABLE public.overload_query_items AS SELECT currval(123);
+CREATE TABLE public.overload_ctas_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA skipped_overload_items;
+SET search_path TO skipped_overload_items, public;
+CREATE OR REPLACE FUNCTION public.nextval(integer) RETURNS integer LANGUAGE sql
+AS 'CREATE DOMAIN skipped_overload_items.item_id AS integer; SELECT 1';
+CREATE TABLE IF NOT EXISTS public.existing_items AS SELECT nextval(123);
+CREATE TABLE public.skipped_overload_query_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA floor_overload_items;
+SET search_path TO floor_overload_items, public;
+CREATE FUNCTION public.floor(integer) RETURNS integer LANGUAGE sql
+AS 'CREATE DOMAIN floor_overload_items.item_id AS integer; SELECT 1';
+SELECT floor(123);
+CREATE TABLE public.floor_overload_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA unnest_overload_items;
+SET search_path TO unnest_overload_items, public;
+CREATE FUNCTION public.unnest(integer[]) RETURNS SETOF integer LANGUAGE sql
+AS 'CREATE DOMAIN unnest_overload_items.item_id AS integer; SELECT 1';
+SELECT * FROM unnest(ARRAY[123]);
+CREATE TABLE public.unnest_overload_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA ceil_default_items;
+SET search_path TO ceil_default_items, public;
+CREATE FUNCTION public.ceil(integer) RETURNS integer LANGUAGE sql
+AS 'CREATE DOMAIN ceil_default_items.item_id AS integer; SELECT 1';
+ALTER TABLE public.validation_seed ADD COLUMN ceiling_id integer DEFAULT ceil(123);
+CREATE TABLE public.ceil_default_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA substr_check_items;
+SET search_path TO substr_check_items, public;
+CREATE FUNCTION public.substr(text) RETURNS text LANGUAGE sql
+AS 'CREATE DOMAIN substr_check_items.item_id AS integer; SELECT ''x''';
+ALTER TABLE public.validation_seed ADD CONSTRAINT substr_check CHECK (substr('abc') <> '');
+CREATE TABLE public.substr_check_cast (CHECK (NULL::item_id IS NULL));
+
 CREATE SCHEMA validation_items;
 SET search_path TO validation_items, public;
 CREATE FUNCTION public.seed_check(integer) RETURNS boolean LANGUAGE sql
@@ -232,3 +281,11 @@ CREATE SCHEMA repeat_items;
 SET search_path TO repeat_items, public;
 ALTER TABLE public.review_rows VALIDATE CONSTRAINT review_check;
 CREATE TABLE public.repeat_review_cast (CHECK (NULL::item_id IS NULL));
+
+CREATE SCHEMA domain_check_items;
+CREATE FUNCTION public.install_domain_check_type(integer) RETURNS boolean LANGUAGE sql
+AS 'CREATE DOMAIN domain_check_items.item_id AS integer; SELECT true';
+CREATE DOMAIN public.check_probe AS integer CHECK (public.install_domain_check_type(value));
+SET search_path TO domain_check_items, public;
+SELECT * FROM unnest(ARRAY[1::public.check_probe], ARRAY[2]);
+CREATE TABLE public.domain_check_unnest_cast (CHECK (NULL::item_id IS NULL));
