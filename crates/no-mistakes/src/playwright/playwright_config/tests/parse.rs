@@ -3,6 +3,42 @@ use crate::playwright::test_support::fixture_source;
 use std::path::Path;
 
 #[test]
+fn shadowed_writes_and_reads_preserve_exported_projects() {
+    for file in [
+        "shadow-parameter.ts",
+        "read-import.ts",
+        "read-namespace.ts",
+        "read-reporters.ts",
+        "read-array.ts",
+        "read-list.ts",
+        "read-methods.ts",
+        "read-members.ts",
+        "shadow-rebound.ts",
+        "shadow-block.ts",
+        "shadow-catch.ts",
+        "shadow-for.ts",
+    ] {
+        let source = fixture_source(&["ast-snippets", "playwright_config", file]);
+        let parsed =
+            parse(&source, Path::new("/repo")).unwrap_or_else(|error| panic!("{file}: {error}"));
+        assert_eq!(parsed.projects.len(), 1, "{file}");
+        assert_eq!(parsed.projects[0].test_dir, "browser", "{file}");
+    }
+}
+
+#[test]
+fn written_export_rejects_the_initial_spread_projects() {
+    let source = fixture_source(&["ast-snippets", "playwright_config", "written-root.ts"]);
+    let error = parse(&source, Path::new("/repo"))
+        .err()
+        .expect("written root must be uncertain");
+    let unresolved = error
+        .downcast_ref::<super::super::UnresolvedProjects>()
+        .unwrap();
+    assert_eq!(unresolved.1, 2);
+}
+
+#[test]
 fn parse_returns_default_when_no_default_export() {
     let source = "const x = 1;";
     let parsed = parse(source, Path::new("/repo")).unwrap();
@@ -78,9 +114,8 @@ fn unsupported_project_lists_never_fall_back_to_the_root() {
 
 #[test]
 fn property_key_name_handles_all_cases() {
-    let source = "export default { testDir: 'v1', 'testMatch': 'v2', [1+1]: 'v3' };";
-    let parsed = parse(source, Path::new("/repo")).unwrap();
-    assert!(!parsed.projects.is_empty());
+    let source = fixture_source(&["ast-snippets", "playwright_config", "computed-last.ts"]);
+    assert!(parse(&source, Path::new("/repo")).is_err());
 }
 
 #[test]
@@ -159,6 +194,19 @@ fn parses_define_config_identifier_argument() {
     let parsed = parse(&source, Path::new("/repo")).unwrap();
     assert_eq!(parsed.projects[0].test_dir, "./define-config-tests");
     assert_eq!(parsed.projects[0].test_match, vec!["**/*.define-config.ts"]);
+}
+
+#[test]
+fn commonjs_final_export_overrides_imported_defaults() {
+    let source = fixture_source(&["ast-snippets", "playwright_config", "commonjs-final.cjs"]);
+    let config = parse_from_path(
+        &source,
+        Path::new("playwright.config.cjs"),
+        Path::new("/repo"),
+    )
+    .unwrap();
+    assert_eq!(config.projects.len(), 1);
+    assert_eq!(config.projects[0].test_dir, "browser");
 }
 
 #[test]

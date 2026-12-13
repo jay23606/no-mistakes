@@ -168,3 +168,145 @@ fn parser_handles_ast_edge_shapes() {
         Some("data-test")
     );
 }
+
+#[test]
+fn root_spreads_select_the_last_possible_project_list() {
+    let load = |name| {
+        let source = fixture_source(&["ast-snippets", "playwright_config", name]);
+        parse(&source, Path::new("/repo"))
+    };
+    for file in [
+        "written-retries.ts",
+        "computed-restored.ts",
+        "root-spread-list.ts",
+        "root-spread-restored.ts",
+        "root-spread-retries.ts",
+    ] {
+        assert_eq!(load(file).unwrap().projects[0].test_dir, "desktop");
+    }
+    assert_eq!(
+        load("root-spread-absent.ts").unwrap().projects[0].test_dir,
+        "."
+    );
+    for file in [
+        "root-spread-opaque.ts",
+        "root-spread-missing.ts",
+        "root-spread-cycle.ts",
+        "root-alias-cycle.ts",
+    ] {
+        assert!(load(file)
+            .err()
+            .expect(file)
+            .is::<super::super::UnresolvedProjects>());
+    }
+}
+
+#[test]
+fn playwright_mutations_invalidate_spread_projects() {
+    for file in [
+        "mutation-assign.ts",
+        "mutation-add.ts",
+        "mutation-or.ts",
+        "mutation-nullish.ts",
+        "mutation-decrement.ts",
+        "mutation-increment.ts",
+        "mutation-delete.ts",
+        "mutation-callback-destructure.ts",
+        "mutation-callback-reassigned.ts",
+        "mutation-merged-wrapper.ts",
+        "mutation-merged-literal.ts",
+        "mutation-returned-project.ts",
+        "mutation-callback-escape.ts",
+        "mutation-callback-write.ts",
+        "mutation-callback-array.ts",
+        "mutation-callback-unknown.ts",
+        "mutation-unbound-wrapper.ts",
+        "mutation-other-call.ts",
+        "mutation-nested-alias.ts",
+        "mutation-indirect-method.ts",
+        "mutation-dynamic-read.ts",
+        "mutation-default-import.ts",
+        "mutation-unknown-array.ts",
+        "mutation-import.ts",
+        "mutation-local-spread.ts",
+        "mutation-local-pattern.ts",
+        "mutation-optional-delete.ts",
+        "mutation-alias-assignment.ts",
+        "mutation-computed.ts",
+        "mutation-spread.ts",
+        "mutation-destructure.ts",
+        "mutation-rest.ts",
+        "mutation-objectrest.ts",
+        "mutation-call.ts",
+        "mutation-member.ts",
+        "mutation-spreadcall.ts",
+        "mutation-method.ts",
+        "mutation-alias.ts",
+        "mutation-loop.ts",
+        "mutation-unknown.ts",
+        "mutation-nested.ts",
+        "mutation-object.ts",
+        "mutation-define.ts",
+        "mutation-prototype.ts",
+        "mutation-definition.ts",
+        "mutation-constructor.ts",
+        "mutation-shorthand.ts",
+        "mutation-objectAlias.ts",
+        "mutation-push.ts",
+        "mutation-pop.ts",
+        "mutation-shift.ts",
+        "mutation-unshift.ts",
+        "mutation-splice.ts",
+        "mutation-sort.ts",
+        "mutation-reverse.ts",
+        "mutation-fill.ts",
+        "mutation-copyWithin.ts",
+    ] {
+        let source = fixture_source(&["ast-snippets", "playwright_config", file]);
+        let error = parse(&source, Path::new("/repo")).err().expect(file);
+        assert!(
+            error.is::<super::super::UnresolvedProjects>(),
+            "{file}: {error}"
+        );
+    }
+}
+
+#[test]
+fn playwright_spread_overrides_do_not_widen_the_directory_or_keep_stale_projects() {
+    for name in [
+        "obscured-dir.ts",
+        "written-spread.ts",
+        "written-alias.ts",
+        "helper-mutation.ts",
+        "helper-forward.ts",
+        "redeclared-alias.ts",
+        "written-list.ts",
+        "truncated-projects.ts",
+        "replaced-project.ts",
+        "written-object.ts",
+        "rebound-spread.ts",
+        "obscured-empty.ts",
+        "computed-method.ts",
+        "computed-override.ts",
+    ] {
+        let source = fixture_source(&["ast-snippets", "playwright_config", name]);
+        let error = parse(&source, Path::new("/repo")).err().expect(name);
+        assert!(
+            error.is::<super::super::UnresolvedProjects>(),
+            "{name}: {error}"
+        );
+    }
+}
+
+#[test]
+fn playwright_matcher_accessors_preserve_uncertainty() {
+    let source = fixture_source(&["ast-snippets", "playwright_config", "matcher-accessors.ts"]);
+    let config = parse(&source, Path::new("/repo")).unwrap();
+    let warnings = config.matcher_warnings(Path::new("/repo"));
+    for key in ["testMatch", "testIgnore"] {
+        assert!(
+            warnings.iter().any(|message| message.contains(key)),
+            "{warnings:?}"
+        );
+    }
+}

@@ -20,6 +20,39 @@ checking only the root directory. Inline arrays of project objects work even
 when wrapped in parentheses or a TypeScript `as const` assertion. Aggregate
 `check` records unresolved selection in `incomplete`.
 
+A root object spread can supply or replace the project list. For example,
+`{ projects: [{ testDir: "browser" }], ...{ projects: [{ testDir: "desktop" }] } }`
+selects only desktop tests. A later unknown spread could replace the list,
+so standalone reports reject that selection. A computed key or a write to a
+spread binding can also obscure the list. A final explicit list restores it
+when the effective test directory is known. If code later assigns
+`config.projects` on the exported object, standalone reports flag the list
+as unresolved because the initializer can describe obsolete projects.
+An unchanged config name still lets a named report skip that config.
+Adding a reporter leaves project selection intact. Writes to a parameter
+or local variable that shadows a config binding leave the outer binding
+intact too. Writes through an alias of the outer object still count,
+including when a local helper changes a property on its argument.
+Assignments, updates such as `profile.projects.length--`, deletion,
+destructuring targets, array mutators and object mutation APIs can all
+invalidate a static list. Passing a config or its members to an unknown
+call also makes selection uncertain because the call may change them.
+Playwright's imported `defineConfig` remains a read under a local alias.
+Standalone reports flag merged config arguments as unresolved because a
+later argument can replace the first project's directory or list.
+Changing an aliased reporter list leaves the project list intact. Read-only
+array methods such as `at` and `slice` preserve a known list. Editing a
+project returned by those methods still invalidates the list. Callback
+methods such as `forEach` can still invalidate it when a callback mutates
+an element or passes it to unknown code.
+Standalone reports reject a project such as `{ ...getOptions() }` when
+the spread might supply `testDir`. A literal directory after the spread
+settles that project's directory.
+A project can supply its own
+`testDir` if a spread obscures the root directory. Accessors and opaque
+spreads affecting `testMatch` or `testIgnore` make file matching uncertain. The coverage
+report warns and keeps possible matches, including custom test extensions.
+
 Shared options: `--root`, `--config`, repeatable `--playwright-config`,
 `--project`, `--app`, `--json`, `--assert-conditional-tests`,
 `--allow-skipped-tests`, `--assert-unique-test-ids`,

@@ -1025,7 +1025,12 @@ unresolved `projects` list. An inline array of project objects makes the scope
 explicit. Earlier releases could return a report for only the root directory.
 Default exports wrapped in `as` or `satisfies` apply literal `testDir`,
 `testMatch` and `projects` settings and reject unreadable project lists too.
-The aggregate `check()` report records this gap in `incomplete`.
+The aggregate `check()` report records this gap in `incomplete`. Root object
+spreads follow property order. A final opaque spread makes project selection
+uncertain even when an earlier list was literal. Standalone reports also
+reject unresolved selection after a write to a spread source, an unknown
+computed override or an obscured test directory. Matcher getters produce
+uncertainty warnings in coverage reports.
 
 Playwright file selection uses the same static string/RegExp/mixed-array config
 matchers as the CLI. `check()` and `check` reports in `analyzeProject()` retain scoped

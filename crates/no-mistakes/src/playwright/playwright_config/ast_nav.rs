@@ -1,26 +1,43 @@
 use crate::playwright::ast;
 use oxc_ast::ast::{
-    Argument, AssignmentTarget, BindingPattern, ExportDefaultDeclarationKind, Expression,
-    ObjectExpression, Program, Statement,
+    Argument, AssignmentTarget, BindingPattern, Expression, ObjectExpression, Program, Statement,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 mod properties;
-pub use properties::{method_property, project_objects, property_expression};
+pub use properties::{
+    lookup, may_override_selection, project_objects, property_expression, Property,
+};
 
-pub fn default_export_object<'a>(program: &'a Program<'a>) -> Option<&'a ObjectExpression<'a>> {
-    let bindings = top_level_object_bindings(program);
-
-    for statement in &program.body {
-        if let Statement::ExportDefaultDeclaration(export) = statement {
-            return export_config_object(&export.declaration, &bindings);
-        }
-
-        if let Some(object) = commonjs_config_object(statement, &bindings) {
-            return Some(object);
-        }
+pub fn default_export_object<'a>(
+    program: &'a Program<'a>,
+    bindings: &BTreeMap<String, &'a Expression<'a>>,
+) -> Option<(&'a ObjectExpression<'a>, bool)> {
+    // Only the last top-level CommonJS assignment survives module initialization.
+    let mut value = program
+        .body
+        .iter()
+        .rev()
+        .find_map(|statement| match statement {
+            Statement::ExportDefaultDeclaration(export) => export.declaration.as_expression(),
+            _ => commonjs_config_expression(statement),
+        })?;
+    let mut seen = BTreeSet::new();
+    let mut merged = false;
+    loop {
+        value = match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => return Some((object, merged)),
+            Expression::Identifier(id) if seen.insert(id.name.as_str()) => {
+                bindings.get(id.name.as_str())?
+            }
+            Expression::CallExpression(call) => {
+                // Additional config arguments can override any part of the first.
+                merged |= call.arguments.len() > 1;
+                call.arguments.first()?.as_expression()?
+            }
+            _ => return None,
+        };
     }
-    None
 }
 
 pub fn top_level_object_bindings<'a>(
@@ -50,21 +67,7 @@ pub fn binding_identifier_name<'a>(binding: &'a BindingPattern<'a>) -> Option<&'
     }
 }
 
-fn export_config_object<'a>(
-    export: &'a ExportDefaultDeclarationKind<'a>,
-    bindings: &BTreeMap<String, &'a Expression<'a>>,
-) -> Option<&'a ObjectExpression<'a>> {
-    expression_config_object(
-        export.as_expression()?.get_inner_expression(),
-        bindings,
-        &mut BTreeSet::new(),
-    )
-}
-
-fn commonjs_config_object<'a>(
-    statement: &'a Statement<'a>,
-    bindings: &BTreeMap<String, &'a Expression<'a>>,
-) -> Option<&'a ObjectExpression<'a>> {
+fn commonjs_config_expression<'a>(statement: &'a Statement<'a>) -> Option<&'a Expression<'a>> {
     let Statement::ExpressionStatement(statement) = statement else {
         return None;
     };
@@ -77,8 +80,7 @@ fn commonjs_config_object<'a>(
     {
         return None;
     }
-    let mut seen = BTreeSet::new();
-    expression_config_object(&assignment.right, bindings, &mut seen)
+    Some(&assignment.right)
 }
 
 fn assignment_target_path(target: &AssignmentTarget<'_>) -> Option<Vec<String>> {
@@ -150,4 +152,15 @@ fn identifier_config_object<'a>(
         .and_then(|expression| expression_config_object(expression, bindings, seen));
     seen.remove(name);
     object
+}
+
+pub(super) fn projects_line(root: &ObjectExpression<'_>, source: &str) -> u32 {
+    use oxc_span::GetSpan;
+    let start =
+        property_expression(root, "projects").map_or(root.span().start, |value| value.span().start);
+    source[..start as usize]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count() as u32
+        + 1
 }

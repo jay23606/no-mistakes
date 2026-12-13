@@ -121,6 +121,43 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         .err()
         .unwrap()
         .is::<super::UnresolvedProjects>());
+    let issues = Default::default();
+    let mut partial = GraphProjects::new(&tsconfig, snapshot.source_store_for(&root));
+    partial.unresolved = Some(&issues);
+    let config = load_selected(
+        &root,
+        &["obscured-sibling.config.ts".into()],
+        None,
+        Some(&partial.sources),
+        Some(&partial),
+    )
+    .unwrap();
+    assert_eq!(config.projects.len(), 1);
+    assert_eq!(config.projects[0].test_dir, "desktop");
+    assert_eq!(issues.lock().unwrap().len(), 1);
+    let restored = load("restored-matchers.config.ts").unwrap();
+    assert!(restored.matcher_warnings(&root).is_empty());
+    assert_eq!(restored.projects[0].test_match, ["**/*.pw.ts"]);
+    let explicit = load("imported-filters-explicit.config.ts").unwrap();
+    assert_eq!(explicit.projects[0].test_dir, "browser");
+    assert!(explicit.projects[0].test_match.is_empty());
+    assert!(explicit.matcher_warnings(&root).is_empty());
+    let filtered = load("imported-filters.config.ts").unwrap();
+    assert_eq!(filtered.projects[0].test_dir, "desktop");
+    assert!(filtered.projects[0].test_match.is_empty());
+    assert_eq!(filtered.projects[0].test_ignore, ["**/skip/**"]);
+    assert!(filtered.matcher_warnings(&root).is_empty());
+    assert!(!load("opaque-filters.config.ts")
+        .unwrap()
+        .matcher_warnings(&root)
+        .is_empty());
+    let recovered = load("imported-directory.config.ts").unwrap();
+    let dirs: Vec<_> = recovered
+        .projects
+        .iter()
+        .map(|p| p.test_dir.as_str())
+        .collect();
+    assert_eq!(dirs, ["desktop", "browser"]);
     let overridden = load("getter-override.config.ts").unwrap();
     assert_eq!(overridden.projects.len(), 1);
     assert!(load("opaque.config.ts")
@@ -137,6 +174,9 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         ("logical-comparison.config.ts", "browser"),
         ("logical-absent.config.ts", "browser"),
         ("logical-disabled.config.ts", "browser"),
+        ("unused-directory.config.ts", "desktop"),
+        ("imported-retries.config.ts", "."),
+        ("nested-retries.config.ts", "desktop"),
         ("conditional.config.ts", "browser"),
         ("conditional-options.config.ts", "."),
         ("type-only.config.ts", "desktop"),
@@ -161,6 +201,11 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         "logical-directory.config.ts",
         "logical-opaque.config.ts",
         "logical-mutation.config.ts",
+        "written-directory.config.ts",
+        "written-profile-member.config.ts",
+        "unknown-directory.config.ts",
+        "unknown-empty.config.ts",
+        "unknown-project-directory.config.ts",
         "bound-factory.config.ts",
         "bound-parameter.config.ts",
         "direct-wrapper.config.ts",
@@ -186,4 +231,86 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         .err()
         .expect("unknown imported spread");
     assert!(error.is::<super::UnresolvedProjects>());
+}
+
+use super::{load_selected, GraphProjects};
+use crate::codebase::ts_resolver::{normalize_path, TsConfig};
+use crate::codebase::ts_source::VisiblePathSnapshot;
+use std::path::Path;
+
+#[test]
+fn playwright_inline_root_spread_recovers_project_directory() {
+    let root = normalize_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/codebase-analysis/playwright-mixed-projects/fixture"),
+    );
+    let snapshot = VisiblePathSnapshot::new(&root);
+    let tsconfig = TsConfig::default();
+    let graph = GraphProjects::new(&tsconfig, snapshot.source_store_for(&root));
+    let config = load_selected(
+        &root,
+        &["inline-root.config.ts".into()],
+        None,
+        Some(&graph.sources),
+        Some(&graph),
+    )
+    .unwrap();
+    assert_eq!(config.projects[0].test_dir, "desktop");
+    assert_eq!(
+        config.projects[0].test_id_attribute.as_deref(),
+        Some("data-pw")
+    );
+}
+
+#[test]
+fn playwright_inherited_getter_rejects_graph_scope() {
+    let root = normalize_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/codebase-analysis/playwright-mixed-projects/fixture"),
+    );
+    let snapshot = VisiblePathSnapshot::new(&root);
+    let tsconfig = TsConfig::default();
+    let graph = GraphProjects::new(&tsconfig, snapshot.source_store_for(&root));
+    let error = load_selected(
+        &root,
+        &["inherited-getter.config.ts".into()],
+        None,
+        Some(&graph.sources),
+        Some(&graph),
+    )
+    .err()
+    .expect("unsupported inherited directory");
+    assert!(error.to_string().contains("accessor for testDir"));
+}
+
+#[test]
+fn playwright_effective_directories_ignore_stale_and_unselected_options() {
+    let root = normalize_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/codebase-analysis/playwright-mixed-projects/fixture"),
+    );
+    let snapshot = VisiblePathSnapshot::new(&root);
+    let tsconfig = TsConfig::default();
+    let graph = GraphProjects::new(&tsconfig, snapshot.source_store_for(&root));
+    for file in [
+        "ordered-root.config.ts",
+        "ordered-project.config.ts",
+        "template-directory.config.ts",
+        "template-override.config.ts",
+    ] {
+        for resolver in [None, Some(&graph)] {
+            let parsed =
+                load_selected(&root, &[file.into()], None, Some(&graph.sources), resolver).unwrap();
+            assert_eq!(parsed.projects[0].test_dir, "desktop");
+        }
+    }
+    let selected = load_selected(
+        &root,
+        &["inherited-getter.config.ts".into(), "web.config.ts".into()],
+        Some("web"),
+        Some(&graph.sources),
+        Some(&graph),
+    )
+    .unwrap();
+    assert_eq!(selected.projects.len(), 2);
 }

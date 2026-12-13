@@ -18,7 +18,7 @@ use crate::integration_tests::test_config::shared_project_arrays::object_members
 };
 use exports::imported_object_options;
 use exports::imported_object_options as imported_options;
-use properties::merge_property;
+use properties::{merge_options, merge_property, obscure_selection};
 
 fn object_call_ops() -> ObjectCallOps<Options> {
     ObjectCallOps {
@@ -45,8 +45,9 @@ pub(super) fn project_object_options(
     for property in &object.properties {
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
-                let name = shared::property_key_name(&property.key);
+                let name = crate::ast::property_key_name(&property.key);
                 if property.key.is_computed() && name.is_none() {
+                    obscure_selection(&mut options, ctx, property.span());
                     deadlines::obscure(
                         &mut options.deadlines,
                         ctx.path,
@@ -65,8 +66,25 @@ pub(super) fn project_object_options(
                 )?;
             }
             ObjectPropertyKind::MethodProperty(property) => {
+                let warning = |key| {
+                    Some(super::super::Patterns::opaque_spread(
+                        property.span(),
+                        ctx.source,
+                        ctx.path,
+                        key,
+                    ))
+                };
+                match crate::ast::property_key_name(&property.key).as_deref() {
+                    Some("testMatch") => options.test_match = warning("testMatch"),
+                    Some("testIgnore") => options.test_ignore = warning("testIgnore"),
+                    Some("testDir") => options.directory_unknown = true,
+                    None if property.key.is_computed() => {
+                        obscure_selection(&mut options, ctx, property.span())
+                    }
+                    _ => {}
+                }
                 if property.kind != ObjectMethodKind::Method
-                    && shared::property_key_name(&property.key).as_deref() == Some("timeout")
+                    && crate::ast::property_key_name(&property.key).as_deref() == Some("timeout")
                 {
                     options.deadlines.case = Some(deadlines::unknown(
                         DeadlineUnknownReason::Accessor,
@@ -79,6 +97,10 @@ pub(super) fn project_object_options(
                 if let Some(imported) = spread_options(&spread.argument, ctx)? {
                     merge_options(&mut options, imported);
                 } else {
+                    if !super::root_spreads::conditional::preserves_selection(&spread.argument, ctx)
+                    {
+                        obscure_selection(&mut options, ctx, spread.span());
+                    }
                     deadlines::obscure(
                         &mut options.deadlines,
                         ctx.path,
@@ -158,29 +180,4 @@ pub(super) fn expression_object<'a>(
 ) -> Option<&'a ObjectExpression<'a>> {
     let mut seen = BTreeSet::new();
     shared::expression_config_object(expression, bindings, &mut seen)
-}
-
-fn merge_options(base: &mut Options, next: Options) {
-    base.deadlines.overlay(next.deadlines);
-    if next.base_url.is_some() {
-        base.base_url = next.base_url;
-    }
-    if next.test_id_attribute.is_some() {
-        base.test_id_attribute = next.test_id_attribute;
-    }
-    if next.browser_use.is_some() {
-        base.browser_use = next.browser_use;
-    }
-    if next.name.is_some() {
-        base.name = next.name;
-    }
-    if next.test_dir.is_some() {
-        base.test_dir = next.test_dir;
-    }
-    if next.test_match.is_some() {
-        base.test_match = next.test_match;
-    }
-    if next.test_ignore.is_some() {
-        base.test_ignore = next.test_ignore;
-    }
 }

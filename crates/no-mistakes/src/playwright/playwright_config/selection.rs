@@ -84,7 +84,7 @@ impl<'a> GraphProjects<'a> {
         source: &str,
         path: &Path,
         config_dir: &Path,
-        root: &super::types::ParsedOptions,
+        root: &mut super::types::ParsedOptions,
     ) -> Result<(Vec<super::types::TestProject>, bool)> {
         let scoped;
         let legacy;
@@ -97,16 +97,40 @@ impl<'a> GraphProjects<'a> {
                 legacy = ImportResolver::new(self.tsconfig).with_visible_lookup(self);
                 &legacy
             };
-        let (projects, complete) = crate::integration_tests::runner_config::with_request_sources(
-            Arc::clone(&self.sources),
-            || {
-                crate::integration_tests::graph_project_options(
-                    program, object, source, path, resolver,
-                )
-            },
-        )?;
+        let uncertain_patterns = [&root.test_match, &root.test_ignore]
+            .into_iter()
+            .flatten()
+            .any(|patterns| !patterns.warnings.is_empty());
+        let (projects, mut complete, recovered_root) =
+            crate::integration_tests::runner_config::with_request_sources(
+                Arc::clone(&self.sources),
+                || {
+                    crate::integration_tests::graph_project_options(
+                        program,
+                        object,
+                        source,
+                        path,
+                        resolver,
+                        root.directory_unknown || uncertain_patterns,
+                    )
+                },
+            )?;
+        if let Some(resolved) = recovered_root {
+            if root.directory_unknown {
+                root.directory_unknown = resolved.directory_unknown;
+                root.test_dir = resolved.test_dir;
+            }
+            root.test_match = resolved.test_match;
+            root.test_ignore = resolved.test_ignore;
+        }
         let projects = projects
             .into_iter()
+            .filter(|project| {
+                let known = !project.directory_unknown
+                    && (!root.directory_unknown || project.test_dir.is_some());
+                complete &= known;
+                known
+            })
             .map(|project| {
                 let (base_url, test_id_attribute) = project.browser_use.unwrap_or_default();
                 let options = super::types::ParsedOptions {

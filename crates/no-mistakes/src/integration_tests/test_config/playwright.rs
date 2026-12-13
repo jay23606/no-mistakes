@@ -57,6 +57,8 @@ pub(crate) struct Options {
     pub(crate) browser_use: Option<(BrowserSetting, BrowserSetting)>,
     pub(crate) name: Option<String>,
     pub(crate) test_dir: Option<String>,
+    directory_error: Option<String>,
+    pub(crate) directory_unknown: bool,
     pub(crate) test_match: Option<Patterns>,
     pub(crate) test_ignore: Option<Patterns>,
 }
@@ -183,6 +185,12 @@ pub(crate) fn graph_project_options(
     source: &str,
     path: &Path,
     resolver: &dyn ImportResolution,
-) -> Result<(Vec<Options>, bool)> {
-    project_arrays::resolve(program, object, source, path, resolver)
+    recover_root: bool,
+) -> Result<(Vec<Options>, bool, Option<Options>)> {
+    let (projects, complete) = project_arrays::resolve(program, object, source, path, resolver)?;
+    if !recover_root {
+        return Ok((projects, complete, None));
+    }
+    project_arrays::root_options_inner(program, object, source, path, resolver, true)
+        .map(|(root, _)| (projects, complete, Some(root)))
 }

@@ -65,7 +65,11 @@ pub(super) fn merge_property(
         }
         Some("name") => options.name = shared::optional_string(value, ctx.source),
         Some("testDir") => {
-            options.test_dir = Some(shared::required_string(value, ctx.source, "testDir")?);
+            // A later spread or declaration can replace an unreadable directory.
+            options.directory_unknown = false;
+            let directory = shared::required_string(value, ctx.source, "testDir");
+            options.directory_error = directory.as_ref().err().map(ToString::to_string);
+            options.test_dir = directory.ok();
         }
         Some("testMatch") => {
             options.test_match = Some(Patterns::parse(
@@ -88,4 +92,50 @@ pub(super) fn merge_property(
         _ => {}
     }
     Ok(())
+}
+
+pub(super) fn obscure_selection(options: &mut Options, ctx: &Ctx<'_, '_>, span: oxc_span::Span) {
+    options.directory_error = None;
+    options.directory_unknown = true;
+    options.test_match = Some(Patterns::opaque_spread(
+        span,
+        ctx.source,
+        ctx.path,
+        "testMatch",
+    ));
+    options.test_ignore = Some(Patterns::opaque_spread(
+        span,
+        ctx.source,
+        ctx.path,
+        "testIgnore",
+    ));
+}
+
+pub(super) fn merge_options(base: &mut Options, next: Options) {
+    base.deadlines.overlay(next.deadlines);
+    if next.base_url.is_some() {
+        base.base_url = next.base_url;
+    }
+    if next.test_id_attribute.is_some() {
+        base.test_id_attribute = next.test_id_attribute;
+    }
+    if next.browser_use.is_some() {
+        base.browser_use = next.browser_use;
+    }
+    if next.name.is_some() {
+        base.name = next.name;
+    }
+    if next.test_dir.is_some() || next.directory_error.is_some() || next.directory_unknown {
+        base.directory_unknown = next.directory_unknown;
+        base.directory_error = next.directory_error;
+        if !next.directory_unknown || next.test_dir.is_some() {
+            base.test_dir = next.test_dir;
+        }
+    }
+    if next.test_match.is_some() {
+        base.test_match = next.test_match;
+    }
+    if next.test_ignore.is_some() {
+        base.test_ignore = next.test_ignore;
+    }
 }
