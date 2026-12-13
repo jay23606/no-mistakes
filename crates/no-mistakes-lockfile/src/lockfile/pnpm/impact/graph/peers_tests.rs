@@ -138,3 +138,36 @@ fn auto_installed_peers_are_optional_and_patches_still_matter() {
     let new = fixture_text("fixtures/test-plan/pnpm-impact/peer-patch-changed.yaml");
     assert_eq!(plan_impact(&old, &new, []).names, ["adapter"]);
 }
+
+#[test]
+fn stale_suffix_keeps_the_carrier_without_seeding_the_pinned_peer() {
+    let old = fixture_text("fixtures/test-plan/pnpm-impact/peer-stale/fixture/pnpm-lock.yaml");
+    let new =
+        fixture_text("fixtures/test-plan/pnpm-impact/peer-stale/fixture/changes/pnpm-lock.yaml");
+    for (before, after) in [(&old, &new), (&new, &old)] {
+        let impact = plan_impact(before, after, []);
+        assert_eq!(impact.names, ["adapter"]);
+        assert_eq!(impact.importer_paths["adapter"], ["app"]);
+        assert!(impact.optional_names.is_empty());
+    }
+}
+
+#[test]
+fn ordinary_pin_does_not_mask_a_nested_change_to_a_peer_with_the_same_name() {
+    let old = fixture_text("fixtures/test-plan/pnpm-impact/peer-stale-nested-old.yaml");
+    let new = fixture_text("fixtures/test-plan/pnpm-impact/peer-stale-nested-new.yaml");
+    let impact = plan_impact(&old, &new, []);
+    assert!(
+        impact.names.iter().any(|name| name == "types"),
+        "{impact:?}"
+    );
+}
+
+#[test]
+fn a_fixed_pin_switch_between_retained_snapshots_only_seeds_the_changed_alias() {
+    let old = fixture_text("fixtures/test-plan/pnpm-impact/peer-fixed-retained-old.yaml");
+    let new = fixture_text("fixtures/test-plan/pnpm-impact/peer-fixed-retained-new.yaml");
+    let impact = plan_impact(&old, &new, []);
+    assert_eq!(impact.names, ["current"]);
+    assert_eq!(impact.importer_paths["current"], ["app"]);
+}
