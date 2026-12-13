@@ -1,0 +1,220 @@
+import { pool } from "./db";
+
+export async function replaced(replacement, url) {
+  let client = await pool.connect();
+  async function finish() {
+    client = replacement;
+    client.release();
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function released(replacement, url) {
+  let client = await pool.connect();
+  async function finish() {
+    client.release();
+    client = replacement;
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function changed(flag, other) {
+  let client = await pool.connect();
+  async function finish() {
+    if (flag) client = other;
+    client.release();
+    await pool.query("select 1");
+  }
+  await finish();
+}
+
+export async function unrelated(other, url) {
+  let client = await pool.connect();
+  function replace() {
+    client = other;
+  }
+  async function finish() {
+    client.label = "done";
+    client.release();
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function passed(other, url) {
+  const client = await pool.connect();
+  async function finish(value) {
+    value = other;
+    value.release();
+    await fetch(url);
+  }
+  await finish(client);
+}
+
+export async function destructured(other, url) {
+  let client = await pool.connect();
+  async function finish() {
+    [client] = other;
+    client.release();
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function aliasAfter(url, other) {
+  let client = await pool.connect();
+  async function finish() {
+    client.release();
+    client = other;
+    client = null;
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function bothReleased(discard, url) {
+  let client = await pool.connect();
+  async function finish() {
+    if (discard) {
+      client.release(true);
+      client = null;
+    } else {
+      client.release();
+    }
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function oneReplaced(discard, other, url) {
+  let client = await pool.connect();
+  async function finish() {
+    if (discard) {
+      client.release(true);
+      client = null;
+    } else {
+      client = other;
+      client.release();
+    }
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function rejected(other, url) {
+  let client = await pool.connect();
+  async function finish() {
+    try {
+      try {
+        await client.query("select 1");
+        client.release();
+      } finally {
+        client = other;
+      }
+    } catch {
+      client.release();
+    }
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function caught(other, url) {
+  let client = await pool.connect();
+  async function finish() {
+    try {
+      await client.query("select 2");
+      client.release();
+    } catch {
+      client.release();
+    } finally {
+      client = other;
+    }
+    await fetch(url);
+  }
+  await finish();
+}
+
+export async function flags(discard, url) {
+  const client = await pool.connect();
+  async function finish() {
+    try {
+      const safe = true;
+      if (discard) client.release(true);
+      else client.release();
+    } finally {
+      await fetch(url);
+    }
+  }
+  await finish();
+}
+
+export async function condition(check, url) {
+  const client = await pool.connect();
+  async function finish() {
+    try {
+      if (check()) client.release(true);
+      else client.release();
+    } finally {
+      await fetch(url);
+    }
+  }
+  await finish();
+}
+
+export async function disposable(discard, url) {
+  const client = await pool.connect();
+  async function finish() {
+    try {
+      using resource = discard;
+      if (discard) client.release(true);
+      else client.release();
+    } finally {
+      await fetch(url);
+    }
+  }
+  await finish();
+}
+
+export async function shadowedFlag(discard, url) {
+  const client = await pool.connect();
+  async function finish() {
+    try {
+      const safe = discard;
+      let discard = true;
+      if (discard) client.release(true);
+      else client.release();
+    } finally {
+      await fetch(url);
+    }
+  }
+  await finish();
+}
+
+export async function negatedFlag(discard, url) {
+  const client = await pool.connect();
+  async function finish() {
+    try {
+      if (!discard) client.release();
+      else client.release(true);
+    } finally {
+      await fetch(url);
+    }
+  }
+  await finish();
+}
+
+export async function negatedCall(check, url) {
+  const client = await pool.connect();
+  async function finish() {
+    try {
+      if (!check()) client.release();
+      else client.release(true);
+    } finally {
+      await fetch(url);
+    }
+  }
+  await finish();
+}

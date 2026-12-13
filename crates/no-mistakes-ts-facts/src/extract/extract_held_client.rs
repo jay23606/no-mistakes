@@ -26,12 +26,16 @@ pub struct HeldClosureGuard {
     pub name: String,
     pub last_release: u32,
     pub after_release: Vec<u32>,
+    /// Disjoint statement spans reached only after release, in source order.
+    pub released_regions: Vec<(u32, u32)>,
 }
 
 /// Opt-in facts collected for cross-module PostgreSQL held-client analysis.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeldClientFacts {
     pub enabled: bool,
+    /// Direct writes to an outer binding by each helper.
+    pub capture_writes: FxHashMap<CallableId, FxHashMap<String, Vec<u32>>>,
     pub reassigned: FxHashSet<CallableId>,
     pub array_receivers: FxHashSet<(u32, u32)>,
     pub first_suspension: FxHashMap<CallableId, u32>,
@@ -49,6 +53,27 @@ pub struct HeldClientFacts {
 }
 
 impl ImportCollector {
+    pub(super) fn note_held_capture_write(&mut self, depth: usize, name: &str, offset: u32) {
+        // Parameters and local declarations belong to the current function.
+        // Parameter invalidation already accounts for their argument mapping.
+        if depth >= self.var_scope_stack.last().copied().unwrap_or(0) {
+            return;
+        }
+        if let Some(owner) = self.current_function_id() {
+            let writes = self
+                .value_flow
+                .held_client
+                .capture_writes
+                .entry(owner)
+                .or_default();
+            if let Some(offsets) = writes.get_mut(name) {
+                offsets.push(offset);
+            } else {
+                writes.insert(name.to_owned(), vec![offset]);
+            }
+        }
+    }
+
     pub(super) fn note_held_client_binding(
         &mut self,
         pattern: &BindingPattern<'_>,
@@ -132,11 +157,7 @@ impl ImportCollector {
                         .first_suspension
                         .insert(owner, end);
                 }
-                record_closure_guards(
-                    statements,
-                    owner,
-                    &mut self.value_flow.held_client.closure_guards,
-                );
+                record_closure_guards(statements, owner, self);
             }
         }
         let owner = self.current_function_id();

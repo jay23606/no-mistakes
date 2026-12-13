@@ -1,6 +1,9 @@
 use super::extract_held_client_flow_control::loop_body;
 use super::extract_held_client_release::release_statement_name;
-use oxc_ast::ast::Statement;
+use super::ImportCollector;
+use crate::syntax_helpers::unwrap_ts_wrappers;
+use oxc_ast::ast::{BindingPattern, CallExpression, Expression, Statement};
+use oxc_ast_visit::{walk, Visit};
 
 pub(super) fn collect_release_names(statements: &[Statement<'_>], names: &mut Vec<String>) {
     for stmt in statements {
@@ -40,5 +43,80 @@ pub(super) fn collect_release_names(statements: &[Statement<'_>], names: &mut Ve
             }
             _ => {}
         }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Guard<'a> {
+    pub(super) locals: Vec<String>,
+    pub(super) name: &'a str,
+    pub(super) collector: &'a ImportCollector,
+}
+
+impl Guard<'_> {
+    pub(super) fn scoped(&self, statements: &[Statement<'_>]) -> Self {
+        let mut scoped = self.clone();
+        for stmt in statements {
+            if let Statement::VariableDeclaration(decl) = stmt {
+                if !decl.kind.is_var() {
+                    for item in &decl.declarations {
+                        for id in item.id.get_binding_identifiers() {
+                            scoped.locals.push(id.name.to_string());
+                        }
+                    }
+                }
+            }
+            if let Statement::ClassDeclaration(class) = stmt {
+                if let Some(id) = &class.id {
+                    scoped.locals.push(id.name.to_string());
+                }
+            }
+        }
+        scoped
+    }
+
+    fn safe_read(&self, expr: &Expression<'_>) -> bool {
+        let mut expr = unwrap_ts_wrappers(expr);
+        while let Expression::UnaryExpression(unary) = expr {
+            if unary.operator != oxc_syntax::operator::UnaryOperator::LogicalNot {
+                return false;
+            }
+            expr = unwrap_ts_wrappers(&unary.argument);
+        }
+        if let Expression::Identifier(id) = expr {
+            let name = id.name.as_str();
+            if self.locals.iter().any(|local| local == name) {
+                return false;
+            }
+            return self
+                .collector
+                .callee_binding_scope(name)
+                .and_then(|scope| self.collector.value_parameter_indexes.get(&scope))
+                .is_some_and(|params| params.contains_key(name));
+        }
+        expr.is_literal()
+    }
+
+    pub(super) fn may_throw(&self, stmt: &Statement<'_>) -> bool {
+        match stmt {
+            Statement::IfStatement(branch) => !self.safe_read(&branch.test),
+            Statement::VariableDeclaration(decl) if decl.kind.is_using() => true,
+            Statement::VariableDeclaration(decl) => decl.declarations.iter().any(|item| {
+                item.init.as_ref().is_some_and(|expr| {
+                    !matches!(item.id, BindingPattern::BindingIdentifier(_))
+                        || !self.safe_read(expr)
+                })
+            }),
+            _ => super::extract_held_client_flow::may_throw(stmt),
+        }
+    }
+}
+
+pub(super) struct CallFinder<'a>(pub(super) &'a mut Vec<u32>);
+
+impl<'a> Visit<'a> for CallFinder<'_> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.0.push(call.span.start);
+        walk::walk_call_expression(self, call);
     }
 }
