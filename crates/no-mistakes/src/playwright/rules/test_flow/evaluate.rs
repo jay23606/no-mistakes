@@ -10,6 +10,7 @@ use std::{path::Path, rc::Rc};
 mod calls;
 mod failures;
 mod frame;
+mod locator;
 mod trial;
 use failures::{report_failure, report_source_failure};
 
@@ -20,15 +21,17 @@ enum Runtime<'a> {
     Other,
     Context,
     Page(u32),
-    Locator(u32),
-    FrameLocator(u32),
+    Locator(locator::Location),
+    FrameLocator(locator::Location),
     Keyboard(u32),
     Mouse(u32),
     Object(Rc<Object<'a>>),
     Expect,
     Assertion(Option<(u32, bool)>),
     Boolean(bool),
-    PopupEvent,
+    Text(std::sync::Arc<str>),
+    Number(f64),
+    UnknownEvent,
     Options(Option<bool>),
     ContainerWithFixture { trial: Option<bool> },
 }
@@ -36,7 +39,7 @@ enum Runtime<'a> {
 struct Object<'a> {
     file: &'a Path,
     class: &'a Class,
-    properties: FxHashMap<&'a str, Runtime<'a>>,
+    properties: std::cell::RefCell<FxHashMap<&'a str, Runtime<'a>>>,
     params: FxHashMap<SymbolId, Runtime<'a>>,
 }
 

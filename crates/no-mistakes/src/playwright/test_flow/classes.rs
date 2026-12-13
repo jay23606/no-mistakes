@@ -134,7 +134,8 @@ fn is_inert_field(value: &Value) -> bool {
         | Value::This
         | Value::Other
         | Value::Boolean(_)
-        | Value::PopupEvent => true,
+        | Value::Number(_)
+        | Value::Text(_) => true,
         _ => false,
     }
 }

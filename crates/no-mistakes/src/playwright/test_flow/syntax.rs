@@ -90,7 +90,6 @@ impl Syntax<'_, '_> {
                     })
             }),
             Expression::ThisExpression(_) => Value::This,
-            Expression::BooleanLiteral(value) => Value::Boolean(value.value),
             Expression::StaticMemberExpression(member) if !member.optional => Value::Member(
                 Box::new(self.value(&member.object)?),
                 member.property.name.to_string(),
@@ -118,25 +117,13 @@ impl Syntax<'_, '_> {
             Expression::ArrayExpression(_) => {
                 Value::Container(super::containers::collect(self, expression, Trial::Absent))
             }
-            Expression::TemplateLiteral(template)
-                if template.expressions.is_empty()
-                    && template
-                        .quasis
-                        .first()
-                        .and_then(|quasi| quasi.value.cooked)
-                        .is_some_and(|text| text == "popup") =>
-            {
-                Value::PopupEvent
+            Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
+                Value::Text(template.quasis.first()?.value.cooked?.as_str()?.into())
             }
             Expression::TemplateLiteral(_) => Value::Template(
                 super::containers::collect(self, expression, Trial::Absent).operations,
             ),
-            Expression::StringLiteral(literal) if literal.value == "popup" => Value::PopupEvent,
-            Expression::StringLiteral(_)
-            | Expression::NumericLiteral(_)
-            | Expression::NullLiteral(_)
-            | Expression::RegExpLiteral(_) => Value::Other,
-            _ => return None,
+            _ => return literal(expression),
         })
     }
 
@@ -188,4 +175,20 @@ pub(super) fn static_key(key: &PropertyKey<'_>, expected: &str) -> bool {
         key,
         PropertyKey::StaticIdentifier(_) | PropertyKey::StaticStringLiteral(_)
     ) && key.static_name().is_some_and(|name| name == expected)
+}
+
+fn literal(expression: &Expression<'_>) -> Option<Value> {
+    Some(match expression {
+        Expression::BooleanLiteral(value) => Value::Boolean(value.value),
+        Expression::StringLiteral(literal) => Value::Text(literal.value.as_str()?.into()),
+        Expression::NumericLiteral(number) => Value::Number(number.value),
+        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
+            let Expression::NumericLiteral(number) = unary.argument.get_inner_expression() else {
+                return None;
+            };
+            Value::Number(-number.value)
+        }
+        Expression::NullLiteral(_) | Expression::RegExpLiteral(_) => Value::Other,
+        _ => return None,
+    })
 }
