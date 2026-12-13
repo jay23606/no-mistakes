@@ -81,6 +81,15 @@ impl<'a> Projector<'a, '_> {
                     if !native || self.dirname_has_lexical_dot(inner, depth) {
                         origin.mark_inexact();
                     }
+                    if native
+                        && origin.anchor == PathAnchor::Module
+                        && !origin.inexact_components
+                        && !origin.dynamic
+                        && origin.segments.iter().all(|part| part == "..")
+                    {
+                        origin.segments.push("..".into());
+                        return origin.with_value_kind(kind);
+                    }
                     origin.parent(native).with_value_kind(kind)
                 } else {
                     if self.exact_url_conversion(call, name, inner) {
@@ -100,7 +109,22 @@ impl<'a> Projector<'a, '_> {
 
     fn dirname_has_lexical_dot(&mut self, inner: &Expression<'a>, depth: usize) -> bool {
         // Node removes the final lexical component before normalizing the path.
-        self.path_text(inner, depth + 1).is_some_and(|path| {
+        if depth >= 16 {
+            return true;
+        }
+        if let Expression::Identifier(id) = inner.get_inner_expression() {
+            if let Some(init) = self.const_init(id) {
+                return self.dirname_has_lexical_dot(init, depth + 1);
+            }
+        }
+        let path = self.path_text(inner, depth + 1).or_else(|| {
+            // A module anchor has no constant text, but its tail can still end in a dot.
+            let Expression::TemplateLiteral(template) = inner.get_inner_expression() else {
+                return None;
+            };
+            self.template_text(template, depth + 1, true)
+        });
+        path.is_some_and(|path| {
             matches!(
                 path.trim_end_matches(['/', '\\'])
                     .rsplit(['/', '\\'])

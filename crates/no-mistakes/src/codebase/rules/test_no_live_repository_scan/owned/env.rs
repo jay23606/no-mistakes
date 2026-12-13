@@ -1,6 +1,7 @@
 //! Which `process.env` variables are only ever set to an owned temp root.
 mod lifecycle;
 
+use super::super::provenance::GlobWrite;
 use super::path_provenance;
 use crate::codebase::dependencies::graph::TsFactLookup;
 use crate::codebase::ts_source::module_facts::arguments::{PathAnchor, PathOrigin};
@@ -8,7 +9,6 @@ use crate::config::v2::schema::StringOrList;
 use crate::config::v2::NoMistakesConfig;
 use crate::fx::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
-
 #[derive(Default)]
 pub(super) struct EnvWrites {
     /// A write this pass cannot attribute to a variable, or a file it cannot read.
@@ -18,7 +18,7 @@ pub(super) struct EnvWrites {
     owned: FxHashMap<String, bool>,
     // A directory name may contain wildcard characters literally. Only glob callers
     // need to reject a fixture reached after such a component.
-    late_fixture: FxHashMap<String, (PathBuf, u32)>,
+    late_fixture: [FxHashMap<String, GlobWrite>; 2],
 }
 
 impl EnvWrites {
@@ -61,17 +61,29 @@ impl EnvWrites {
                 cleanup.constrain_resets(found, &mut reset_names);
             }
             for write in provenance.iter().flat_map(|found| &found.env_writes) {
-                if write.origin.atoms().iter().any(|atom| {
-                    atom.anchor != PathAnchor::Temp
-                        && owned_origin(atom, fixture_dirs)
-                        && !atom
-                            .fixed_components(true)
-                            .any(|part| fixture_dirs.contains(part))
-                }) {
-                    writes
-                        .late_fixture
-                        .entry(write.name.clone())
-                        .or_insert_with(|| (file.clone(), write.line));
+                for node in [true, false] {
+                    for atom in write.origin.atoms() {
+                        if atom.anchor == PathAnchor::Temp || !owned_origin(atom, fixture_dirs) {
+                            continue;
+                        }
+                        let directory =
+                            super::super::provenance::module_pattern(atom, file, node, root);
+                        if directory.is_none()
+                            && atom
+                                .fixed_components(true)
+                                .any(|part| fixture_dirs.contains(part))
+                        {
+                            continue;
+                        }
+                        writes.late_fixture[usize::from(node)]
+                            .entry(write.name.clone())
+                            .or_insert_with(|| GlobWrite {
+                                file: file.clone(),
+                                line: write.line,
+                                directory,
+                            });
+                        break;
+                    }
                 }
                 let entry = writes.owned.entry(write.name.clone()).or_insert(true);
                 *entry &= owned_origin(&write.origin, fixture_dirs)
@@ -91,8 +103,13 @@ impl EnvWrites {
         writes
     }
 
-    pub(super) fn late_fixture(&self, name: &str) -> Option<&(PathBuf, u32)> {
-        self.late_fixture.get(name)
+    pub(super) fn late_fixture(
+        &self,
+        name: &str,
+        site: &crate::codebase::dependencies::graph::ResolvedCallSite,
+    ) -> Option<&GlobWrite> {
+        self.late_fixture[usize::from(super::super::enumerators::uses_node_glob_syntax(site))]
+            .get(name)
     }
 
     pub(super) fn local_known(&self) -> bool {

@@ -15,7 +15,7 @@ impl Owners<'_> {
         facts: &dyn TsFactLookup,
         fixture_dirs: &[&str],
         text: Option<&ArgumentText>,
-        glob: bool,
+        glob: Option<(&ResolvedCallSite, &std::path::Path)>,
     ) -> Step {
         if argument.require_scalar
             && argument.value_kind != PathValueKind::Scalar
@@ -29,7 +29,22 @@ impl Owners<'_> {
         if let Some(block) = arg_block(argument, fixture_dirs) {
             return Step::Block(caller_cause(caller, block, text));
         }
-        match classify_path(Some(argument), fixture_dirs, glob) {
+        if let Some(dir) = glob.and_then(|(site, file)| {
+            super::super::provenance::module_pattern(
+                argument,
+                file,
+                super::super::enumerators::uses_node_glob_syntax(site),
+                &self.root,
+            )
+        }) {
+            return Step::Block(super::cause::Cause::new(
+                super::cause::CauseKind::ModulePattern,
+                caller.file.clone(),
+                caller.line,
+                dir,
+            ));
+        }
+        match classify_path(Some(argument), fixture_dirs, glob.is_some()) {
             Verdict::Allowed => return Step::Seed,
             Verdict::Live(_) if argument.param.is_none() && argument.environment().is_none() => {
                 return Step::Block(caller_cause(caller, ArgBlock::Live, text));
@@ -41,7 +56,7 @@ impl Owners<'_> {
                 .root_tails
                 .iter()
                 .all(|tail| self.safe_suffix(tail, caller, facts, 0))
-                || (glob && self.env.late_fixture(name).is_some())
+                || glob.is_some_and(|(site, _)| self.env.late_fixture(name, site).is_some())
                 || !self.env_argument_owned(name, capture, caller, facts)
             {
                 let block = live_or_variable(argument, fixture_dirs);

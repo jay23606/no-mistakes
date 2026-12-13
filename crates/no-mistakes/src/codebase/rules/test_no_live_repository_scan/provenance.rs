@@ -49,13 +49,14 @@ pub(super) fn classify_scan(
     origin: Option<&PathOrigin>,
     site: &ResolvedCallSite,
     fixture_dirs: &[&str],
+    root: &std::path::Path,
 ) -> Verdict {
     if super::enumerators::is_import_meta_glob(site)
         && origin.is_some_and(|origin| origin.anchor == PathAnchor::Absolute)
     {
         return Verdict::Live("a path under the Vite project root");
     }
-    let unsafe_pattern = unsafe_glob_pattern(origin, site);
+    let unsafe_pattern = unsafe_glob_pattern(origin, site, root);
     let verdict = classify_path(
         origin,
         fixture_dirs,
@@ -69,19 +70,9 @@ pub(super) fn classify_scan(
     verdict
 }
 
-pub(super) fn unsafe_glob_pattern(origin: Option<&PathOrigin>, site: &ResolvedCallSite) -> bool {
-    super::enumerators::is_glob(site)
-        && origin.is_some_and(|origin| {
-            let node_glob = super::enumerators::uses_node_glob_syntax(site);
-            origin.atoms().iter().any(|atom| {
-                if node_glob {
-                    atom.unsafe_node_glob_segments
-                } else {
-                    atom.unsafe_glob_segments
-                }
-            })
-        })
-}
+#[path = "module_pattern.rs"]
+mod pattern;
+pub(super) use pattern::{module_pattern, scan_directory, unsafe_glob_pattern, GlobWrite, GLOB_FIX};
 
 pub(super) fn classify(origin: Option<&PathOrigin>, fixture_dirs: &[&str]) -> Verdict {
     classify_path(origin, fixture_dirs, false)

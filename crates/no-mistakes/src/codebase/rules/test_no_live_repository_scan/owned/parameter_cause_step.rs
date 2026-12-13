@@ -29,7 +29,7 @@ impl Owners<'_> {
             relative,
             parents,
             require_scalar,
-            glob,
+            glob: glob_site,
             require_exact,
         } = parameter;
         let empty = PathProvenance::default();
@@ -55,7 +55,12 @@ impl Owners<'_> {
                     atom.param_member = Some(member.to_owned());
                     atom.require_scalar |= scalar;
                     atom.param_default = default.map(|default| {
-                        super::super::defaults::forward_default(default, index, &atom)
+                        super::super::defaults::forward_default(
+                            default,
+                            index,
+                            &atom,
+                            caller.target_node.as_ref().and_then(|node| node.as_file()),
+                        )
                     });
                     Some(atom)
                 })
@@ -90,7 +95,7 @@ impl Owners<'_> {
                         relative,
                         parents,
                         require_scalar,
-                        glob,
+                        glob: glob_site,
                         require_exact,
                     },
                     facts,
@@ -99,7 +104,7 @@ impl Owners<'_> {
                 return steps
                     .into_iter()
                     .map(|step| {
-                        if !present && matches!(step, Step::Block(_)) {
+                        if !present && matches!(&step, Step::Block(cause) if cause.kind != CauseKind::ModulePattern) {
                             Step::Block(caller_cause(caller, ArgBlock::Omitted, text))
                         } else {
                             step
@@ -108,9 +113,13 @@ impl Owners<'_> {
                     .collect();
             }
         }
+        let glob = glob_site.is_some();
         if argument.is_none() {
             if let Some(observed) = unproven_argument(provenance, caller.offset, index) {
-                if matches!(classify_path(Some(observed), fixture_dirs, glob), Verdict::Live(_)) {
+                if matches!(
+                    classify_path(Some(observed), fixture_dirs, glob),
+                    Verdict::Live(_)
+                ) {
                     return vec![Step::Block(caller_cause(caller, ArgBlock::Live, text))];
                 }
             }
@@ -145,7 +154,7 @@ impl Owners<'_> {
                 }
                 argument.relative |= relative;
                 argument.require_scalar |= require_scalar && argument.value_kind != crate::codebase::ts_source::module_facts::arguments::PathValueKind::Scalar;
-                let step = self.argument_step(&argument, caller, facts, fixture_dirs, text, glob);
+                let step = self.argument_step(&argument, caller, facts, fixture_dirs, text, glob_site.map(|site| (site, caller.file.as_path())));
                 // Following the parameter would discard the path transformation.
                 if require_exact && matches!(step, Step::Follow(..)) && !plain_parameter(&argument) {
                     return Step::Block(caller_cause(caller, ArgBlock::Forwarded, text));
