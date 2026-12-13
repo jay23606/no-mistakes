@@ -326,3 +326,138 @@ fn expand_single_param_rewrite() {
     assert_eq!(virtual_routes.len(), 1);
     assert_eq!(virtual_routes[0].pattern, "/documentation/:section");
 }
+
+#[test]
+fn contained_preserved_catchall_and_optional_server_patterns() {
+    assert!(destination_contained_by_route(
+        &["files"],
+        &["files", ":path*"]
+    ));
+    assert!(destination_contained_by_route(
+        &["files", "docs", "start"],
+        &["files", ":path*"]
+    ));
+    assert!(destination_contained_by_route(
+        &["files", "**"],
+        &["files", ":path*"]
+    ));
+    assert!(!destination_contained_by_route(
+        &["files"],
+        &["files", ":path+"]
+    ));
+    assert!(destination_contained_by_route(
+        &["files", "docs", "start"],
+        &["files", ":path+"]
+    ));
+    assert!(destination_contained_by_route(
+        &["files", "*"],
+        &["files", ":path+"]
+    ));
+    assert!(!destination_contained_by_route(
+        &["files", "**"],
+        &["files", ":path+"]
+    ));
+    assert!(destination_contained_by_route(
+        &["api", "users"],
+        &["api", "users", ":id?"]
+    ));
+    assert!(destination_contained_by_route(
+        &["api", "users", "42"],
+        &["api", "users", ":id?"]
+    ));
+    assert!(!destination_contained_by_route(
+        &["api", "users", "42", "extra"],
+        &["api", "users", ":id?"]
+    ));
+    assert!(destination_contained_by_route(
+        &["api", "users", "*"],
+        &["api", "users", ":id?"]
+    ));
+    assert!(!destination_contained_by_route(
+        &["api", "users", "**"],
+        &["api", "users", ":id?"]
+    ));
+    assert!(destination_contained_by_route(
+        &["api", "users", "42", "orders"],
+        &["api", "users", "*", "orders"]
+    ));
+    assert!(destination_contained_by_route(
+        &[":locale", "users", "*"],
+        &[":lang?", "users", ":id"]
+    ));
+    assert!(!destination_contained_by_route(
+        &[":locale", "users", "**"],
+        &[":lang?", "users", ":id"]
+    ));
+    assert!(!destination_contained_by_route(
+        &["users", "*"],
+        &["users", ":id", "orders"]
+    ));
+    assert!(destination_contained_by_route(
+        &["api", "team", "profiles"],
+        &["api", "team", ":version?", "profiles", ":id?"]
+    ));
+    assert!(destination_contained_by_route(
+        &["api", "team", "v1", "profiles", "42"],
+        &["api", "team", ":version?", "profiles", ":id?"]
+    ));
+    assert!(!destination_contained_by_route(
+        &["api", "team", "v1", "other", "42"],
+        &["api", "team", ":version?", "profiles", ":id?"]
+    ));
+}
+
+#[test]
+fn expand_keeps_catchall_source_for_optional_and_catchall_routes_without_matching_plain_param() {
+    use crate::codebase::ts_routes::matcher;
+
+    let single = PathBuf::from("/app/users/[id]/page.tsx");
+    let catchall = PathBuf::from("/app/users/[...rest]/page.tsx");
+    let optional = PathBuf::from("/api/users-optional.ts");
+    let routes = vec![
+        Route {
+            file: single.clone(),
+            pattern: "/users/:id".to_string(),
+        },
+        Route {
+            file: catchall.clone(),
+            pattern: "/users/*".to_string(),
+        },
+        Route {
+            file: optional.clone(),
+            pattern: "/users/:group?/:id?".to_string(),
+        },
+    ];
+    let rewrites = vec![
+        RewriteRule {
+            source: "/legacy/:rest+".to_string(),
+            destination: "/users/:rest+".to_string(),
+        },
+        RewriteRule {
+            source: "/alias/:id/:extra+".to_string(),
+            destination: "/users/:id+".to_string(),
+        },
+    ];
+    let virtual_routes = expand_rewrites(&rewrites, &routes);
+    assert!(virtual_routes.iter().all(|route| route.file != single));
+    assert!(virtual_routes
+        .iter()
+        .any(|route| route.file == catchall && route.pattern == "/legacy/*"));
+    assert!(virtual_routes
+        .iter()
+        .any(|route| route.file == optional && route.pattern == "/legacy/*"));
+    assert!(virtual_routes
+        .iter()
+        .any(|route| route.file == optional && route.pattern == "/alias/:id/*"));
+    let matched_files = |url: &str| -> Vec<PathBuf> {
+        virtual_routes
+            .iter()
+            .filter(|route| matcher::matches(url, &route.pattern))
+            .map(|route| route.file.clone())
+            .collect()
+    };
+    assert!(!matched_files("/legacy/42/orders").contains(&single));
+    assert!(matched_files("/legacy/42/orders").contains(&catchall));
+    assert!(matched_files("/legacy/team/42").contains(&optional));
+    assert!(matched_files("/alias/42/a/b").contains(&optional));
+}

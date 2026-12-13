@@ -105,7 +105,7 @@ fn imported_binding(import: &ImportBinding, facts: &FileFacts) -> Option<String>
     None
 }
 
-fn mount_prefixes(
+pub(super) fn mount_prefixes(
     file: &Path,
     binding: &str,
     facts: &HashMap<PathBuf, FileFacts>,
@@ -114,32 +114,36 @@ fn mount_prefixes(
     let mut walk = MountPrefixWalk {
         facts,
         mounts,
-        active_bindings: HashSet::new(),
+        active_bindings: HashMap::new(),
         seen_states: HashSet::new(),
         out: Vec::new(),
     };
-    walk.collect(file, binding, &RoutePaths::default());
+    walk.collect(file, binding, &RoutePaths::default(), 0);
     walk.out
 }
 
 struct MountPrefixWalk<'a> {
     facts: &'a HashMap<PathBuf, FileFacts>,
     mounts: &'a [ResolvedMount],
-    active_bindings: HashSet<(PathBuf, String)>,
+    active_bindings: HashMap<(PathBuf, String), usize>,
     seen_states: HashSet<(PathBuf, String, RoutePaths)>,
     out: Vec<RoutePaths>,
 }
 
 impl MountPrefixWalk<'_> {
-    fn collect(&mut self, file: &Path, binding: &str, suffix: &RoutePaths) {
+    /// Returns the shallowest active ancestor depth that truncated this
+    /// expansion, or `usize::MAX` when no active ancestor blocked it.
+    fn collect(&mut self, file: &Path, binding: &str, suffix: &RoutePaths, depth: usize) -> usize {
         let binding_key = (file.to_path_buf(), binding.to_string());
         let state_key = (file.to_path_buf(), binding.to_string(), suffix.clone());
-        if self.seen_states.contains(&state_key)
-            || !self.active_bindings.insert(binding_key.clone())
-        {
-            return;
+        if self.seen_states.contains(&state_key) {
+            return usize::MAX;
         }
-        self.seen_states.insert(state_key);
+        if let Some(&active_depth) = self.active_bindings.get(&binding_key) {
+            return active_depth;
+        }
+        self.active_bindings.insert(binding_key.clone(), depth);
+        let mut min_blocked_depth = usize::MAX;
         for mount in self
             .mounts
             .iter()
@@ -159,8 +163,15 @@ impl MountPrefixWalk<'_> {
                         .map(|parent_prefix| prefix.prepend(parent_prefix)),
                 );
             }
-            self.collect(&mount.parent_file, &mount.parent, &prefix);
+            let blocked = self.collect(&mount.parent_file, &mount.parent, &prefix, depth + 1);
+            min_blocked_depth = min_blocked_depth.min(blocked);
         }
         self.active_bindings.remove(&binding_key);
+        if min_blocked_depth >= depth {
+            self.seen_states.insert(state_key);
+            usize::MAX
+        } else {
+            min_blocked_depth
+        }
     }
 }
