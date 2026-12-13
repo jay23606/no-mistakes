@@ -1570,6 +1570,13 @@ package's importers in scope.
 
 ## Vitest barrel tracing
 
+For every framework, `testsPlan()` marks groups cut by a group or plan limit
+with `truncated: true`, `selectedCount` and `candidateCount` at selection time.
+Complete groups omit these fields. Each cut produces a
+`test-plan-group-truncated` warning independently of `fallbackTriggered`.
+The warning's `file` identifies the framework and group (for example,
+`vitest.groups[0]`), including in `impactedChecks()`.
+
 `testsPlan({ root, framework: "vitest", changedFiles })` uses the CLI's
 export-level barrel tracing for dependency selection. When a reason follows
 a named re-export, its `path` includes the hop as `file#export`.
