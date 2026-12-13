@@ -84,6 +84,24 @@ The diagnostic names the component that can match siblings. In
 can match a sibling directory. Use `globSync("*.json", { cwd: join(__dirname, "fixtures") })`
 to keep the directory literal.
 
+A helper that passes its parameter directly to a Node glob without options
+can accept a relative fixture pattern from every known caller. A native
+`join("scratch", "..", "fixtures", "*.json")` normalizes to `fixtures/*.json`.
+Raw parent steps and patterns that leave the fixture directory still report.
+
+For Node, `glob`, and `fast-glob`, a helper can forward an owned base unchanged
+or extend it with native `join` or `resolve`. For example, when every caller
+supplies an owned temporary directory, `path.resolve(base, "*.json")` and
+`join(base, NAME)` with `const NAME = "data"` stay bounded. The same proof
+applies to `join(base!, "*.json")`, an immutable alias of the result,
+and an options property such as `scan({ pattern: join(base, "*.json") })`.
+
+Each suffix must be a known relative string. A runtime child such as
+`join(base, process.argv[2], "*.json")` can redirect the scan. Use a fixed
+child and avoid braces, character classes, parent steps and other unsupported
+glob syntax. An unproven suffix produces an advisory that can fail a run
+under `baselineRatchet`.
+
 A local function named `dirname` cannot prove a fixture boundary. A native
 `node:path` join can establish a literal fixture suffix for a directory read,
 including a join imported with CommonJS. A stable module directory or fixture

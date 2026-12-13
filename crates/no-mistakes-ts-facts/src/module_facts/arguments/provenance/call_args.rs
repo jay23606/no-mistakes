@@ -96,6 +96,27 @@ pub(super) fn argument_paths<'a>(
                 }
             }
         }
+        if (origin.anchor == PathAnchor::Relative || origin.param.is_some())
+            && !origin.inexact_components
+            && call
+                .arguments
+                .get(index)
+                .and_then(Argument::as_expression)
+                .is_some_and(|value| {
+                    if origin.param.is_some() {
+                        projector.forwarded_glob(value, 0)
+                    } else {
+                        literal_path(value)
+                    }
+                })
+            && call
+                .arguments
+                .iter()
+                .take(index)
+                .all(|arg| arg.as_expression().is_some())
+        {
+            out.literal_path_args.insert((call.span.start, index, None));
+        }
         if kept(&origin) {
             paths.push((index, origin));
         } else {
@@ -135,4 +156,24 @@ pub(super) fn test_callback(call: &CallExpression<'_>) -> Option<(u32, u32)> {
             _ => None,
         }
     })
+}
+
+// Exact join projection already checks the Node binding. Restrict its inputs
+// to strings so a projected getter cannot stand in for an unawaited Promise.
+fn literal_path(expression: &Expression<'_>) -> bool {
+    match expression.get_inner_expression() {
+        Expression::StringLiteral(_) => true,
+        Expression::CallExpression(call) => {
+            let join = match call.callee.get_inner_expression() {
+                Expression::Identifier(id) => id.name == "join",
+                Expression::StaticMemberExpression(member) => member.property.name == "join",
+                _ => false,
+            };
+            join && call
+                .arguments
+                .iter()
+                .all(|arg| matches!(arg.as_expression(), Some(Expression::StringLiteral(_))))
+        }
+        _ => false,
+    }
 }

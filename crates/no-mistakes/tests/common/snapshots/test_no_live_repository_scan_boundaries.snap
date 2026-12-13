@@ -36,15 +36,6 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
         {
           "file": "tests/forward.test.ts",
           "import": "globSync",
-          "line": 16,
-          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:17 passes `join(\"scratch\", \"..\", \"fixtures\", \"*.json\")`, an unproven variable. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
-          "rule": "test-no-live-repository-scan",
-          "sourceLine": "const normalized = (pattern: string) => globSync(pattern);",
-          "target": "unresolved root"
-        },
-        {
-          "file": "tests/forward.test.ts",
-          "import": "globSync",
           "line": 18,
           "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:19 passes `join(\"fixtures\", \"..\", \"src\", \"*.json\")`, a live path. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
           "rule": "test-no-live-repository-scan",
@@ -54,10 +45,73 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
         {
           "file": "tests/forward.test.ts",
           "import": "globSync",
+          "line": 22,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:23 passes `\"scratch/../fixtures/*.json\"`, a live path. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const raw = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
+          "line": 24,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:25 passes `\"fixtures/*.json\"`, an unproven variable. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const unknown = (pattern: string) => globSync(pattern, { cwd: process.argv[2] });",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
+          "line": 26,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:27 passes `\"fixtures/{../src,ok}/*.json\"`, a live path. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const unsupported = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
+          "line": 31,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:32 passes `path[\"join\"](\"fixtures\", \"*.json\")`, an unproven variable. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const other = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
+          "line": 36,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:38 passes `join(import.meta.dirname, \"src/*.json\")`, a live path. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const unsafe = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
+          "line": 39,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:40 passes `join(base, \"{../src,ok}/*.json\")`, a glob whose syntax can escape its base. Fix: remove braces, character classes, `..` and other unsupported glob syntax from the suffix. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const scan = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
           "line": 4,
           "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:7 passes `\"crates/**/fixtures/*.json\"`, a live path. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
           "rule": "test-no-live-repository-scan",
           "sourceLine": "const list = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/forward.test.ts",
+          "import": "globSync",
+          "line": 48,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/forward.test.ts:51 passes `join(mkdtempSync(join(tmpdir(), \"tree-\")), \"{../src,ok}\")`, a glob whose syntax can escape its base. Fix: remove braces, character classes, `..` and other unsupported glob syntax from the suffix. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const tempFiles = (pattern: string) => globSync(pattern);",
           "target": "unresolved root"
         },
         {
@@ -112,6 +166,42 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
           "message": "unresolved root: `readdirSync` enumerates a root derived from `process.env.LONG_ROOT`, with literal fallback \"\", but tests/env.test.ts:5 assigns an environment value that is not a proven fixture or owned mkdtemp root. Fix: at tests/env.test.ts:5, use vi.stubEnv(\"LONG_ROOT\", fixturePath) with a fixture or owned mkdtemp root before the call or dynamic import; do not clear it until the scan has finished. For a captured alias, read the environment at the scan or pass the owned root directly; keep derived paths inside that owned root. As a last option, at the enumeration add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
           "rule": "test-no-live-repository-scan",
           "sourceLine": "readdirSync(process.env.LONG_ROOT ?? \"\");",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/suffix.test.ts",
+          "import": "globSync",
+          "line": 23,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/suffix.test.ts:32 passes `join(base, child, \"*.json\")`, a transformed parameter whose glob suffix cannot be verified. Fix: pass the parameter unchanged or use native `join` or `resolve` with a plain parameter and verified relative strings such as `join(base, \"*.json\")`. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const byInput = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/suffix.test.ts",
+          "import": "globSync",
+          "line": 24,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/suffix.test.ts:33 passes `join(base, unsafeChild)`, a glob whose syntax can escape its base, as property `pattern`. Fix: remove braces, character classes, `..` and other unsupported glob syntax from the suffix. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const byUnsafeProperty = ({ pattern }: { pattern: string }) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/suffix.test.ts",
+          "import": "globSync",
+          "line": 25,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/suffix.test.ts:35 passes `escape`, a glob whose syntax can escape its base. Fix: remove braces, character classes, `..` and other unsupported glob syntax from the suffix. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const byUnsafeAlias = (pattern: string) => globSync(pattern);",
+          "target": "unresolved root"
+        },
+        {
+          "file": "tests/suffix.test.ts",
+          "import": "globSync",
+          "line": 40,
+          "message": "unresolved root: `globSync` enumerates a directory whose root is a parameter, but tests/suffix.test.ts:44 passes `{ pattern: join(base, \"*.json\"), ...defaults }`, an unproven variable. Fix: pass a const fixture path or an owned mkdtemp root from that caller. As a last option, add `no-mistakes-disable-next-line test-no-live-repository-scan` with a reason.",
+          "rule": "test-no-live-repository-scan",
+          "sourceLine": "const replaced = ({ pattern }: { pattern: string }) => globSync(pattern);",
           "target": "unresolved root"
         }
       ],
