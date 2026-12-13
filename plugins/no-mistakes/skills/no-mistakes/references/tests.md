@@ -483,6 +483,13 @@ The async APIs are `changesDiff(options)` and `testsPlan({ changes, ...options }
 
 ## JSON asset keys
 
+For an `untraceable catalog namespace` warning, inspect visible value
+exports and unresolved cycles. A plain star omits defaults and respects
+explicit overrides. A namespace star can expose a default reader. Check
+for injected loaders and bare runtime aliases. A shadowing `require`
+parameter is safe to ignore when every direct call to the local function
+supplies global `String` and there is no default or reassignment.
+
 If the loader maps IDs to aliases, set `keyJoin` to an ordered list of
 `{ file, recordKey, select }` steps. Each JSON array maps matching string
 fields to the next keys. For wrapped arrays, match the first step against
