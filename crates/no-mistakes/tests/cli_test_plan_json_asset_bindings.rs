@@ -259,6 +259,12 @@ fn json_asset_bindings_only_fall_back_for_visible_or_uncertain_namespace_readers
         ("require-reader", "hidden-star", "normalize", true),
         ("ambient-reader", "ambient-helper", "normalize", true),
         ("runtime-reader", "runtime-helper", "normalize", true),
+        ("quoted-reader", "hidden-star", "normalize", true),
+        ("template-reader", "hidden-star", "normalize", true),
+        ("alternate-path-reader", "hidden-star", "normalize", true),
+        ("alternate-quoted-reader", "hidden-star", "normalize", true),
+        ("alias-import-reader", "hidden-star", "normalize", true),
+        ("computed-reader", "hidden-star", "normalize", true),
         ("injected-reader", "hidden-star", "normalize", true),
         ("default-loader", "hidden-star", "normalize", true),
         ("dynamic-reader", "namespace-helper", "normalize", true),
@@ -268,7 +274,7 @@ fn json_asset_bindings_only_fall_back_for_visible_or_uncertain_namespace_readers
         let fixture =
             gitignore_fixture::materialize_saved("../test-plan/json-asset-bindings/review");
         let root = fixture.path();
-        if reader == "runtime-reader" {
+        if matches!(reader, "runtime-reader" | "alias-import-reader") {
             std::fs::copy(
                 root.join("runtime-config.txt"),
                 root.join("vitest.config.ts"),
@@ -276,6 +282,8 @@ fn json_asset_bindings_only_fall_back_for_visible_or_uncertain_namespace_readers
             .unwrap();
         }
         if helper == "wide-star" {
+            // An unresolved loader outside this catalog's dependents cannot expose it.
+            std::fs::copy(root.join("unrelated-loader.txt"), root.join("unrelated.ts")).unwrap();
             for stem in ["first", "second", "third", "fourth"] {
                 std::fs::copy(
                     root.join(format!("{stem}.txt")),
@@ -288,11 +296,16 @@ fn json_asset_bindings_only_fall_back_for_visible_or_uncertain_namespace_readers
             std::fs::copy(root.join("hidden-star.txt"), root.join("masked.ts")).unwrap();
             std::fs::copy(root.join("open-star.txt"), root.join("open.ts")).unwrap();
         }
+        let catalog = match reader {
+            "quoted-reader" | "template-reader" | "computed-reader" | "alternate-path-reader"
+            | "alternate-quoted-reader" | "alias-import-reader" => "loader-catalog",
+            _ => "default-clause-catalog",
+        };
         for (source, target) in [
             (reader, "reader.test.ts"),
             (helper, "helpers.ts"),
             (normalize, "normalize.ts"),
-            ("default-clause-catalog", "captions.ts"),
+            (catalog, "captions.ts"),
         ] {
             std::fs::copy(root.join(format!("{source}.txt")), root.join(target)).unwrap();
         }
@@ -342,5 +355,40 @@ fn json_asset_bindings_only_fall_back_for_visible_or_uncertain_namespace_readers
                 );
             }
         }
+    }
+}
+
+#[test]
+fn json_asset_loader_aliases_keep_transitive_reader_tests_across_runners() {
+    let fixture =
+        gitignore_fixture::materialize_saved("../test-plan/json-asset-bindings/loader-aliases");
+    let root = fixture.path();
+    for (runner, suffix) in [
+        ("vitest", "test.js"),
+        ("jest", "test.js"),
+        ("playwright", "spec.ts"),
+    ] {
+        let enabled = plan(root, Some(runner), &["--diff", "phrases.diff"]);
+        let disabled = plan(
+            root,
+            Some(runner),
+            &[
+                "--config",
+                "disabled.no-mistakes.yml",
+                "--diff",
+                "phrases.diff",
+            ],
+        );
+        assert_eq!(
+            selected(&disabled),
+            json!([format!("display.{suffix}"), format!("reader.{suffix}")]),
+            "{runner}"
+        );
+        assert_eq!(enabled["selected_tests"], disabled["selected_tests"], "{runner}");
+        assert_fallback(
+            &enabled,
+            "phrases.json",
+            "untraceable catalog namespace in reader.js",
+        );
     }
 }
