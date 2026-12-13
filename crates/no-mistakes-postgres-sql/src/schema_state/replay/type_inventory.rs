@@ -1,9 +1,19 @@
+mod checks;
+pub(super) use checks::check_calls_routine;
+
 use crate::schema_state::{
-    SchemaState, SqlSchemaAuxiliaryEvent as Auxiliary, SqlSchemaConstraintDef,
-    SqlSchemaEventKind as Kind,
+    SchemaState, SqlSchemaAuxiliaryEvent as Auxiliary, SqlSchemaEventKind as Kind,
 };
 
 impl SchemaState {
+    // A schema explicitly placed before pg_catalog can override comparison operators.
+    pub(super) fn catalog_first(&self) -> bool {
+        self.search_path
+            .iter()
+            .position(|s| s == "pg_catalog")
+            .is_none_or(|i| i == 0)
+    }
+
     pub(super) fn record_created_schema(&mut self, name: &str) {
         self.fresh_type_schemas
             .insert(name.to_owned(), Default::default());
@@ -84,27 +94,33 @@ fn possible_destination(
     !explicit || path.is_empty() || path.iter().any(|entry| entry == "$user" || entry == schema)
 }
 
-pub(super) fn alter_may_create_type(state: &SchemaState, kind: &Kind) -> bool {
-    if state.fresh_type_schemas.is_empty() {
-        return false;
-    }
-    let (table, column, constraints) = match kind {
-        Kind::AddConstraint { constraint, .. } => return executes_check(constraint),
+pub(super) fn pending_alter(state: &SchemaState, kind: &Kind) -> bool {
+    !state.fresh_type_schemas.is_empty()
+        && !matches!(kind, Kind::AddColumn { table, column, .. }
+            if column_present(state, table, &column.name))
+}
+
+pub(super) fn alter_may_create_type(state: &SchemaState, kind: &Kind, catalog_first: bool) -> bool {
+    match kind {
+        Kind::AddConstraint {
+            table, constraint, ..
+        } => checks::executes(state, table, constraint, catalog_first),
         Kind::AddColumn {
             table,
             column,
             constraints,
             ..
-        } => (table, column, constraints),
-        _ => return false,
-    };
-    // A column already present on the target cannot be added again.
-    (column
-        .default_expression
-        .as_deref()
-        .is_some_and(calls_routine)
-        || constraints.iter().any(executes_check))
-        && !column_present(state, table, &column.name)
+        } => {
+            column
+                .default_expression
+                .as_deref()
+                .is_some_and(calls_routine)
+                || constraints
+                    .iter()
+                    .any(|check| checks::executes(state, table, check, catalog_first))
+        }
+        _ => false,
+    }
 }
 
 fn column_present(
@@ -123,20 +139,8 @@ fn column_present(
         })
 }
 
-fn executes_check(constraint: &SqlSchemaConstraintDef) -> bool {
-    matches!(constraint, SqlSchemaConstraintDef::Check { expression, validated: true, .. }
-        if calls_routine(expression))
-}
-
-pub(super) fn calls_routine(expr: &sqlparser::ast::Expr) -> bool {
-    use std::ops::ControlFlow;
-    // A built-in spelling alone cannot exclude user-defined overloads.
-    crate::erased_visit_fn::visit_expressions(expr, |node| match node {
-        sqlparser::ast::Expr::Function(_) => ControlFlow::Break(()),
-        _ if crate::routine_syntax::overloadable_builtin_form(node) => ControlFlow::Break(()),
-        _ => ControlFlow::Continue(()),
-    })
-    .is_break()
+fn calls_routine(expr: &sqlparser::ast::Expr) -> bool {
+    check_calls_routine(expr, &[])
 }
 
 // PostgreSQL can evaluate a nonvolatile default in the ADD COLUMN pass,

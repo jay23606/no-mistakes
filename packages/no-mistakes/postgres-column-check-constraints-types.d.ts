@@ -23,6 +23,8 @@ export interface PostgresColumnCheckAllowEntry {
 /**
  * Options for the postgres-column-check-constraints rule.
  * Selected migrations can prove domain cast bindings for cascaded CHECK constraints.
+ * Immediate and deferred CHECK validation preserve that evidence for pg_catalog.length
+ * on a proven text column compared with an integer literal using a catalog operator.
  * Use application severity for adoption.
  */
 export interface PostgresColumnCheckConstraintsOptions {

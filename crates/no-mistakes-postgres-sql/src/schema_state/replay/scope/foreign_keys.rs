@@ -2,7 +2,7 @@ use super::{Kind, SqlQualifiedName, SqlSchemaConstraintDef};
 
 #[derive(Default)]
 pub(in crate::schema_state::replay) struct PendingAlterTable<'a> {
-    opaque_expression: bool,
+    pending_effects: Vec<(&'a Kind, bool)>,
     items: Vec<(
         &'a SqlQualifiedName,
         &'a SqlSchemaConstraintDef,
@@ -21,7 +21,11 @@ impl<'a> PendingAlterTable<'a> {
         unknown_path: bool,
     ) {
         use super::super::apply_table::{add_column, add_constraint, AddColumnOptions};
-        self.opaque_expression |= super::super::type_inventory::alter_may_create_type(state, event);
+        // Check whether ADD COLUMN is skipped before installing its definition.
+        if super::super::type_inventory::pending_alter(state, event) {
+            let catalog_first = !unknown_path && state.catalog_first();
+            self.pending_effects.push((event, catalog_first));
+        }
         let (table, constraints, only) = match event {
             Kind::AddColumn {
                 table,
@@ -77,7 +81,14 @@ impl<'a> PendingAlterTable<'a> {
     ) {
         // PostgreSQL binds all CHECKs in the ALTER before it runs column
         // volatile defaults or validations against existing rows, even across separate subcommands.
-        if std::mem::take(&mut self.opaque_expression) {
+        // The argument types are those after every ALTER COLUMN TYPE in this statement.
+        if self
+            .pending_effects
+            .drain(..)
+            .any(|(event, catalog_first)| {
+                super::super::type_inventory::alter_may_create_type(state, event, catalog_first)
+            })
+        {
             state.fresh_type_schemas.clear();
         }
         for (table, constraint, only, provenance) in self.items.drain(..) {
