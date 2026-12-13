@@ -1,6 +1,16 @@
+<!-- cspell:ignore bpchar -->
+
 # PostgreSQL catalog generation
 
 ## Schema supplements for checks
+
+**Breaking change for strict checks.** With `catalogConflicts: "error"`,
+`check()` and `analyzeProject()` check reports can now flag previously
+accepted view column differences as errors. Unmodified `pg_catalog.bpchar` and
+`pg_catalog.bit` expect `bpchar` and `"bit"` in the catalog. The former
+spellings `character` and bare `bit` can trigger conflicts for both scalars
+and arrays. The default `"warn"` reports these differences. See
+[generated catalogs](../postgres-facts/generated-schema-catalogs.md#optional-schema-supplements).
 
 Async `check()` accepts `connectionEnv`, the name of the environment variable
 holding a PostgreSQL connection URL. Live checks require the PostgreSQL client
