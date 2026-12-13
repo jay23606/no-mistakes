@@ -7,8 +7,18 @@ It catches untested edits even when overall repository coverage stays high.
 
 ## What it requires
 
-Check that the changed, instrumented lines in each scoped file meet a minimum
-covered percentage. The rule merges LCOV shards first, so a line covered in
+By default, `options.aggregate: diff` checks `min` once per rule entry. Add the
+covered line counts and divide by the total number of changed, instrumented
+lines across the entry’s files. A file with no instrumented changes adds
+nothing. The first matching entry owns each file.
+
+For example, with `min: 80`, a fully covered four-line change and an uncovered
+one-line change pass together (4/5). The same patch fails at `min: 81`.
+Test the missed line and regenerate LCOV to reach 5/5. Set
+`options.aggregate: file` to retain the previous behavior, where the
+one-line change fails even at 80%.
+
+The rule merges LCOV shards first, so a line covered in
 any shard counts as covered once.
 
 Run `no-mistakes check --format json` from the repository root after collecting
@@ -81,7 +91,18 @@ Counterexample: a new return statement has zero hits, leaving one of two changed
 instrumented lines covered. With `min: 90`, the finding points to that return
 statement. To fix it, add a test that exercises it, then regenerate the LCOV reports.
 
-A failing file produces one finding. Its `line` is the first uncovered changed
+A pool has one verdict. If it fails, each file with misses gets a finding
+so annotations and `uncoveredLines` point to the right file. The first
+message lists the entry by name or position, the pooled result and each
+contributing file’s counts and missed lines. Later findings show the pooled
+result and their own file’s counts. A single unnamed entry with only one
+contributing file keeps the compact file message.
+
+With `severity: advisory`, the baseline ratchet tracks each missed source
+line. Adding covered lines cannot change a miss’s identity. Refresh existing
+advisory baselines after reviewing the new line-level entries.
+
+In file mode each failing file produces one finding. Its `line` is the first uncovered changed
 line, its `uncoveredLines` field lists every uncovered changed line in order,
 and the default message names them as compact ranges:
 
@@ -96,7 +117,8 @@ and the default message names them as compact ranges:
 }
 ```
 
-A custom `message` replaces the text only; `uncoveredLines` is always present.
+A custom `message` precedes the breakdown for a multi-file pool and replaces
+the default text for a single file. Both modes keep `uncoveredLines`.
 Use `check --format github` to turn each finding into a GitHub Actions
 annotation on its file and first uncovered line
 ([docs](../cli/check.md#github-annotations)).
