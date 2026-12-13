@@ -1039,6 +1039,16 @@ matcher uncertainty in their existing `warnings` field; see
 `playwrightCheck()` includes an optional `warnings` array for the same uncertainty;
 the field is omitted when all configured matchers can be analyzed. Import
 `PlaywrightCoverageReport` to name the warning-bearing result.
+Route, selector and fetch rows expose optional `possibleTests: string[]` for
+files with uncertain selection. These files contribute no confirmed coverage.
+`playwrightEdges()` returns `PlaywrightEdgesReport` with optional
+`possibleEdges: PlaywrightEdge[]` alongside confirmed `edges`.
+
+**Breaking change for Playwright consumers.** A test selected only by an
+unresolved matcher moves out of `edges` and `tests`. A row it previously
+covered can now return `covered: false` with the file in `possibleTests`.
+To retain every candidate for scheduling, use
+`[...report.edges, ...(report.possibleEdges ?? [])]` or `playwrightRelated()`.
 
 With `relationships: ["assertion-owner"]`, dependency queries include direct
 callback invocations in parameter defaults selected by omission or explicit

@@ -62,10 +62,15 @@ fn playwright_root_spread_preserves_indirect_project_options() {
 fn playwright_opaque_matchers_keep_custom_extension_candidates() {
     let name = "playwright-root-opaque-pattern";
     let report = report_for(name, &["playwright", "edges"]);
-    assert_eq!(
-        report["edges"][0]["testFile"], "desktop/orders.pw.ts",
-        "{report}"
-    );
+    assert_eq!(report["edges"], json!([]));
+    assert_eq!(report["possibleEdges"].as_array().unwrap().len(), 2);
+    for edge in report["possibleEdges"].as_array().unwrap() {
+        assert_eq!(edge["testFile"], "desktop/orders.pw.ts");
+    }
+    let related = report_for(name, &["playwright", "related", "app/orders/page.tsx"]);
+    assert_eq!(related["tests"], json!(["desktop/orders.pw.ts"]));
+    let tests = report_for(name, &["playwright", "tests"]);
+    assert_eq!(tests["tests"][0]["file"], "desktop/orders.pw.ts");
     let root = fixture(name);
     let output = run(&[
         "playwright",
@@ -129,5 +134,154 @@ fn playwright_nested_fallback_keeps_confirmed_owner() {
                 .any(|target| { target["config"] == config && target["test_files"][0] == file }),
             "{plan}"
         );
+    }
+}
+
+#[test]
+fn playwright_mixed_owners_require_a_proven_nested_match() {
+    for (file, confirmed) in [
+        ("tests/desktop/login.spec.ts", true),
+        ("tests/desktop/logout.spec.ts", false),
+        ("tests/desktop/smoke/save.spec.ts", true),
+        ("tests/desktop/smoke/helpers/save.spec.ts", false),
+        ("tests/tablet/login.spec.ts", false),
+    ] {
+        let plan = report_for(
+            "playwright-mixed-owners",
+            &["tests", "plan", "playwright", "--changed-file", file],
+        );
+        let targets = plan["execution_targets"].as_array().unwrap();
+        assert_eq!(targets.len(), if confirmed { 1 } else { 2 }, "{plan}");
+        assert_eq!(
+            targets
+                .iter()
+                .any(|target| target["config"] == "general.config.ts"),
+            !confirmed,
+            "{plan}"
+        );
+        assert_eq!(plan["fallback_triggered"], !confirmed, "{plan}");
+    }
+}
+
+#[test]
+fn playwright_sibling_certainty_is_specific_to_each_edge() {
+    let name = "playwright-sibling-certainty";
+    let root = fixture(name);
+    let output = run(&[
+        "playwright",
+        "check",
+        "--root",
+        root.to_str().unwrap(),
+        "--json",
+    ]);
+    let check: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(check["summary"]["coveredRoutes"], 1);
+    assert_eq!(check["summary"]["coveredSelectors"], 1);
+    assert_eq!(check["fetchApis"][0]["covered"], false);
+    assert_eq!(
+        check["fetchApis"][0]["possibleTests"],
+        json!(["tests/returns.spec.ts"])
+    );
+    let report = report_for(name, &["playwright", "edges"]);
+    insta::assert_snapshot!(
+        "playwright_selection_edges",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+}
+
+#[test]
+fn playwright_candidate_getters_report_both_locations_without_confirming_coverage() {
+    let root = fixture("playwright-matcher-getters");
+    let output = run(&[
+        "playwright",
+        "check",
+        "--root",
+        root.to_str().unwrap(),
+        "--playwright-config",
+        "inline.config.ts",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let check: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let warnings = check["warnings"].to_string();
+    assert!(warnings.contains("inline.config.ts:5: Playwright testMatch"));
+    assert!(warnings.contains("inline.config.ts:8: Playwright testIgnore"));
+    for key in ["routes", "selectors"] {
+        assert_eq!(check[key][0]["covered"], false);
+        assert_eq!(
+            check[key][0]["possibleTests"],
+            json!(["tests/orders.pw.ts"])
+        );
+    }
+}
+
+#[test]
+fn playwright_candidate_text_labels_edges_and_unconfirmed_rows() {
+    let root = fixture("playwright-root-opaque-pattern");
+    for (command, label) in [
+        ("edges", "Possible match"),
+        ("check", "Selection uncertain for"),
+    ] {
+        let output = run(&["playwright", command, "--root", root.to_str().unwrap()]);
+        let text = stdout(&output);
+        assert_eq!(text.matches(label).count(), 2, "{text}");
+    }
+}
+
+#[test]
+fn playwright_candidate_selector_preserves_dependencies_and_explicit_selection() {
+    let name = "playwright-candidate-selector";
+    let file = "tests/smoke/helpers/save.spec.ts";
+    let graph = report_for(name, &["dependents", "app/save.tsx"]);
+    assert_eq!(graph["files"][0]["path"], file, "{graph}");
+    assert_eq!(graph["files"][0]["via"], json!(["selector"]));
+    let inferred = report_for(name, &["playwright", "edges"]);
+    assert_eq!(inferred["possibleEdges"][0]["testFile"], file, "{inferred}");
+    let config = fixture(name).join("explicit.yml");
+    let explicit = report_for(
+        name,
+        &["playwright", "edges", "--config", config.to_str().unwrap()],
+    );
+    assert_eq!(explicit["edges"][0]["testFile"], file, "{explicit}");
+    assert!(explicit.get("possibleEdges").is_none());
+}
+
+#[test]
+fn playwright_candidate_report_migration_preserves_the_same_spec() {
+    let name = "playwright-root-opaque-pattern";
+    let root = fixture(name);
+    let config = ["--playwright-config", "confirmed.config.ts"];
+    let possible = report_for(name, &["playwright", "edges"]);
+    let confirmed = report_for(name, &["playwright", "edges", config[0], config[1]]);
+    assert_eq!(possible["edges"], json!([]));
+    assert_eq!(possible["possibleEdges"], confirmed["edges"]);
+    assert!(confirmed.get("possibleEdges").is_none());
+
+    let check = |args: &[&str]| {
+        let mut command = vec![
+            "playwright",
+            "check",
+            "--json",
+            "--root",
+            root.to_str().unwrap(),
+        ];
+        command.extend_from_slice(args);
+        let output = run(&command);
+        let report: Value = serde_json::from_str(&stdout(&output)).unwrap();
+        (output.status.success(), report)
+    };
+    let (uncertain_success, uncertain) = check(&[]);
+    let (known_success, known) = check(&config);
+    assert!(!uncertain_success);
+    assert!(known_success, "{known}");
+    for field in ["routes", "selectors"] {
+        let candidate = &uncertain[field][0];
+        let selected = &known[field][0];
+        assert_eq!(candidate["covered"], false);
+        assert_eq!(candidate["tests"], json!([]));
+        assert_eq!(candidate["possibleTests"], selected["tests"]);
+        assert_eq!(selected["tests"], json!(["desktop/orders.pw.ts"]));
+        assert_eq!(selected["covered"], true);
+        assert!(selected.get("possibleTests").is_none());
     }
 }

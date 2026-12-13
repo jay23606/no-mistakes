@@ -5,12 +5,14 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 pub struct ProjectTestFilter {
     include: GlobSet,
     exclude: Option<GlobSet>,
+    confirmed_include: Option<GlobSet>,
 }
 
 impl ProjectTestFilter {
     pub(crate) fn from_patterns(include: &[String], exclude: &[String]) -> Result<Self> {
         Ok(Self {
             include: compile_globset(include)?,
+            confirmed_include: None,
             exclude: compile_optional_globset(exclude)?,
         })
     }
@@ -25,6 +27,17 @@ impl ProjectTestFilter {
 
     pub fn includes(&self, rel_path: &str) -> bool {
         self.include.is_match(rel_path)
+    }
+
+    pub(crate) fn with_confirmed_include(mut self, patterns: GlobSet) -> Self {
+        self.confirmed_include = Some(patterns);
+        self
+    }
+
+    pub(crate) fn matches_after_fallback(&self, path: &str) -> bool {
+        self.confirmed_include
+            .as_ref()
+            .is_some_and(|set| set.is_match(path))
     }
 
     pub fn excludes(&self, rel_path: &str) -> bool {
