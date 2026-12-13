@@ -41,6 +41,7 @@ pub(crate) fn generate_plan_with_prepared(
         if !matcher.is_empty() {
             retain_include_glob(&mut plan, &matcher);
         }
+        super::unaccounted::apply(args, prepared, &mut plan)?;
         super::super::unresolved_config::apply(args, prepared, &mut plan)?;
         if let Some(framework) = args.framework {
             warn_about_truncation(&mut plan, framework);
