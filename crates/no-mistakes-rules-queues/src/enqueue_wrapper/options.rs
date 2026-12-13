@@ -103,6 +103,12 @@ pub(super) fn dedup<'a>(
         ResolvedProperty::Unknown => return (false, Vec::new(), true),
         ResolvedProperty::Value(value) => value,
     };
+    if !visitor
+        .wrapper_mutations
+        .stable(value, &visitor.object_bindings)
+    {
+        return (false, Vec::new(), true);
+    }
     let closed = closed_dedup(value);
     let (checks, abstained) = match check_dedup_value(visitor, value) {
         DebounceTtlVerdict::Clean => (Vec::new(), false),

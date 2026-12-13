@@ -63,6 +63,7 @@ fn enqueue_wrappers_abstain_on_direct_and_aliased_object_mutations() {
     assert_eq!(
         jobs,
         [
+            Some("mutated-dedup-alias"),
             Some("mutated-defaults"),
             Some("mutated-options"),
             Some("mutated-update"),
@@ -71,7 +72,12 @@ fn enqueue_wrappers_abstain_on_direct_and_aliased_object_mutations() {
     assert!(report
         .check
         .iter()
-        .all(|finding| finding.file != "mutations.ts" || finding.job.is_none()));
+        .all(|finding| finding.file != "mutations.ts"
+            || (finding.job.is_none() && finding.kind != "debounce-ttl")));
+    assert!(report.diagnostics.iter().any(|diagnostic| {
+        diagnostic.file == "mutations.ts"
+            && diagnostic.message.contains("debounce-ttl was not judged")
+    }));
 }
 
 #[test]
@@ -148,7 +154,7 @@ fn returned_wrapper_preserves_worker_job_deduplication() {
             .iter()
             .filter(|finding| finding.file == "feedback.ts")
             .count(),
-        1,
+        2,
         "{report:#?}"
     );
     assert!(report
@@ -157,6 +163,17 @@ fn returned_wrapper_preserves_worker_job_deduplication() {
         .any(|finding| finding.kind == "self-dedup-enqueue"
             && finding.file == "feedback.ts"
             && finding.line == 9));
+    assert!(report
+        .check
+        .iter()
+        .any(|finding| finding.kind == "self-dedup-enqueue"
+            && finding.file == "feedback.ts"
+            && finding.line == 10));
+    assert!(report.diagnostics.iter().any(|diagnostic| {
+        diagnostic.file == "feedback.ts"
+            && diagnostic.line == 10
+            && diagnostic.message.contains("debounce-ttl was not judged")
+    }));
     assert!(report
         .check
         .iter()

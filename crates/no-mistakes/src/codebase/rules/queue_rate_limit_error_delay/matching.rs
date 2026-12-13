@@ -5,40 +5,51 @@ use crate::codebase::rules::no_single_enqueue_in_loop::modules::{
 };
 use crate::codebase::ts_source::facts::TsFileFacts;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TargetFit {
-    All,
-    None,
-    Mixed,
+pub(super) struct SiteTargetClassification<'a> {
+    pub(super) matched: Vec<&'a Target>,
+    pub(super) has_unconfigured: bool,
 }
 
-pub(super) fn target_fit(
+fn candidate_matches_target(
     graph: &DepGraph,
     target: &Target,
+    candidate: crate::codebase::dependencies::graph::ResolvedCallCandidateRef<'_>,
+    resolved: &ResolvedModules,
+) -> bool {
+    graph.candidate_matches_module_export(&target.module, &target.export, candidate)
+        || resolved
+            .files(&target.module)
+            .is_some_and(|files| matches_resolved_candidate(files, &target.export, candidate.target))
+}
+
+pub(super) fn classify_site_targets<'a>(
+    graph: &DepGraph,
+    targets: &'a [Target],
     site: &ResolvedCallSite,
     resolved: &ResolvedModules,
-) -> TargetFit {
-    if site.has_unknown_target() || site.targets().is_empty() {
-        return TargetFit::None;
-    }
-    let files = resolved.files(&target.module);
-    let mut matched = false;
-    let mut missed = false;
+) -> SiteTargetClassification<'a> {
+    let mut matched_flags = vec![false; targets.len()];
+    let mut has_unconfigured = false;
     for candidate in site.targets() {
-        let hit = graph.candidate_matches_module_export(&target.module, &target.export, candidate)
-            || files.is_some_and(|files| {
-                matches_resolved_candidate(files, &target.export, candidate.target)
-            });
-        if hit {
-            matched = true;
-        } else {
-            missed = true;
+        let mut candidate_matched = false;
+        for (index, target) in targets.iter().enumerate() {
+            if candidate_matches_target(graph, target, candidate, resolved) {
+                matched_flags[index] = true;
+                candidate_matched = true;
+            }
+        }
+        if !candidate_matched {
+            has_unconfigured = true;
         }
     }
-    match (matched, missed) {
-        (true, false) => TargetFit::All,
-        (true, true) => TargetFit::Mixed,
-        (false, _) => TargetFit::None,
+    let matched = targets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, target)| matched_flags[index].then_some(target))
+        .collect();
+    SiteTargetClassification {
+        matched,
+        has_unconfigured,
     }
 }
 

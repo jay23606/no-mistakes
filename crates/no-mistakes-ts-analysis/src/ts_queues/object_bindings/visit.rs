@@ -23,6 +23,7 @@ pub(super) fn bind_pattern<'a>(
             bare_var,
             visible_from,
             resolve_at,
+            binding_span: Some(id.span),
             init,
             destructuring: None,
         });
@@ -39,6 +40,7 @@ pub(super) fn bind_pattern<'a>(
             bare_var,
             visible_from,
             resolve_at: visible_from,
+            binding_span: None,
             init: None,
             destructuring: init.map(|expr| (pattern, expr)),
         });
@@ -70,6 +72,7 @@ pub fn collect_names<'a>(pattern: &BindingPattern<'a>, names: &mut Vec<&'a str>)
 
 impl<'a> Collector<'a> {
     pub fn enter_node(&mut self, kind: AstKind<'a>) {
+        super::mutations::record_node(&mut self.bindings, kind);
         match kind {
             AstKind::Program(program) => {
                 self.push_span(program.span, ScopeKind::Function);
@@ -109,6 +112,14 @@ impl<'a> Collector<'a> {
                 self.mask_iterated_vars(&stmt.left, stmt.body.span().start);
             }
             AstKind::StaticBlock(block) => self.push_span(block.span, ScopeKind::Function),
+            AstKind::TSNamespaceDeclaration(decl) => {
+                self.namespaces.enter_decl(self.current().start, decl);
+            }
+            AstKind::TSModuleBlock(block) => {
+                self.push_span(block.span, ScopeKind::Function);
+                self.namespaces.enter_block(*self.current());
+            }
+            AstKind::ExportDeclaration(export) => self.namespaces.record_export(export),
             AstKind::SwitchStatement(stmt) => self.switches.push((
                 &stmt.scope_id,
                 Span::new(stmt.discriminant.span().end, stmt.span.end),
@@ -137,6 +148,9 @@ impl<'a> Collector<'a> {
     }
 
     pub fn leave_node(&mut self, kind: AstKind<'a>) {
+        if let AstKind::TSNamespaceDeclaration(_) = kind {
+            self.namespaces.leave_decl();
+        }
         if let AstKind::SwitchStatement(_) = kind {
             self.switches.pop();
         }
@@ -151,6 +165,7 @@ impl<'a> Collector<'a> {
                 | AstKind::ForInStatement(_)
                 | AstKind::ForOfStatement(_)
                 | AstKind::StaticBlock(_)
+                | AstKind::TSModuleBlock(_)
                 | AstKind::SwitchStatement(_)
         ) {
             self.scopes.pop();

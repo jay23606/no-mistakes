@@ -6,6 +6,8 @@ use oxc_syntax::scope::ScopeId;
 use std::cell::Cell;
 
 mod index;
+mod mutations;
+mod namespaces;
 pub use index::ObjectBindings;
 pub use visit::collect_names;
 
@@ -17,6 +19,7 @@ pub struct ObjectBinding<'a> {
     bare_var: bool,
     pub visible_from: u32,
     pub resolve_at: u32,
+    pub binding_span: Option<Span>,
     pub init: Option<&'a Expression<'a>>,
     pub destructuring: Option<(&'a BindingPattern<'a>, &'a Expression<'a>)>,
 }
@@ -61,10 +64,12 @@ pub struct Collector<'a> {
     bindings: ObjectBindings<'a>,
     scopes: Vec<Scope>,
     switches: Vec<(&'a Cell<Option<ScopeId>>, Span)>,
+    namespaces: namespaces::NamespaceTracker<'a>,
 }
 
 impl<'a> Collector<'a> {
-    pub fn into_bindings(self) -> ObjectBindings<'a> {
+    pub fn into_bindings(mut self) -> ObjectBindings<'a> {
+        self.namespaces.apply_masks(&mut self.bindings);
         self.bindings
     }
 
@@ -104,6 +109,7 @@ impl<'a> Collector<'a> {
             bare_var: false,
             visible_from,
             resolve_at: visible_from,
+            binding_span: None,
             init: None,
             destructuring: None,
         });

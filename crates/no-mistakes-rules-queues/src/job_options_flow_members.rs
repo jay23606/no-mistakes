@@ -141,20 +141,35 @@ impl<'ast> Reader<'_, 'ast> {
     }
 }
 
-pub(super) fn bound_object<'a>(
-    expr: &'a Expression<'a>,
+pub(super) enum ChildBinding<'a> {
+    Object(&'a ObjectExpression<'a>),
+    Mutated,
+    Unknown,
+}
+
+pub(super) fn resolve_child_binding<'a>(
+    expr: &Expression<'a>,
     bindings: &ObjectBindings<'a>,
-    depth: u8,
-) -> Option<&'a ObjectExpression<'a>> {
-    if depth > 8 {
-        return None;
-    }
-    match expr.get_inner_expression() {
-        Expression::ObjectExpression(object) => Some(object),
-        Expression::Identifier(id) => {
-            let value = bindings.lookup(id.name.as_str(), id.span.start)?.value()?;
-            bound_object(value, bindings, depth + 1)
+) -> ChildBinding<'a> {
+    let Expression::Identifier(id) = expr.get_inner_expression() else {
+        return ChildBinding::Unknown;
+    };
+    let mut id = id.as_ref();
+    for _ in 0..=8 {
+        let Some(binding) = bindings.lookup(id.name.as_str(), id.span.start) else {
+            return ChildBinding::Unknown;
+        };
+        if bindings.is_mutated(binding.resolve_at) {
+            return ChildBinding::Mutated;
         }
-        _ => None,
+        let Some(value) = binding.value() else {
+            return ChildBinding::Unknown;
+        };
+        match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => return ChildBinding::Object(object),
+            Expression::Identifier(next) => id = next.as_ref(),
+            _ => return ChildBinding::Unknown,
+        }
     }
+    ChildBinding::Unknown
 }
