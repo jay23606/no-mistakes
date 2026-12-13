@@ -18,7 +18,22 @@ files to compare. Use `exclude` to omit files from the comparison.
 
 For imports from `node:test` and `@playwright/test`, the rule compares the
 inline function in the second argument even when a third argument is present.
-With an options object in the second argument, it compares the third argument.
+It compares an inline third argument when the second argument is an
+object literal or a local `const` bound directly to one. For example,
+`const options = {};` lets the rule compare `test("east", options, () => shared())`.
+Node also accepts `null`, the global `undefined` and `void` expressions in place
+of options, so the rule compares the third argument in those cases too.
+It skips `test("north", northCallback, () => ignored())` because a function
+in the second slot makes the runner ignore the third. For individual tests,
+the rule skips ambiguous values such as imported options and factory calls.
+For suites with those values, it still checks tests inside the inline third
+argument. It skips those nested tests when the second argument names a
+function declaration or a local `const` initialized with a function. It also
+recognizes methods and inline function properties on a local `const` object
+when the property name is static. In a `for…of` loop, an array literal
+containing only inline functions also identifies the loop variable as a
+callback. The rule does not track later property assignments.
+
 Playwright chains such as `test.fail.only` and `test.describe.parallel.only`
 are supported. The rule skips `test.skip.only` and tests nested inside
 `test.describe.fail` because Playwright exposes neither chain.
