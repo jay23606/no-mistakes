@@ -94,3 +94,96 @@ fn selected_graph_keeps_distinct_regexes_and_skips_other_project_resolution() {
         .to_string()
         .contains("testDir"));
 }
+
+#[test]
+fn graph_distinguishes_empty_spreads_from_partial_imports() {
+    use super::{load_selected, GraphProjects};
+    use crate::codebase::ts_resolver::{normalize_path, TsConfig};
+    use crate::codebase::ts_source::VisiblePathSnapshot;
+    use std::path::Path;
+    let root = normalize_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/codebase-analysis/playwright-mixed-projects/fixture"),
+    );
+    let tsconfig = TsConfig::default();
+    let snapshot = VisiblePathSnapshot::new(&root);
+    let graph = GraphProjects::new(&tsconfig, snapshot.source_store_for(&root));
+    let load = |file: &str| {
+        load_selected(
+            &root,
+            &[file.into()],
+            None,
+            Some(&graph.sources),
+            Some(&graph),
+        )
+    };
+    assert!(load("override.config.ts")
+        .err()
+        .unwrap()
+        .is::<super::UnresolvedProjects>());
+    let overridden = load("getter-override.config.ts").unwrap();
+    assert_eq!(overridden.projects.len(), 1);
+    assert!(load("opaque.config.ts")
+        .err()
+        .unwrap()
+        .is::<super::UnresolvedProjects>());
+    for (file, directory) in [
+        ("empty-override.config.ts", "default"),
+        ("logical-workers.config.ts", "browser"),
+        ("conditional-bracket.config.ts", "browser"),
+        ("bound-wrapper.config.ts", "desktop"),
+        ("namespace-wrapper.config.ts", "desktop"),
+        ("logical-reporter.config.ts", "browser"),
+        ("logical-comparison.config.ts", "browser"),
+        ("logical-absent.config.ts", "browser"),
+        ("logical-disabled.config.ts", "browser"),
+        ("conditional.config.ts", "browser"),
+        ("conditional-options.config.ts", "."),
+        ("type-only.config.ts", "desktop"),
+        ("computed-restored.config.ts", "desktop"),
+        ("computed-unrelated.config.ts", "browser"),
+    ] {
+        let config = load(file).unwrap();
+        assert_eq!(config.projects.len(), 1, "{file}");
+        assert_eq!(config.projects[0].test_dir, directory, "{file}");
+    }
+    for file in [
+        "conditional-opaque.config.ts",
+        "conditional-list.config.ts",
+        "conditional-directory.config.ts",
+        "computed-spread.config.ts",
+        "computed-direct.config.ts",
+        "computed-method.config.ts",
+        "mutated.config.ts",
+        "config-branch.config.ts",
+        "config-mutation.config.ts",
+        "logical-projects.config.ts",
+        "logical-directory.config.ts",
+        "logical-opaque.config.ts",
+        "logical-mutation.config.ts",
+        "bound-factory.config.ts",
+        "bound-parameter.config.ts",
+        "direct-wrapper.config.ts",
+        "shadow-wrapper.config.ts",
+        "bound-satisfies.config.ts",
+        "logical-reporter-call.config.ts",
+        "conditional-guard.config.ts",
+        "conditional-value.config.ts",
+        "branch.config.ts",
+    ] {
+        assert!(load(file)
+            .err()
+            .expect(file)
+            .is::<super::UnresolvedProjects>());
+    }
+    let empty = load("empty.config.ts").unwrap();
+    assert_eq!(empty.projects.len(), 1);
+    assert!(load("spread.config.ts")
+        .err()
+        .unwrap()
+        .is::<super::UnresolvedProjects>());
+    let error = load("partial.config.ts")
+        .err()
+        .expect("unknown imported spread");
+    assert!(error.is::<super::UnresolvedProjects>());
+}

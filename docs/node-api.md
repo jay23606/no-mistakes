@@ -1016,6 +1016,8 @@ its configuration. Its findings remain non-failing advisories in both APIs.
 `playwrightTests()` reject their promises when the selected config has an
 unresolved `projects` list. An inline array of project objects makes the scope
 explicit. Earlier releases could return a report for only the root directory.
+Default exports wrapped in `as` or `satisfies` apply literal `testDir`,
+`testMatch` and `projects` settings and reject unreadable project lists too.
 The aggregate `check()` report records this gap in `incomplete`.
 
 Playwright file selection uses the same static string/RegExp/mixed-array config
@@ -1618,6 +1620,13 @@ backend route. See [backend changes in Playwright plans](cli/tests-plan.md#backe
 
 `testsImpact()` includes the same `test-config-fallback` diagnostic in `warnings`
 when unresolved Vitest setup adds a test to the impact report.
+
+If Playwright project discovery is incomplete, `testsPlan()` and
+`testsImpact()` keep known matches and report `test-config-fallback` in
+`warnings` with `fallback_triggered` set. `testsPlan()` rejects under
+`unresolvedConfig: "error"`. The `dependencies()` and `dependents()` reports
+identify the config in `diagnostics` with kind `unresolved-playwright-projects`
+when querying Playwright relationships.
 
 ## Categorized local changes
 

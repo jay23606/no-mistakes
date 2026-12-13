@@ -4,44 +4,47 @@ use super::{
 };
 use crate::codebase::ts_source::unwrap_ts_wrappers;
 use anyhow::Result;
+use deadline_projection::spread_project_options;
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, Program};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 mod calls;
+mod conditional;
 mod deadline_projection;
 mod exports;
 mod members;
-use deadline_projection::spread_project_options;
-pub(in crate::integration_tests::test_config::playwright::project_arrays) use exports::{
-    imported_reexport, named_export_object, sourced_reexport,
-};
+pub(super) use exports::{imported_reexport, named_export_object, sourced_reexport};
 
 pub(super) fn project_options(
     object: &ObjectExpression<'_>,
     ctx: &mut Ctx<'_, '_>,
-) -> Result<Option<Vec<Options>>> {
-    let mut found = None;
-    for property in &object.properties {
-        match property {
-            ObjectPropertyKind::ObjectProperty(property) => {
-                if property.key.is_computed() && shared::property_key_name(&property.key).is_none()
-                {
-                    continue;
-                }
-                if shared::property_key_name(&property.key).as_deref() == Some("projects") {
-                    found = Some(expression_options(&property.value, ctx)?);
-                }
-            }
-            ObjectPropertyKind::MethodProperty(_) => {}
-            ObjectPropertyKind::SpreadProperty(spread) => {
-                if let Some(projects) = spread_project_options(&spread.argument, ctx)? {
-                    found = Some(projects);
+) -> Result<Vec<Options>> {
+    // Skip superseded declarations, retaining uncertainty from later opaque keys.
+    let mut selection = super::entries::Selection::default();
+    for property in object.properties.iter().rev() {
+        let projects = match property {
+            ObjectPropertyKind::ObjectProperty(p) => {
+                match crate::ast::property_key_name(&p.key).as_deref() {
+                    Some("projects") => Some(expression_options(&p.value, ctx)?),
+                    None if p.key.is_computed() => None,
+                    _ => continue,
                 }
             }
+            ObjectPropertyKind::MethodProperty(p) => {
+                match crate::ast::property_key_name(&p.key).as_deref() {
+                    Some("projects") => Some(Vec::new()),
+                    None if p.key.is_computed() => None,
+                    _ => continue,
+                }
+            }
+            ObjectPropertyKind::SpreadProperty(p) => spread_project_options(&p.argument, ctx)?,
+        };
+        if selection.accept(projects) {
+            break;
         }
     }
-    Ok(found)
+    Ok(selection.finish())
 }
 
 fn spread_project_options_inner(
@@ -49,6 +52,12 @@ fn spread_project_options_inner(
     ctx: &mut Ctx<'_, '_>,
 ) -> Result<Option<Vec<Options>>> {
     match unwrap_ts_wrappers(expression) {
+        Expression::ObjectExpression(object) => project_options(object, ctx).map(Some),
+        Expression::ConditionalExpression(_) | Expression::LogicalExpression(_)
+            if conditional::preserves_selection(expression, ctx) =>
+        {
+            Ok(Some(super::entries::absent()))
+        }
         Expression::Identifier(identifier) => {
             let name = identifier.name.as_str();
             if let Some(import) = ctx.imports.get(name).cloned() {
@@ -57,12 +66,8 @@ fn spread_project_options_inner(
             if !ctx.object_seen.insert(name.to_string()) {
                 return Ok(None);
             }
-            let result = match ctx
-                .bindings
-                .get(name)
-                .and_then(|expression| objects::expression_object(expression, &ctx.bindings))
-            {
-                Some(object) => project_options(object, ctx),
+            let result = match calls::bound_object(name, ctx) {
+                Some(object) => project_options(object, ctx).map(Some),
                 None => Ok(None),
             };
             ctx.object_seen.remove(name);
@@ -186,5 +191,5 @@ fn exported_project_options(
         local_seen: &mut local_seen,
         object_seen: &mut object_seen,
     };
-    project_options(object, &mut ctx)
+    project_options(object, &mut ctx).map(Some)
 }

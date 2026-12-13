@@ -1,7 +1,7 @@
 use super::{import_bindings, objects, project_options, shared, Ctx, ImportBinding, Options};
 use crate::codebase::ts_source::unwrap_ts_wrappers;
 use anyhow::Result;
-use oxc_ast::ast::{Expression, FunctionBody, Statement};
+use oxc_ast::ast::{Expression, FunctionBody};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -63,7 +63,7 @@ fn helper_project_options(
             let Some(object) = objects::expression_object(expression, &ctx.bindings) else {
                 return Ok(None);
             };
-            project_options(object, ctx)
+            project_options(object, ctx).map(Some)
         }
     }
 }
@@ -99,14 +99,53 @@ fn body_return_project_options_without_locals(
     body: &FunctionBody<'_>,
     ctx: &mut Ctx<'_, '_>,
 ) -> Result<Option<Vec<Options>>> {
-    for statement in &body.statements {
-        let Statement::ReturnStatement(return_statement) = statement else {
-            continue;
+    super::super::function_returns::returned_projects(body, |argument| {
+        helper_project_options(argument, ctx)
+    })
+}
+
+// Follow aliases without executing factories or re-entering a helper scope.
+// Only a known Playwright wrapper preserves its single argument.
+pub(super) fn bound_object<'a>(
+    name: &str,
+    ctx: &Ctx<'a, '_>,
+) -> Option<&'a oxc_ast::ast::ObjectExpression<'a>> {
+    let mut seen = BTreeSet::new();
+    let mut value = *ctx.bindings.get(name)?;
+    loop {
+        value = match unwrap_ts_wrappers(value) {
+            Expression::ObjectExpression(object) => return Some(object),
+            Expression::Identifier(id) if seen.insert(id.name.as_str()) => {
+                *ctx.bindings.get(id.name.as_str())?
+            }
+            Expression::CallExpression(call)
+                if call.arguments.len() == 1 && is_wrapper(&call.callee, ctx) =>
+            {
+                call.arguments.first()?.as_expression()?
+            }
+            _ => return None,
         };
-        let Some(argument) = &return_statement.argument else {
-            continue;
-        };
-        return helper_project_options(argument, ctx);
     }
-    Ok(None)
+}
+
+fn is_wrapper(callee: &Expression<'_>, ctx: &Ctx<'_, '_>) -> bool {
+    let (name, expected) = match unwrap_ts_wrappers(callee) {
+        Expression::Identifier(id) => (id.name.as_str(), "defineConfig"),
+        Expression::StaticMemberExpression(member) if member.property.name == "defineConfig" => {
+            let Expression::Identifier(id) = unwrap_ts_wrappers(&member.object) else {
+                return false;
+            };
+            (id.name.as_str(), "*")
+        }
+        _ => return false,
+    };
+    !ctx.bindings.contains_key(name)
+        && !ctx.functions.contains_key(name)
+        && ctx.imports.get(name).is_some_and(|import| {
+            import.imported == expected
+                && matches!(
+                    import.source.as_str(),
+                    "@playwright/test" | "playwright/test"
+                )
+        })
 }

@@ -152,6 +152,16 @@ impl PreparedTestPlanRequest {
         self.graph_builds.load(Ordering::Relaxed)
     }
 
+    pub(in crate::tests) fn unresolved_playwright_projects(&self) -> Vec<(PathBuf, u32)> {
+        if self.graph_is_initialized() {
+            self.prepared_graph_config.unresolved_projects()
+        } else {
+            self.prepared_test_projects
+                .unresolved_playwright_projects
+                .clone()
+        }
+    }
+
     pub(crate) fn playwright_projects(
         &self,
     ) -> Option<&[no_mistakes::integration_tests::types::ConfigProject]> {

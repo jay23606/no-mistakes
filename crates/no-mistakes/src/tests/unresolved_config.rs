@@ -4,6 +4,18 @@ use crate::config::v2::schema::UnresolvedTestConfig;
 use anyhow::Result;
 use std::collections::BTreeSet;
 
+use no_mistakes::codebase::ts_resolver::TsConfigDiagnosticKind;
+
+pub(super) fn warning_type(kind: TsConfigDiagnosticKind) -> &'static str {
+    match kind {
+        TsConfigDiagnosticKind::AmbiguousOwnership => "tsconfig-ambiguous-ownership",
+        TsConfigDiagnosticKind::InvalidConfig => "tsconfig-invalid-config",
+        TsConfigDiagnosticKind::InvalidExtends => "tsconfig-invalid-extends",
+        TsConfigDiagnosticKind::InvalidReference => "tsconfig-invalid-reference",
+        TsConfigDiagnosticKind::UnresolvedPlaywrightProjects => WARNING_TYPE,
+    }
+}
+
 const WARNING_TYPE: &str = "test-config-fallback";
 
 pub(super) fn warning(file: String, line: u32, message: String) -> Warning {
@@ -56,6 +68,11 @@ pub(super) fn apply(
         return Ok(());
     }
     if matches!(args.framework, None | Some(TestFramework::Playwright)) {
+        apply_project_warnings(
+            &prepared.root,
+            &prepared.unresolved_playwright_projects(),
+            plan,
+        );
         let warnings = prepared.playwright_matcher_fallbacks(plan)?;
         if !warnings.is_empty() {
             plan.fallback_triggered = true;
@@ -79,6 +96,28 @@ pub(super) fn apply(
         }
     }
     Ok(())
+}
+
+pub(super) fn apply_project_warnings(
+    root: &std::path::Path,
+    configs: &[(std::path::PathBuf, u32)],
+    plan: &mut TestPlan,
+) {
+    if configs.is_empty() {
+        return;
+    }
+    let reason = "Playwright projects could not be resolved statically";
+    plan.fallback_triggered = true;
+    plan.fallback_reason = Some(plan.fallback_reason.take().map_or_else(
+        || reason.to_string(),
+        |previous| format!("{previous}; {reason}"),
+    ));
+    plan.warnings.extend(configs.iter().map(|(path, line)| Warning {
+        r#type: warning_type(TsConfigDiagnosticKind::UnresolvedPlaywrightProjects).into(),
+        file: super::plan::relative_path(root, path),
+        line: Some(*line),
+        message: "Cannot determine all Playwright projects. Test selection may be incomplete. Use an inline array of project objects.".into(),
+    }));
 }
 
 impl PreparedTestPlanRequest {

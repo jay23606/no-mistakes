@@ -1,3 +1,6 @@
+import type { TsConfigDiagnostic, TsConfigProvenance } from "./traversal-diagnostics";
+export type * from "./traversal-diagnostics";
+
 export type Relationship =
   | "call"
   /** Includes direct callbacks in defaults selected by omission or undefined. */
@@ -91,20 +94,6 @@ export interface DependencyFile {
 export interface SymbolEntrypoint {
   file: string;
   symbol?: string;
-}
-
-export interface TsConfigDiagnostic {
-  kind: "ambiguous-ownership" | "invalid-config" | "invalid-extends" | "invalid-reference";
-  config: string | null;
-  file: string | null;
-  detail: string;
-  candidates: string[];
-}
-
-export interface TsConfigProvenance {
-  importer: string;
-  config: string | null;
-  forced: boolean;
 }
 
 export interface DependencyResult {
