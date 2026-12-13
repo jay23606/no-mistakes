@@ -78,6 +78,26 @@ fn source_selection(
     sources: &crate::codebase::ts_source::SourceStore,
     matches: impl Fn(&Path) -> bool,
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    select_with_scope(
+        root,
+        config,
+        rule,
+        all_files,
+        sources,
+        matches,
+        |_, _, _| Ok(()),
+    )
+}
+
+pub(crate) fn select_with_scope(
+    root: &Path,
+    config: &NoMistakesConfig,
+    rule: &RuleDef,
+    all_files: &[PathBuf],
+    sources: &crate::codebase::ts_source::SourceStore,
+    matches: impl Fn(&Path) -> bool,
+    finish: impl FnOnce(&[PathBuf], &dyn Fn(&Path) -> bool, &mut Vec<PathBuf>) -> Result<()>,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut inferred = if sources.inventory_is_complete() {
         sources.inferred_roots_for_projects(
             root,
@@ -92,14 +112,16 @@ fn source_selection(
     let skip = rules::skip_dir_set(config);
     let filter =
         rules::path_filter::RulePathFilter::new_with_inferred(root, config, rule, &mut inferred)?;
-    let files = all_files
+    let in_scope = |path: &Path| {
+        matches(path)
+            && rules::file_allowed_by_roots_and_skip(root, &skip, path, &roots)
+            && filter.is_match(path)
+    };
+    let mut files: Vec<_> = all_files
         .iter()
-        .filter(|path| {
-            matches(path)
-                && rules::file_allowed_by_roots_and_skip(root, &skip, path, &roots)
-                && filter.is_match(path)
-        })
+        .filter(|path| in_scope(path))
         .cloned()
         .collect();
+    finish(&roots, &in_scope, &mut files)?;
     Ok((files, roots))
 }

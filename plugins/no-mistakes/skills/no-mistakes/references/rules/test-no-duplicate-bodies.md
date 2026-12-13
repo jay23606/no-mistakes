@@ -16,6 +16,20 @@ rules:
 Set the required rule-level `include` to the JavaScript and TypeScript test
 files to compare. Use `exclude` to omit files from the comparison.
 
+A full check requires each active literal include to match a visible test
+relative to the repository or at least one selected project. Update or
+remove a renamed path. Use a glob if the set can be empty. Rule and project
+exclusions and skipped directories take precedence. Supplied subsets do
+not establish that a file is missing.
+Select the project root explicitly for a nested Git checkout so the check
+uses its own inventory.
+To include a single nested test from a repository-scoped rule, name the
+exact path relative to the parent. The nested checkout must be visible to
+the parent. Broad repository globs stay within the
+parent inventory.
+Set `root` on an `analyzeProject` check report to evaluate visibility
+from that directory, even when the batch root ignores it.
+
 For imports from `node:test` and `@playwright/test`, the rule compares the
 inline function in the second argument even when a third argument is present.
 It compares an inline third argument when the second argument is an

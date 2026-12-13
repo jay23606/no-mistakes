@@ -1,5 +1,6 @@
 use super::{NoMistakesConfig, Path, PathBuf, Result, SourceStore, RULE_ID};
 use crate::codebase::check_facts::CheckFactPlan;
+use crate::codebase::ts_source::VisiblePathSnapshot;
 use crate::config::v2::schema::{RuleDef, RuleScope, RuleTestTargets};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 pub struct TestBodySelection {
     pub paths: Arc<BTreeSet<PathBuf>>,
     applications: Vec<ApplicationSelection>,
+    pub(super) nested: BTreeSet<PathBuf>,
 }
 
 // analyzeProject resolves runtime analysis settings between preparation and
@@ -39,6 +41,28 @@ impl TestBodySelection {
         files: &[PathBuf],
         sources: &SourceStore,
     ) -> Result<Arc<Self>> {
+        Self::build(root, config, files, sources, None)
+    }
+
+    pub fn prepare_for_snapshot(
+        root: &Path,
+        config: &NoMistakesConfig,
+        files: &[PathBuf],
+        sources: &SourceStore,
+        snapshot: &VisiblePathSnapshot,
+    ) -> Result<Arc<Self>> {
+        let complete = snapshot.has_complete_request_inventory();
+        Self::build(root, config, files, sources, complete.then_some(snapshot))
+    }
+
+    fn build(
+        root: &Path,
+        config: &NoMistakesConfig,
+        files: &[PathBuf],
+        sources: &SourceStore,
+        snapshot: Option<&VisiblePathSnapshot>,
+    ) -> Result<Arc<Self>> {
+        let mut nested = BTreeSet::new();
         let applications = config
             .rule_applications(RULE_ID)
             .into_iter()
@@ -49,7 +73,14 @@ impl TestBodySelection {
                     projects: rule.projects.clone(),
                     tests: rule.tests.clone(),
                     scope: rule.scope.clone(),
-                    paths: selected(root, config, rule, files, sources)?,
+                    paths: selected(
+                        root,
+                        config,
+                        rule,
+                        files,
+                        sources,
+                        snapshot.map(|view| (view, &mut nested)),
+                    )?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -63,6 +94,7 @@ impl TestBodySelection {
         Ok(Arc::new(Self {
             paths,
             applications,
+            nested,
         }))
     }
 
@@ -85,6 +117,7 @@ pub(super) fn selected(
     rule: &RuleDef,
     files: &[PathBuf],
     sources: &SourceStore,
+    scope: Option<(&VisiblePathSnapshot, &mut BTreeSet<PathBuf>)>,
 ) -> Result<Vec<PathBuf>> {
     anyhow::ensure!(
         !rule.include.is_empty(),
@@ -93,12 +126,21 @@ pub(super) fn selected(
     if let Some(observer) = sources.observer() {
         observer.increment("test_no_duplicate_bodies.selections", 1);
     }
-    super::super::selected_rule_files_matching_with_sources(
+    super::super::selected_files::select_with_scope(
         root,
         config,
         rule,
         files,
         sources,
         super::super::complexity::is_ts_source,
+        |roots, in_scope, paths| {
+            if let Some((snapshot, nested)) = scope {
+                literals::complete(root, rule, roots, in_scope, paths, snapshot, nested)?;
+            }
+            Ok(())
+        },
     )
+    .map(|(files, _)| files)
 }
+
+mod literals;

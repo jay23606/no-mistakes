@@ -3,6 +3,22 @@
 Reports repeated JavaScript and TypeScript test bodies within the configured
 scope.
 
+A full check reports a configuration error when a literal include names a
+missing test in the active scope. For example, after a rename, an include
+of `spec/old.test.js` would silently lose coverage. A pattern such as
+`spec/*.test.js` can intentionally match no files. Excluded and skipped
+files remain outside the comparison. A partial file list cannot establish
+that a file is missing.
+An explicitly selected project inside a nested Git checkout uses that
+checkout’s inventory for both validation and comparison.
+A repository-relative literal can select one file in a nested checkout
+when each enclosing checkout lists the next one. An ignored local clone
+cannot satisfy a repository literal.
+In an `analyzeProject` batch, each check report uses its own root to
+determine visibility, just as a standalone check does.
+Other files in that checkout stay outside repository globs. A file selected
+only this way contributes suppression directives only for this rule.
+
 ## Why and when
 
 Two different titles can give the impression that a suite covers two

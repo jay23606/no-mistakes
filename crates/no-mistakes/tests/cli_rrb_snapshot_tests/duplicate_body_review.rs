@@ -273,3 +273,128 @@ fn test_no_duplicate_bodies_preserves_suppressed_pair_baselines_for_tied_titles(
         &[],
     );
 }
+
+#[test]
+fn test_no_duplicate_bodies_requires_active_literals_only_in_full_inventories() {
+    use no_mistakes::check_runner::prepared::prepare_test_body_selection;
+    use no_mistakes::codebase::ts_source::VisiblePathSnapshot;
+
+    let fixture = "test-no-duplicate-bodies/review/include-scope";
+    let missing = c("missing", fixture, ".no-mistakes.yml");
+    let root = &missing.1;
+    let config = no_mistakes::config::v2::load_v2_config(root, None).unwrap();
+    let files = [root.join("spec/lf.test.js")];
+    for snapshot in [
+        VisiblePathSnapshot::from_paths(root, &files),
+        VisiblePathSnapshot::new(root).with_request_paths(root, &files),
+    ] {
+        let selection = prepare_test_body_selection(root, &config, &snapshot).unwrap();
+        assert!(selection.paths.is_empty());
+    }
+    let partial = no_mistakes::codebase::rules::test_no_duplicate_bodies::check_with_files(
+        root, &config, &files,
+    )
+    .unwrap();
+    assert!(partial.is_empty());
+    let reports = assert_saved_fixture_report(
+        "test_no_duplicate_bodies_include_scope",
+        &[
+            missing,
+            c("project", fixture, "project.yml"),
+            c("valid", fixture, "valid.yml"),
+        ],
+        &[],
+        &["--include-suppressed"],
+    );
+    for case in ["missing", "project"] {
+        assert_eq!(reports[case]["exitCode"], 2);
+    }
+    assert_eq!(
+        reports["valid"]["report"]["suppressed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn test_no_duplicate_bodies_checks_a_nested_git_project() {
+    use super::super::git_tracked_rule::git;
+    let (_, fixture, _) = c(
+        "nested",
+        "test-no-duplicate-bodies/review/include-scope/nested",
+        ".no-mistakes.yml",
+    );
+    let saved = super::super::saved_fixture::materialize_path(&fixture);
+    let root = saved.path();
+    let project = root.join("component");
+    git(&project, &["init", "-q"]);
+    git(&project, &["add", "."]);
+    git(
+        &project,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "sample",
+        ],
+    );
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    let reports = assert_saved_fixture_report(
+        "test_no_duplicate_bodies_nested_project",
+        &[
+            ("nested", root.to_path_buf(), root.join(".no-mistakes.yml")),
+            ("project", root.to_path_buf(), root.join("project-only.yml")),
+        ],
+        &[],
+        &["--include-suppressed"],
+    );
+    for (case, count) in [("nested", 2), ("project", 1)] {
+        let report = &reports[case]["report"];
+        assert_eq!(report["rules"].as_array().unwrap().len(), count, "{report}");
+        assert_eq!(report["advisories"], serde_json::json!([]));
+        assert_eq!(report["suppressed"][0]["line"], 5);
+        assert_eq!(report["rules"][0]["file"], "component/sample.test.js");
+    }
+}
+
+#[test]
+fn test_no_duplicate_bodies_respects_parent_visibility_of_nested_literals() {
+    use super::super::git_tracked_rule::git;
+    let (_, fixture, _) = c(
+        "nested",
+        "test-no-duplicate-bodies/review/include-scope/nested",
+        "literal-only.yml",
+    );
+    let saved = super::super::saved_fixture::materialize_path(&fixture);
+    let root = saved.path();
+    let project = root.join("component");
+    git(&project, &["init", "-q"]);
+    git(&project, &["add", "."]);
+    git(root, &["init", "-q"]);
+    git(root, &["add", "literal-only.yml"]);
+    let visible = assert_saved_fixture_report(
+        "test_no_duplicate_bodies_visible_checkout",
+        &[("visible", root.to_path_buf(), root.join("literal-only.yml"))],
+        &[],
+        &[],
+    );
+    assert_eq!(visible["visible"]["exitCode"], 1, "{visible}");
+    fs::rename(root.join(".gitignore.fixture"), root.join(".gitignore")).unwrap();
+    let ignored = assert_saved_fixture_report(
+        "test_no_duplicate_bodies_ignored_checkout",
+        &[
+            ("literal", root.to_path_buf(), root.join("literal-only.yml")),
+            ("project", root.to_path_buf(), root.join("project-only.yml")),
+        ],
+        &[],
+        &[],
+    );
+    assert_eq!(ignored["literal"]["exitCode"], 2, "{ignored}");
+    assert_eq!(ignored["project"]["exitCode"], 1, "{ignored}");
+}

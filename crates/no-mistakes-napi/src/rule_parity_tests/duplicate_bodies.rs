@@ -167,4 +167,5 @@ fn duplicate_test_bodies_audit_jsx_comments_without_reparsing() {
     }
 }
 
+mod include_scope;
 mod worker_ownership;
