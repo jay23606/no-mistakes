@@ -1,14 +1,35 @@
 use super::{NoMistakesConfig, Path, PathBuf, Result, SourceStore, RULE_ID};
 use crate::codebase::check_facts::CheckFactPlan;
-use crate::config::v2::schema::RuleDef;
+use crate::config::v2::schema::{RuleDef, RuleScope, RuleTestTargets};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// Selections in configuration order, with a separate union for token demand.
+/// Selections by configured application, with a separate union for token demand.
 #[derive(Default)]
 pub struct TestBodySelection {
     pub paths: Arc<BTreeSet<PathBuf>>,
-    pub(super) applications: Vec<Vec<PathBuf>>,
+    applications: Vec<ApplicationSelection>,
+}
+
+// analyzeProject resolves runtime analysis settings between preparation and
+// dispatch. Only inputs to the file filter identify the reusable selection.
+struct ApplicationSelection {
+    include: Vec<String>,
+    exclude: Vec<String>,
+    projects: Vec<String>,
+    tests: RuleTestTargets,
+    scope: Option<RuleScope>,
+    paths: Vec<PathBuf>,
+}
+
+impl ApplicationSelection {
+    fn matches(&self, rule: &RuleDef) -> bool {
+        self.include == rule.include
+            && self.exclude == rule.exclude
+            && self.projects == rule.projects
+            && self.tests == rule.tests
+            && self.scope == rule.scope
+    }
 }
 
 impl TestBodySelection {
@@ -21,10 +42,35 @@ impl TestBodySelection {
         let applications = config
             .rule_applications(RULE_ID)
             .into_iter()
-            .map(|rule| selected(root, config, rule, files, sources))
+            .map(|rule| {
+                Ok(ApplicationSelection {
+                    include: rule.include.clone(),
+                    exclude: rule.exclude.clone(),
+                    projects: rule.projects.clone(),
+                    tests: rule.tests.clone(),
+                    scope: rule.scope.clone(),
+                    paths: selected(root, config, rule, files, sources)?,
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
-        let paths = Arc::new(applications.iter().flatten().cloned().collect());
-        Ok(Arc::new(Self { paths, applications }))
+        let paths = Arc::new(
+            applications
+                .iter()
+                .flat_map(|application| &application.paths)
+                .cloned()
+                .collect(),
+        );
+        Ok(Arc::new(Self {
+            paths,
+            applications,
+        }))
+    }
+
+    pub(super) fn paths_for(&self, rule: &RuleDef) -> Option<&[PathBuf]> {
+        self.applications
+            .iter()
+            .find(|application| application.matches(rule))
+            .map(|application| application.paths.as_slice())
     }
 
     pub fn configure_plan(self: &Arc<Self>, plan: &mut CheckFactPlan) {
