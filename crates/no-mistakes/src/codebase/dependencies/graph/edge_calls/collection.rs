@@ -60,8 +60,17 @@ fn collect_call_edges_for_core(
                         .push((path.clone(), std::sync::Arc::clone(replacements)));
                 }
                 value_flow::collect_constructors(&resolution, file, &mut output);
+                if !file.abstract_classes.is_empty() && !file.per_item_calls.is_empty() {
+                    let replaced = index.replaced_callers(file);
+                    if !replaced.is_empty() {
+                        output.call_execution.entry(path.clone()).or_default().replaced_callers = replaced;
+                    }
+                }
                 for call in file.function_calls.iter().filter(|call| is_traversable_call(&index, call)) {
-                    let (edge, site) = resolution.resolve(call);
+                    let (edge, mut site) = resolution.resolve(call);
+                    if !file.abstract_classes.is_empty() {
+                        index.add_receiver_targets(&mut site, &mut output.edges, &edge_inputs.interner);
+                    }
                     output.edges.extend(edge);
                     output.sites.push(site);
                 }

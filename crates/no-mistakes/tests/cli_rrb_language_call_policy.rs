@@ -188,3 +188,72 @@ fn query_reached_per_item_language_call_policy() {
     assert_eq!(recovered[0]["line"], 1);
     assert_eq!(recovered[0]["causes"][0]["kind"], "unresolved-dispatch");
 }
+
+#[test]
+fn query_reached_per_item_receiver_dispatch() {
+    let reports = assert_saved_fixture_report(
+        "query_reached_per_item_receiver_dispatch",
+        &[
+            rule(
+                "paths",
+                "query-reached-per-item/receiver-paths",
+                ".no-mistakes.yml",
+            ),
+            rule(
+                "dispatch",
+                "query-reached-per-item/receiver-dispatch",
+                ".no-mistakes.yml",
+            ),
+            rule(
+                "defaults",
+                "query-reached-per-item/receiver-defaults",
+                ".no-mistakes.yml",
+            ),
+            rule(
+                "controls",
+                "query-reached-per-item/receiver-dispatch-controls",
+                ".no-mistakes.yml",
+            ),
+        ],
+        &[],
+        &[],
+    );
+    let paths = reports["paths"]["report"]["rules"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|rule| rule["file"] == "paths.mts"));
+    let controls = reports["controls"]["report"]["rules"].as_array().unwrap();
+    assert!(!controls.iter().any(|rule| rule["file"] == "callback.mts"));
+    let mut entries = controls
+        .iter()
+        .filter(|rule| rule["file"] == "exclusive-entry.mts")
+        .map(|rule| rule["line"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    entries.sort_unstable();
+    assert_eq!(entries, [4, 25]);
+    let delegated = controls
+        .iter()
+        .filter(|rule| rule["file"] == "exclusive-delegation.mts")
+        .collect::<Vec<_>>();
+    assert_eq!(delegated.len(), 1);
+    assert!(delegated[0]["target"]
+        .as_str()
+        .unwrap()
+        .contains("Forward/read"));
+    assert_eq!(
+        controls
+            .iter()
+            .filter(|rule| rule["file"] == "hidden.mts")
+            .count(),
+        3
+    );
+    let findings = reports["dispatch"]["report"]["rules"].as_array().unwrap();
+    let files = findings
+        .iter()
+        .map(|finding| finding["file"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(files, ["delegated.mts", "plain.mts"]);
+    assert!(findings[0]["target"]
+        .as_str()
+        .unwrap()
+        .contains("Child/read"));
+}

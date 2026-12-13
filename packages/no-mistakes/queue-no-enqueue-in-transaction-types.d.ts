@@ -19,6 +19,7 @@ export interface QueueNoEnqueueInTransactionBegin {
 
 /** YAML options for the queue-no-enqueue-in-transaction rule. Configure at least one transaction API. */
 export interface QueueNoEnqueueInTransactionOptions {
+  /** Array return evidence covers a direct receiver, including spread literals, and excludes its elements. */
   transactions?: QueueNoEnqueueInTransactionBoundary[];
   beginTransactions?: QueueNoEnqueueInTransactionBegin[];
   publishers: QueueNoEnqueueInTransactionPublisher[];

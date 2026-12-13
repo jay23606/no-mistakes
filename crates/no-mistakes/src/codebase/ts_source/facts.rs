@@ -86,6 +86,8 @@ pub struct TsFileFacts {
     pub resource_calls: Vec<ResourceCall>,
     pub resource_diagnostics: Vec<ResourceDiagnostic>,
     pub symbol_references: Vec<FunctionCall>,
+    /// Sorted indices of type-only entries in symbol_references.
+    pub erased_references: Vec<usize>,
     pub exported_functions: Vec<String>,
     pub exported_resource_roots: Vec<String>,
     pub exported_resource_scopes: Vec<String>,
@@ -118,6 +120,7 @@ pub struct TsFileFacts {
     /// Exact class shapes and constructor display spans from the shared AST.
     #[doc(hidden)]
     pub ancestry: ancestry::AncestryFacts,
+    pub abstract_classes: Vec<crate::codebase::dependencies::extract::CallableId>,
     /// One-based declaration line of each class with a static or dynamic base.
     pub class_declaration_lines: Vec<(crate::codebase::dependencies::extract::CallableId, u32)>,
     /// Namespace declarations, the uses of their names, and the classes that

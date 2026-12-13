@@ -27,9 +27,9 @@ struct CallableFileIndex {
     /// Class bindings resolve to their internal class scope and exact parser
     /// identity. A display scope can repeat in sibling blocks.
     class_bindings: ScopedNameMap<ClassBindingTarget>,
+    super_delegations: FxHashMap<CallableId, FxHashSet<String>>,
     lexical_scope_parents: FxHashMap<usize, Option<usize>>,
-    scope_ids_by_display:
-        FxHashMap<String, Vec<crate::codebase::dependencies::extract::CallableId>>,
+    scope_ids_by_display: FxHashMap<String, Vec<CallableId>>,
     stars: Vec<String>,
     namespaces: NamespaceTable,
 }
@@ -43,6 +43,7 @@ struct ClassBindingTarget {
     /// A simple local `extends Base` relationship. Imported, computed, and
     /// expression bases intentionally stay unresolved here.
     local_base: Option<String>,
+    receiver: Option<Box<ConstructedReceivers>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,10 +77,12 @@ impl CallableFileIndex {
                 .iter()
                 .map(|(scope, binding, id)| ((*scope, binding.clone()), *id)),
         );
+        let receivers = constructed_receivers(file, &callable_bindings);
         let invocation_offsets =
             invocation_offsets_from_bindings(&callable_bindings, &file.function_calls);
         let (imported, type_imported) = index_import_bindings(file);
-        Self {
+        let mut index = Self {
+            super_delegations: fx_map(),
             values: FlowFileIndex::new(
                 &file.value_flow,
                 &file.callable_scope_ids,
@@ -116,6 +119,7 @@ impl CallableFileIndex {
                                     .get(id)
                                     .cloned()
                                     .unwrap_or_default(),
+                                receiver: receivers.get(id).cloned().map(Box::new),
                                 local_base: local_bases.get(id).cloned(),
                             },
                         )
@@ -126,12 +130,15 @@ impl CallableFileIndex {
             scope_ids_by_display: index_scope_ids_by_display(&file.callable_scope_ids),
             stars: file.star_reexport_specifiers.clone(),
             namespaces: NamespaceTable::from_facts(file),
-        }
+        };
+        index.index_super_delegations(file);
+        index
     }
 }
 
 include!("edge_calls/class_resolution.rs");
 include!("edge_calls/this_resolution.rs");
+include!("edge_calls/constructed_receivers.rs");
 #[path = "edge_calls/alias_resolution.rs"]
 mod alias_resolution;
 include!("edge_calls/alias_liveness.rs");

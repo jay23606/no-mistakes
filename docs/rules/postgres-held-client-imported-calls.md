@@ -19,6 +19,10 @@ and
 report only a straight-line checkout in one statement list. Enable
 `postgres-held-client-imported-calls` in `no-mistakes check` for branches, loops,
 `try`/`finally`, same-file helpers, and cross-module helpers.
+When a call such as `this.lookup()` can reach several implementations, the
+check follows each known target. A cached override on one subclass cannot
+hide a pool query inherited by another. When a factory has several possible
+targets, its result alone cannot establish a single pool identity.
 
 ## What it catches
 

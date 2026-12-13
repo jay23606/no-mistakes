@@ -9,6 +9,12 @@ export interface QueryReachedPerItemAllowEntry {
 
 /**
  * Options in a `query-reached-per-item` rule application selected by `config`.
+ * Inherited loops follow a proven local override and its explicit super calls.
+ * A subclass replacing the loop contributes its override only if it delegates to the loop.
+ * A replaced loop is skipped even if its base method queries. Constructors still chain through super().
+ * Type annotations alone do not widen the possible receiver set.
+ * Exporting a local class alias keeps the hierarchy open.
+ * Open hierarchies retain both base and possible override paths inside callbacks.
  * Findings include proven effect paths from inline and const-bound conditional callbacks.
  * A reachable factory arm without a proven sink produces an unresolved-dispatch advisory.
  * Chunk exemptions require a stable slice source and a proven result for each

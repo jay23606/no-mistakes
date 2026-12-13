@@ -14,6 +14,12 @@ targets. See [live repository scans](rules/test-no-live-repository-scan.md).
 CommonJS binding facts remain separate from ES-import facts until call indexing,
 so other checks retain their distinct `require` and static-import projections.
 
+Instance calls in inherited methods follow the constructed subclass when a
+non-exported abstract class has a single non-exported direct subclass with
+no descendants and an explicit construction. In open hierarchies the graph
+keeps the lexical target alongside known direct overrides. A `super.method()`
+call starts lookup at the declaring class’s local base.
+
 Class-base and constructor analysis can demand package declaration facts through
 the request-owned source store. These facts add canonical `Extends` targets,
 ambient class records, and internal constructor proof metadata. Ordinary

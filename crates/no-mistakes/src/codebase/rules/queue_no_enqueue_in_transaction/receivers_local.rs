@@ -4,7 +4,7 @@ use super::{
 use crate::codebase::dependencies::extract::{
     CallableId, ImportedBinding, InvocationKind, ValueExpression,
 };
-use crate::codebase::dependencies::graph::ResolvedCallTarget;
+use crate::codebase::dependencies::graph::{NodeId, ResolvedCallTarget};
 use crate::codebase::rules::queue_no_enqueue_in_transaction::analyze::exact_target;
 use crate::codebase::rules::queue_no_enqueue_in_transaction::builtins;
 use crate::codebase::rules::queue_no_enqueue_in_transaction::reexports::{self, ResolvedApi};
@@ -123,4 +123,30 @@ pub(super) fn expr_is_import(
         expr = inner.as_ref();
     }
     matches!(expr, ValueExpression::Named { name, scope: None | Some(0), .. } if imports.contains_key(name.as_str()))
+}
+
+// Shape proves the direct result only. A member or element can be a publisher.
+pub(super) fn direct_array_result(env: &FileEnv<'_>, receiver: &ValueExpression) -> bool {
+    let ValueExpression::Call(start, end) = receiver else {
+        return false;
+    };
+    let Some(call) = env.calls_by_span.get(&(*start, *end)) else {
+        return false;
+    };
+    let key = (call.offset, call.source_callee.as_str());
+    env.sites_by_key.get(&key).is_some_and(|sites| {
+        sites.iter().any(|site| {
+            site.invocation == InvocationKind::Call
+                && matches!(site.target, ResolvedCallTarget::Alternatives(_))
+                && !site.has_unknown_target()
+                && !site.targets().is_empty()
+                && site.targets().all(|candidate| {
+                    matches!(
+                        candidate.node,
+                        Some(NodeId::Symbol { file, callable_id: Some(id), .. })
+                            if file.as_ref() == env.file && env.array_returns.contains(id)
+                    )
+                })
+        })
+    })
 }

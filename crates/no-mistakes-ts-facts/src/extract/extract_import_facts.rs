@@ -37,6 +37,8 @@ pub struct ImportFacts {
     pub import_inactive_call_ranges: Vec<(u32, u32)>,
     pub unknown_calls: Vec<UnknownCall>,
     pub symbol_references: Vec<FunctionCall>,
+    /// Sorted indices of type-only entries in symbol_references.
+    pub erased_references: Vec<usize>,
     pub exported_functions: Vec<String>,
     pub exported_resource_roots: Vec<String>,
     pub exported_resource_scopes: Vec<String>,
@@ -50,6 +52,7 @@ pub struct ImportFacts {
     pub lexical_scope_parents: Vec<(usize, Option<usize>)>,
     pub callable_scopes: Vec<String>,
     pub class_scopes: Vec<String>,
+    pub abstract_classes: Vec<CallableId>,
     pub class_declaration_lines: Vec<(CallableId, u32)>,
     pub namespaces: NamespaceFacts,
     pub has_unknown_top_level_call: bool,

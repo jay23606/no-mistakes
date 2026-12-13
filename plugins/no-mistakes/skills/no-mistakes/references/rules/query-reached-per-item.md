@@ -11,6 +11,25 @@ The rule uses prepared TypeScript/JavaScript facts and the canonical call graph.
 language frontends named below. Omitting `languages` leaves the check
 TypeScript-only.
 
+An inherited loop follows the instance override when a local abstract class
+has a single directly constructed leaf subclass and neither class is exported.
+Exporting a local alias of the subclass also lets importers extend it.
+A cached `read()` skips the base method's default argument and body. An override
+calling `super.read()` still reaches both, including a query in the default.
+For exported classes, multiple subclasses or an extra use of the base
+such as passing it to a mixin, the check considers both the base implementation
+and known constructed overrides. A type annotation alone does not introduce
+another receiver. A static accessor cannot replace an instance method.
+A subclass replacing the loop contributes its override when it delegates to
+the inherited loop. This also applies to a single constructed subclass and
+nested callbacks such as `forEach`. A replacement that calls `read()` once
+without entering the inherited loop does not make that query per-item,
+even if the base implementation itself queries. A static method cannot
+delegate on behalf of an instance method with the same name. A base constructor
+entered through `super()` still dispatches to the instance override.
+Each target of a call has its own parameter defaults,
+so an omitted argument only reaches initializers on that target.
+
 ## Why and when
 
 Enable this rule when repeated single-item queries should be replaced with a
@@ -92,7 +111,7 @@ in a loop, a local closure invoked per item, and a named iterator callback.
 For direct calls, a parameter default runs when the argument is omitted or
 proven `undefined`. Arguments supplied through `.bind()` count before the
 arguments at the call site. An unknown argument layout cannot prove a default runs.
-This proof requires one resolved target. If an override and fallback can
+The graph checks each resolved target separately. If an override and fallback can
 receive different arguments, call the fallback directly in its own branch.
 A custom `map` method that directly invokes its first parameter inherits
 repetition from a loop around the method call. Returning the callback alone
