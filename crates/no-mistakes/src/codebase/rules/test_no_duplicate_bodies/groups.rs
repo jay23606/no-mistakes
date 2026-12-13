@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod report;
 
+#[derive(Clone)]
 pub(super) struct Member<'a> {
     pub(super) file: Arc<str>,
     pub(super) location: Option<Arc<ProjectLocation>>,
@@ -13,54 +14,57 @@ pub(super) struct Member<'a> {
     pub(super) suppressed: bool,
 }
 
-type ExactGroups<'a> = FxHashMap<(bool, &'a [Segment]), Vec<&'a Member<'a>>>;
+type ExactGroups<'b, 'a> = FxHashMap<(bool, &'a [Segment]), Vec<&'b Member<'a>>>;
 
-pub(super) fn findings(
-    members: &[Member<'_>],
-    message: Option<&str>,
-    defer_suppression: bool,
-    identities: Option<&Identities>,
-) -> Vec<RuleFinding> {
-    let mut output = Report {
-        findings: Vec::new(),
-        message,
-        defer_suppression,
-        identities,
-    };
-    let mut exact = ExactGroups::default();
-    let mut suites: FxHashMap<(&str, u32), Vec<usize>> = FxHashMap::default();
-    for (index, member) in members.iter().enumerate() {
-        let body = member.body;
-        exact
-            .entry((body.expression, &body.segments))
-            .or_default()
-            .push(member);
-        if let Some(suite) = body.suite.filter(|_| !body.expression) {
-            suites.entry((&member.file, suite)).or_default().push(index);
-        }
-    }
-
-    for group in exact.into_values().filter(|group| group.len() > 1) {
-        output.emit("Identical test bodies", group, None);
-    }
-
-    for mut suite in suites.into_values() {
-        if suite.len() > 1 {
-            output.emit_prefixes(&mut suite, members);
-        }
-    }
-    output.findings
+struct PendingFinding<'a> {
+    kind: &'static str,
+    guidance: &'a str,
+    anchor: Member<'a>,
+    group: Vec<Member<'a>>,
 }
 
-struct Report<'a> {
-    findings: Vec<RuleFinding>,
-    message: Option<&'a str>,
+pub(super) struct Report<'a> {
+    pending: Vec<PendingFinding<'a>>,
     defer_suppression: bool,
     identities: Option<&'a Identities>,
 }
 
-impl Report<'_> {
-    fn emit_prefixes(&mut self, suite: &mut [usize], members: &[Member<'_>]) {
+impl<'a> Report<'a> {
+    pub(super) fn new(defer_suppression: bool, identities: Option<&'a Identities>) -> Self {
+        Self {
+            pending: Vec::new(),
+            defer_suppression,
+            identities,
+        }
+    }
+
+    pub(super) fn collect(&mut self, members: &[Member<'a>], message: Option<&'a str>) {
+        let guidance = message.unwrap_or(report::DEFAULT_GUIDANCE);
+        let mut exact = ExactGroups::default();
+        let mut suites: FxHashMap<(&str, u32), Vec<usize>> = FxHashMap::default();
+        for (index, member) in members.iter().enumerate() {
+            let body = member.body;
+            exact
+                .entry((body.expression, &body.segments))
+                .or_default()
+                .push(member);
+            if let Some(suite) = body.suite.filter(|_| !body.expression) {
+                suites.entry((&member.file, suite)).or_default().push(index);
+            }
+        }
+
+        for group in exact.into_values().filter(|group| group.len() > 1) {
+            self.emit("Identical test bodies", guidance, group, None);
+        }
+
+        for mut suite in suites.into_values() {
+            if suite.len() > 1 {
+                self.emit_prefixes(&mut suite, members, guidance);
+            }
+        }
+    }
+
+    fn emit_prefixes(&mut self, suite: &mut [usize], members: &[Member<'a>], guidance: &'a str) {
         // In lexical order, equal bodies form a run immediately followed by
         // all their strict extensions. Compare actual segments, never hashes.
         let segments = |&index: &usize| members[index].body.segments.as_slice();
@@ -79,6 +83,7 @@ impl Report<'_> {
                 longer.sort_unstable();
                 self.emit(
                     "Strict-prefix test bodies in one describe",
+                    guidance,
                     shorter.iter().map(|&i| &members[i]).collect(),
                     Some(longer.into_iter().map(|i| &members[i]).collect()),
                 );
@@ -86,11 +91,12 @@ impl Report<'_> {
         }
     }
 
-    fn emit<'a>(
+    fn emit<'b>(
         &mut self,
-        kind: &str,
-        mut shorter: Vec<&'a Member<'a>>,
-        longer: Option<Vec<&'a Member<'a>>>,
+        kind: &'static str,
+        guidance: &'a str,
+        mut shorter: Vec<&'b Member<'a>>,
+        longer: Option<Vec<&'b Member<'a>>>,
     ) {
         let strict_prefix = longer.is_some();
         let prefix_len = shorter[0].body.segments.len();
@@ -101,6 +107,7 @@ impl Report<'_> {
                 member.file.as_ref(),
                 member.body.line,
                 member.body.title.as_deref(),
+                member.body.column,
             )
         });
         let active: Vec<_> = shorter
@@ -114,7 +121,7 @@ impl Report<'_> {
                 .iter()
                 .any(|member| member.body.segments.len() != anchor.body.segments.len());
             if !strict_prefix || has_longer {
-                self.push(kind, anchor, &active);
+                self.push(kind, guidance, anchor, &active);
             }
         }
         // Use the ordinary suppression reporter so audit and JSON output credit
@@ -136,7 +143,7 @@ impl Report<'_> {
                 } else {
                     first
                 };
-                self.push(kind, member, &[member, counterpart]);
+                self.push(kind, guidance, member, &[member, counterpart]);
             }
         }
     }
