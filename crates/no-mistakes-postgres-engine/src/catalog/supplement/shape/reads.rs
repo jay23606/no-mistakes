@@ -52,6 +52,7 @@ pub(super) fn recovered_definition(
         .collect::<BTreeSet<_>>();
     let bindings = matching_relations(view, &observed_relations, snapshot)?;
     view.reconcile_projection(&mut authored, &observed.query, &observed_relations)?;
+    renamed::qualify_filter(view, &mut authored, &relation.schema, &bindings)?;
     let authored_columns = view
         .direct_column_reads()
         .unwrap_or(&authored.usage.columns);
