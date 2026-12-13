@@ -1,10 +1,24 @@
 impl ImportCollector {
+    fn record_key_bound(&self, ty: &oxc_ast::ast::TSType<'_>, init: Option<&Expression<'_>>) -> Option<BoundedValue> {
+        if !self.collect_per_item_calls || !self.closed_record(ty) {
+            return None;
+        }
+        // A structural Record annotation does not exclude additional keys
+        // copied at runtime, even when every required key is present.
+        if let Some(Expression::ObjectExpression(object)) = init.map(crate::syntax_helpers::unwrap_ts_wrappers) {
+            if object.properties.iter().any(|property| matches!(property, oxc_ast::ast::ObjectPropertyKind::SpreadProperty(_))) {
+                return None;
+            }
+        }
+        Some(BoundedValue::Keys)
+    }
+
+
     fn record_bounded_array_parameter(&mut self, parameter: &oxc_ast::ast::FormalParameter<'_>) {
         let Some(name) = binding_identifier_name(&parameter.pattern) else {
             return;
         };
-        if self.collect_per_item_calls
-            && parameter.type_annotation.as_ref().is_some_and(|annotation| self.bounded_array_type(&annotation.type_annotation))
+        if parameter.type_annotation.as_ref().is_some_and(|annotation| self.bounded_array_type(&annotation.type_annotation))
             && parameter.initializer.as_deref().is_none_or(bounded_array_literal)
         {
             self.bounded_domains.values.entry(self.current_lexical_scope_id())
@@ -86,13 +100,13 @@ impl ImportCollector {
     }
 
     fn record_bounded_type(&mut self, declaration: &TSTypeAliasDeclaration<'_>) {
-        if !self.collect_per_item_calls || declaration.type_parameters.is_some() {
+        if declaration.type_parameters.is_some() {
             return;
         }
         let scope = self.current_lexical_scope_id();
         let types = if self.bounded_array_type(&declaration.type_annotation) {
             &mut self.bounded_domains.array_types
-        } else if self.closed_domain_type(&declaration.type_annotation) {
+        } else if self.collect_per_item_calls && self.closed_domain_type(&declaration.type_annotation) {
             &mut self.bounded_domains.types
         } else {
             return;
@@ -140,9 +154,6 @@ impl ImportCollector {
     }
 
     fn record_bounded_import(&mut self, import: &ImportDeclaration<'_>) {
-        if !(self.collect_per_item_calls || self.collect_value_flow) {
-            return;
-        }
         for specifier in import.specifiers.iter().flatten() {
             let (name, type_only) = match specifier {
                 ImportDeclarationSpecifier::ImportSpecifier(specifier) => (
@@ -167,9 +178,6 @@ impl ImportCollector {
                 if tag {
                     self.bounded_domains.sql_tags.insert(name.to_string());
                 }
-            }
-            if !self.collect_per_item_calls {
-                continue;
             }
             if matches!(name, "Array" | "ReadonlyArray") {
                 self.bounded_domains.imported_array_types.insert(name.to_string());

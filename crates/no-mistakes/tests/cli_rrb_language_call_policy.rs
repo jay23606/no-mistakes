@@ -195,6 +195,21 @@ fn query_reached_per_item_receiver_dispatch() {
         "query_reached_per_item_receiver_dispatch",
         &[
             rule(
+                "alone",
+                "query-reached-per-item/receiver-parity",
+                "alone.yml",
+            ),
+            rule(
+                "together",
+                "query-reached-per-item/receiver-parity",
+                "together.yml",
+            ),
+            rule(
+                "followups",
+                "query-reached-per-item/receiver-followups",
+                ".no-mistakes.yml",
+            ),
+            rule(
                 "paths",
                 "query-reached-per-item/receiver-paths",
                 ".no-mistakes.yml",
@@ -218,11 +233,74 @@ fn query_reached_per_item_receiver_dispatch() {
         &[],
         &[],
     );
+    let followups = reports["followups"]["report"]["rules"].as_array().unwrap();
+    let mut hits: Vec<_> = followups
+        .iter()
+        .map(|finding| {
+            (
+                finding["file"].as_str().unwrap(),
+                finding["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    hits.sort_unstable();
+    assert_eq!(
+        hits,
+        [
+            ("callback.mts", 9),
+            ("callback.mts", 10),
+            ("delegation.mts", 4),
+            ("delegation.mts", 5),
+            ("delegation.mts", 6),
+            ("module.mts", 4),
+            ("public.mts", 4),
+            ("static.mts", 9),
+            ("static.mts", 11),
+        ]
+    );
     let paths = reports["paths"]["report"]["rules"].as_array().unwrap();
     assert_eq!(paths.len(), 2);
     assert!(paths.iter().all(|rule| rule["file"] == "paths.mts"));
+    let forbidden = |key: &str| {
+        reports[key]["report"]["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|rule| rule["rule"] == "forbidden-calls")
+            .collect::<Vec<_>>()
+    };
+    let alone = forbidden("alone");
+    assert_eq!(alone, forbidden("together"));
+    assert_eq!(
+        alone
+            .iter()
+            .filter(|rule| rule["target"] == "repository function `reader.ts#Reader/load`")
+            .count(),
+        2
+    );
     let controls = reports["controls"]["report"]["rules"].as_array().unwrap();
     assert!(!controls.iter().any(|rule| rule["file"] == "callback.mts"));
+    assert!(!controls.iter().any(|rule| rule["file"] == "reference.mts"));
+    for (file, expected) in [
+        ("iteration-owners.mts", vec![11]),
+        ("custom-iterator.mts", vec![]),
+        ("property-reads.mts", vec![]),
+        ("accessor-directions.mts", vec![5, 6]),
+        ("iteration-alias.mts", vec![8, 13]),
+        ("iteration-scope.js", vec![5]),
+        ("inline-arrays.mts", vec![3, 4, 6, 8]),
+        ("updates.mts", vec![3, 4, 5]),
+        ("tuple-calls.mts", vec![7, 8, 9, 11]),
+        ("runtime-keys.mts", vec![4, 5, 6, 7, 8]),
+    ] {
+        let mut lines = controls
+            .iter()
+            .filter(|rule| rule["file"] == file)
+            .map(|rule| rule["line"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, expected, "{file}");
+    }
     let mut entries = controls
         .iter()
         .filter(|rule| rule["file"] == "exclusive-entry.mts")

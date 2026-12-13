@@ -105,5 +105,12 @@ fn visit_update_expression_with_calls<'a>(
         update.span.start,
         update.span.end,
     );
+    // Only super delegation needs the write here. Other updates already
+    // have their own write facts and must not emit a second accessor edge.
+    let member = assignment_target_member(update.argument.as_assignment_target())
+        .filter(|(_, object)| matches!(object, Expression::Super(_)))
+        .map(|(span, _)| AssignmentMember { span, reads_value: true });
+    let previous = std::mem::replace(&mut collector.assignment_member, member);
     walk::walk_update_expression(collector, update);
+    collector.assignment_member = previous;
 }

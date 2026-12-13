@@ -6,7 +6,6 @@ fn binding_identifier_name<'a>(pattern: &'a oxc_ast::ast::BindingPattern<'a>) ->
         _ => None,
     }
 }
-
 pub fn simple_callee_name(expr: &Expression<'_>) -> Option<String> {
     match crate::syntax_helpers::unwrap_ts_wrappers(expr) {
         Expression::Identifier(ident) => Some(ident.name.to_string()),
@@ -48,12 +47,13 @@ fn has_dynamic_static_member_receiver(expr: &Expression<'_>) -> bool {
         _ => true,
     }
 }
-
 fn simple_computed_member_name(
     member: &oxc_ast::ast::ComputedMemberExpression<'_>,
 ) -> Option<String> {
     let object = match crate::syntax_helpers::unwrap_ts_wrappers(&member.object) {
         Expression::Identifier(object) => object.name.as_str(),
+        Expression::Super(_) => "super",
+        Expression::ArrayExpression(_) => "<unknown>",
         Expression::ImportMeta(_) => "import.meta",
         _ => return None,
     };

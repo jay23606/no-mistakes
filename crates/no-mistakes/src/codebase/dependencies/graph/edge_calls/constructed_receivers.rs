@@ -21,6 +21,7 @@ fn constructed_receivers(
         .iter()
         .filter(|binding| binding.specifier.is_none())
         .filter_map(|binding| scoped_name(bindings, 0, &binding.local).copied())
+        .chain(file.namespaces.members.iter().filter(|m| m.exported).map(|m| m.id))
         .collect();
     for call in &file.function_calls {
         if call.invocation != InvocationKind::Construct {
@@ -93,26 +94,6 @@ impl CallableFileIndex {
 
     // Any instance method on the receiver can enter a base method via super.
     // Use class identity so a sibling or a static method cannot lend evidence.
-    fn index_super_delegations(&mut self, file: &TsFileFacts) {
-        if file.abstract_classes.is_empty() {
-            return;
-        }
-        for call in &file.function_calls {
-            let Some(method) = call.callee.strip_prefix("super.") else {
-                continue;
-            };
-            let Some((class, false, _)) =
-                self.enclosing_this_class(call.caller.as_deref(), call.caller_id)
-            else {
-                continue;
-            };
-            if call.invocation == InvocationKind::Call {
-                let id = class.class_id;
-                self.super_delegations.entry(id).or_default().insert(method.to_owned());
-            }
-        }
-    }
-
     fn can_enter_base_method(&self, child: &ClassBindingTarget, caller: &str) -> bool {
         // Constructors are chained through super(), not overridden methods.
         caller == "constructor" || self.instance_member_id(child, caller).is_none()
@@ -128,6 +109,9 @@ impl CallableFileIndex {
         edges: &mut Vec<Edge>,
         interner: &PathInterner,
     ) {
+        if site.caller_id.is_some_and(|id| self.iteration_receivers.contains_key(&id)) {
+            return;
+        }
         let Some(member) = site.source_callee.strip_prefix("this.") else {
             return;
         };
