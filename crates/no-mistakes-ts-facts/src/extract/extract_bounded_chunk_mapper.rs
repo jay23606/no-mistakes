@@ -9,7 +9,7 @@ fn mapper_value(
         Expression::FunctionExpression(function) => &function.params,
         _ => return None,
     };
-    let parameters = params
+    let parameters: FxHashSet<u32> = params
         .items
         .iter()
         .flat_map(|param| param.pattern.get_binding_identifiers())
@@ -18,10 +18,13 @@ fn mapper_value(
     let mut reads = MapperReads {
         collector,
         spans,
-        parameters,
-        derived: FxHashSet::default(),
-        element_aliases: FxHashMap::default(),
-        mutated_elements: FxHashSet::default(),
+        mapper_parameters: parameters.clone(),
+        state: ProvenanceState {
+            parameters,
+            derived: FxHashSet::default(),
+            element_aliases: FxHashMap::default(),
+            mutated_elements: FxHashSet::default(),
+        },
         tracked,
         parameter: false,
         captures: false,
@@ -63,10 +66,8 @@ fn binding_offset(spans: &FxHashMap<u32, u32>, identifier: u32) -> u32 {
 struct MapperReads<'a, 'c> {
     collector: &'c ImportCollector,
     spans: &'c FxHashMap<u32, u32>,
-    parameters: FxHashSet<u32>,
-    derived: FxHashSet<u32>,
-    element_aliases: FxHashMap<u32, u32>,
-    mutated_elements: FxHashSet<u32>,
+    mapper_parameters: FxHashSet<u32>,
+    state: ProvenanceState,
     tracked: &'c FxHashMap<&'a str, ChunkBinding>,
     parameter: bool,
     captures: bool,
@@ -110,40 +111,40 @@ impl<'a> Visit<'a> for MapperReads<'_, '_> {
             &statement.consequent,
             statement.alternate.as_ref(),
             Self::visit_statement,
+            statement_always_exits,
         );
     }
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
-        extract_value_flow::root_targets::for_each_root(&assignment.left, |_, offset| {
-            self.invalidate_parameter(offset);
-        });
-        if let Some((root, true)) = chunk_assignment_root(&assignment.left) {
-            let binding = binding_offset(self.spans, root.span.start);
-            if self.parameters.contains(&binding) || self.element_aliases.contains_key(&binding) {
-                self.mutated_elements.insert(self.element_origin(binding));
-            }
-        }
-        walk::walk_assignment_expression(self, assignment);
+        self.handle_assignment(assignment);
     }
 
     fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
-        if self.nested || declaration.kind != VariableDeclarationKind::Const {
+        if self.nested {
             walk::walk_variable_declaration(self, declaration);
             return;
         }
         for declarator in &declaration.declarations {
             self.parameter = false;
             self.visit_variable_declarator(declarator);
-            let source = declarator.init.as_ref().and_then(|init| self.identifier_binding(init));
-            if let Some((id, origin)) = declarator.id.get_binding_identifier().zip(
-                source
-                    .filter(|binding| self.parameters.contains(binding) || self.element_aliases.contains_key(binding))
-                    .map(|binding| self.element_origin(binding)),
-            ) {
-                self.element_aliases.insert(binding_offset(self.spans, id.span.start), origin);
+            let source = declarator
+                .init
+                .as_ref()
+                .and_then(|init| self.identifier_binding(init));
+            if let Some((id, origin)) = declarator
+                .id
+                .get_binding_identifier()
+                .zip(source.and_then(|binding| self.tracked_origin(binding)))
+            {
+                self.state
+                    .element_aliases
+                    .insert(binding_offset(self.spans, id.span.start), origin);
+            }
+            if declaration.kind != VariableDeclarationKind::Const {
+                continue;
             }
             let direct_parameter = source.is_some_and(|binding| {
-                self.parameters.contains(&binding) && self.proven_binding(&binding)
+                self.state.parameters.contains(&binding) && self.proven_binding(&binding)
             });
             if (direct_parameter && declarator.id.get_binding_identifier().is_none())
                 || (self.parameter && declarator.id.get_binding_identifier().is_some())
@@ -163,6 +164,17 @@ impl<'a> Visit<'a> for MapperReads<'_, '_> {
         let nested = std::mem::replace(&mut self.nested, true);
         walk::walk_arrow_function_expression(self, function);
         self.nested = nested;
+    }
+
+    fn visit_logical_expression(&mut self, logical: &oxc_ast::ast::LogicalExpression<'a>) {
+        self.visit_expression(&logical.left);
+        let after_left = self.state.clone();
+        self.visit_expression(&logical.right);
+        self.state = join_provenance(&after_left, &self.state);
+    }
+
+    fn visit_conditional_expression(&mut self, branch: &oxc_ast::ast::ConditionalExpression<'a>) {
+        self.handle_conditional(branch);
     }
 
     fn visit_sequence_expression(&mut self, sequence: &oxc_ast::ast::SequenceExpression<'a>) {
