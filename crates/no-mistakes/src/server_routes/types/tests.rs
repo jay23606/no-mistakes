@@ -34,7 +34,7 @@ fn client_matching_patterns_preserve_optional_and_catchall_modifiers() {
     };
     assert_eq!(
         patterns(&route("/api/users/*", "/api/users/:id", vec![])),
-        vec!["/api/users/*"]
+        vec!["/api/users/:id"]
     );
     assert_eq!(
         patterns(&route("/files/*", "/files/:path*", vec![])),
@@ -52,4 +52,31 @@ fn client_matching_patterns_preserve_optional_and_catchall_modifiers() {
         )),
         vec!["/api/users/:id?"]
     );
+    assert_eq!(
+        patterns(&route("/files/*", "/files/:filename{.+\\.png}", vec![])),
+        vec!["/files/*"]
+    );
+    assert_eq!(patterns(&route("/*", "/:slug{[a-z]+}", vec![])), vec!["/*"]);
+    assert_eq!(
+        patterns(&route("/users/*/posts", "/users/:id{[0-9]+}/posts", vec![])),
+        vec!["/users/:id{[0-9]+}/posts"]
+    );
+    let optional_regex = patterns(&route(
+        "/items/*",
+        "/items/:id",
+        vec!["/items/:id{[0-9]+}?"],
+    ));
+    assert_eq!(optional_regex, vec!["/items/:id{[0-9]+}?"]);
+    assert!(no_mistakes_ts_analysis::ts_routes::matcher::matches_any(
+        "/items",
+        &optional_regex
+    ));
+    assert!(no_mistakes_ts_analysis::ts_routes::matcher::matches_any(
+        "/items/42",
+        &optional_regex
+    ));
+    assert!(!no_mistakes_ts_analysis::ts_routes::matcher::matches_any(
+        "/items/42/history",
+        &optional_regex
+    ));
 }

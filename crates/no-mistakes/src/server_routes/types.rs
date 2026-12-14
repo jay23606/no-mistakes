@@ -33,12 +33,13 @@ impl ServerRoute {
     }
 
     pub(crate) fn client_matching_patterns(&self) -> impl Iterator<Item = Cow<'_, str>> {
-        self.matching_sources().map(move |path| {
-            if path == self.raw_path && !has_param_modifier(path) {
-                Cow::Borrowed(self.route.as_str())
-            } else {
-                Cow::Owned(super::normalize::normalize_route_for_matching(path))
-            }
+        self.matching_sources().map(|path| {
+            let pattern = super::normalize::normalize_route_for_matching(path);
+            let pattern = match (has_terminal_param_regex(&pattern), pattern.rsplit_once('/')) {
+                (true, Some((prefix, _))) => format!("{prefix}/*"),
+                _ => pattern,
+            };
+            Cow::Owned(pattern)
         })
     }
 
@@ -67,9 +68,10 @@ impl ServerRoute {
     }
 }
 
-fn has_param_modifier(path: &str) -> bool {
-    path.split('/')
-        .any(|part| part.starts_with(':') && part.ends_with(['?', '*', '+']))
+fn has_terminal_param_regex(pattern: &str) -> bool {
+    pattern.rsplit('/').next().is_some_and(|segment| {
+        segment.starts_with(':') && segment.contains('{') && !segment.ends_with('?')
+    })
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
