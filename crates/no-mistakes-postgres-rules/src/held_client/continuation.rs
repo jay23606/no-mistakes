@@ -6,18 +6,24 @@ impl SummaryIndex<'_> {
     pub(in super::super) fn before_release(
         &mut self,
         key: CallableKey,
-        offsets: &[u32],
+        guard: &ClosureGuard,
     ) -> CallableSummary {
         let sites: Vec<_> = self
             .calls_by_callable
             .get(&key)
             .into_iter()
             .flatten()
-            .filter(|site| !offsets.contains(&site.offset))
+            .filter(|site| !guard.after_release.contains(&site.offset))
             .copied()
             .collect();
-        self.summarize_sites(key, sites, true, &mut FxHashSet::default())
-            .0
+        self.summarize_sites(
+            key,
+            sites,
+            true,
+            Window::BeforeRelease(guard.immediate_call),
+            &mut FxHashSet::default(),
+        )
+        .0
     }
 
     /// A captured release inside a continuation only protects that continuation.
@@ -42,17 +48,40 @@ impl SummaryIndex<'_> {
         if !matched {
             return false;
         }
-        let (outside, _) = self.summarize_sites(key, other, true, &mut FxHashSet::default());
+        let (outside, _) = self.summarize_sites(
+            key,
+            other,
+            true,
+            Window::BeforeRelease(None),
+            &mut FxHashSet::default(),
+        );
         let inside = self.before_release(
             CallableKey {
                 file: key.file,
                 callable_id: guard.owner,
             },
-            &guard.after_release,
+            guard,
         );
         match pool {
             Some(id) => !outside.queried_pools.contains(&id) && !inside.queried_pools.contains(&id),
             None => !outside.has_external_call && !inside.has_external_call,
+        }
+    }
+}
+
+// The earlier branch-sensitive cutoff is safe only with a synchronous release.
+// Prefix summaries are uncached and pass that same window to nested callbacks.
+#[derive(Clone, Copy)]
+pub(super) enum Window {
+    BeforeRelease(Option<u32>),
+    Prefix,
+}
+
+impl Window {
+    pub(super) fn synchronous(self, offset: u32) -> bool {
+        match self {
+            Self::BeforeRelease(call) => call == Some(offset),
+            Self::Prefix => true,
         }
     }
 }

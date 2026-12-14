@@ -21,6 +21,7 @@ pub(super) struct SummaryIndex<'a> {
 
 #[path = "continuation.rs"]
 mod continuation;
+use continuation::Window;
 
 impl<'a> SummaryIndex<'a> {
     pub(super) fn build(
@@ -84,7 +85,8 @@ impl<'a> SummaryIndex<'a> {
             .cloned()
             .unwrap_or_default();
 
-        let (summary, hit_cycle) = self.summarize_sites(key, sites, waited, active);
+        let (summary, hit_cycle) =
+            self.summarize_sites(key, sites, waited, Window::BeforeRelease(None), active);
         active.remove(&key);
         if !hit_cycle {
             self.cache.insert((key, waited), summary.clone());
@@ -97,6 +99,7 @@ impl<'a> SummaryIndex<'a> {
         key: CallableKey,
         sites: Vec<&CallSite>,
         waited: bool,
+        window: Window,
         active: &mut FxHashSet<CallableKey>,
     ) -> (CallableSummary, bool) {
         let mut summary = CallableSummary::default();
@@ -128,12 +131,14 @@ impl<'a> SummaryIndex<'a> {
             if let Some((target, joined)) =
                 super::local_sites::callback_run(self.pools, key.file, site, waits_for_site)
             {
+                let synchronous = window.synchronous(site.offset);
                 let cutoff = self
                     .project
                     .file(target.file)
                     .first_suspension
-                    .get(&target.callable_id);
-                let (effects, cycle) = if let (false, Some(end)) = (joined, cutoff) {
+                    .get(&target.callable_id)
+                    .map(|&(direct, guaranteed)| if synchronous { guaranteed } else { direct });
+                let (effects, cycle) = if !joined && (synchronous || cutoff.is_some()) {
                     if !active.insert(target) {
                         hit_cycle = true;
                         continue;
@@ -143,10 +148,15 @@ impl<'a> SummaryIndex<'a> {
                         .get(&target)
                         .into_iter()
                         .flatten()
-                        .filter(|call| call.offset < *end)
+                        .filter(|call| cutoff.is_none_or(|end| call.offset < end))
                         .copied()
                         .collect();
-                    let result = self.summarize_sites(target, prefix, false, active);
+                    let nested = if synchronous {
+                        Window::Prefix
+                    } else {
+                        Window::BeforeRelease(None)
+                    };
+                    let result = self.summarize_sites(target, prefix, false, nested, active);
                     active.remove(&target);
                     result
                 } else {

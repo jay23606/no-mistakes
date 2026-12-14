@@ -88,7 +88,7 @@ pub(super) fn guard_suppresses(
                 if !aliases.contains(released) {
                     return false;
                 }
-                let before = summaries.before_release(callee, &guard.after_release);
+                let before = summaries.before_release(callee, guard);
                 match pool {
                     Some(id) => !before.queried_pools.contains(&id),
                     None => !before.has_external_call,

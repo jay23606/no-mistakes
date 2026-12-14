@@ -85,6 +85,7 @@ pub struct ClosureGuard {
     pub properties: Vec<String>,
     pub owner: u32,
     pub name: String,
+    pub immediate_call: Option<u32>,
     pub after_release: Vec<u32>,
 }
 
@@ -149,7 +150,8 @@ pub struct FileProjection {
     pub reassigned: FxHashSet<u32>,
     pub generator_callables: FxHashSet<u32>,
     pub call_sites: Vec<CallSite>,
-    pub first_suspension: FxHashMap<u32, u32>,
+    /// (direct await, earliest guaranteed await including branching operands).
+    pub first_suspension: FxHashMap<u32, (u32, u32)>,
 }
 
 #[derive(Debug, Default, Clone)]
