@@ -1,6 +1,6 @@
 {
   "name": "no-mistakes",
-  "version": "0.109.138",
+  "version": "0.109.139",
   "description": "Deterministic impact maps, test plans, Playwright coverage, and repository checks for Codex.",
   "author": {
     "name": "Jonathan Ong",
