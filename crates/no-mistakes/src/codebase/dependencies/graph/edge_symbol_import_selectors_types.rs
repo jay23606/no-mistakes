@@ -22,12 +22,12 @@ fn push_type_selector(
     target: &Path,
     name: &str,
     site: SelectorImportSite,
-    exported: &FxHashSet<NodeId>,
+    exported: &ExportedSymbols,
     edges: &mut Vec<Edge>,
     sites: &mut SelectorImportSites,
 ) {
     let symbol = NodeId::symbol_in(inputs.interner, target, name);
-    if !exported.contains(&symbol) {
+    if !exported.contains(&symbol, true) {
         selector_unknown_symbol(inputs, target, name, site, edges, sites);
     }
     edges.push((
@@ -43,7 +43,7 @@ fn push_type_selector(
 fn collect_type_import_selectors(
     inputs: &ExportEdgeInputs<'_>,
     file_facts: &crate::codebase::ts_source::facts::TsFileFacts,
-    exported: &FxHashSet<NodeId>,
+    exported: &ExportedSymbols,
     edges: &mut Vec<Edge>,
     sites: &mut SelectorImportSites,
 ) {
@@ -59,7 +59,7 @@ fn collect_type_import_selectors(
         .filter(|import| import.type_only && import.bindings.is_empty())
     {
         let line = line_of(import.span.start);
-        let target = selector_target(inputs, &import.specifier).filter(|path| is_indexable(path));
+        let target = selector_target(inputs, &import.specifier, WorkspaceLoadKind::Type).filter(|path| is_indexable(path));
         let names = match (&import.qualifier, &import.picked) {
             (Some(name), _) => Some(std::slice::from_ref(name)),
             (None, Some(picked)) => Some(picked.as_slice()),
@@ -81,6 +81,7 @@ fn collect_type_import_selectors(
                 &import.specifier,
                 line,
                 "type import selector",
+                WorkspaceLoadKind::Type,
                 edges,
                 sites,
             ),
@@ -95,7 +96,7 @@ fn collect_type_import_selectors(
         else {
             continue;
         };
-        let Some(target) = selector_target(inputs, &import.source).filter(|p| is_indexable(p))
+        let Some(target) = selector_target(inputs, &import.source, WorkspaceLoadKind::Type).filter(|p| is_indexable(p))
         else {
             continue;
         };

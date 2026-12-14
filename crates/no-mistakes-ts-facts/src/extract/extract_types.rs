@@ -10,7 +10,7 @@ pub struct CallableId(pub u32);
 pub type UnreachableCallRange = (Option<CallableId>, u32, u32);
 
 /// The syntactic import form that produced an extracted module specifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ImportKind {
     /// Static value import/re-export, including side-effect imports.
     Static,
@@ -41,9 +41,35 @@ pub struct ExtractedImport {
     /// call reaches their anonymous scope. Test plans also retain injected
     /// loader dependencies because the runner can invoke callbacks externally.
     pub runtime_reachable: bool,
+    /// A static import/re-export declaration containing both inline type-only
+    /// and value specifiers. Resolution treats the type specifiers as a
+    /// separate type operation without splitting the syntactic import row.
+    pub mixed_type_and_value: bool,
     /// Non-literal `import()`/`require()` specifier. Literal-only consumers skip
     /// these; `resolve-check` reports them unresolved instead of omitting them.
     pub computed: bool,
+}
+
+impl ExtractedImport {
+    /// Return the synthetic type-resolution operation for a mixed declaration.
+    /// The original row remains the static operation; this clone preserves its
+    /// source metadata while selecting the declaration's type-only specifiers.
+    pub fn mixed_type_operation(&self) -> Option<Self> {
+        if !self.mixed_type_and_value {
+            return None;
+        }
+        let mut operation = self.clone();
+        operation.kind = ImportKind::Type;
+        Some(operation)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ImportOperationFlags {
+    side_effect_only: bool,
+    re_export: bool,
+    computed: bool,
+    mixed_type_and_value: bool,
 }
 
 /// A statically visible function call in a file.

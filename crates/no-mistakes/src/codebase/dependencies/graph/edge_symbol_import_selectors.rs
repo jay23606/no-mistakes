@@ -1,3 +1,35 @@
+include!("edge_symbol_import_selectors_unknown.rs");
+
+#[derive(Default)]
+struct ExportedSymbols {
+    runtime: FxHashSet<NodeId>,
+    type_only: FxHashSet<NodeId>,
+}
+
+impl ExportedSymbols {
+    fn from_edges<'a>(edges: impl Iterator<Item = &'a Edge>) -> Self {
+        let mut exported = Self::default();
+        for (from, to, kind) in edges {
+            if !matches!(from, NodeId::File(_)) {
+                continue;
+            }
+            match star_edge_namespace(kind).unwrap_or(StarExportNamespace::Type) {
+                StarExportNamespace::Value => {
+                    exported.runtime.insert(to.clone());
+                }
+                StarExportNamespace::Type => {
+                    exported.type_only.insert(to.clone());
+                }
+            }
+        }
+        exported
+    }
+
+    fn contains(&self, symbol: &NodeId, type_only: bool) -> bool {
+        self.runtime.contains(symbol) || (type_only && self.type_only.contains(symbol))
+    }
+}
+
 /// A syntactic selector projection for policies that count declared imports,
 /// including unused ones. It shares the canonical graph, facts, and resolver,
 /// while remaining distinct from legacy symbol execution reachability.
@@ -47,11 +79,7 @@ fn collect_symbol_import_selectors(
         sites.extend_star_provenance(provenance);
         export_edges.insert(path, file_export_edges);
     }
-    let exported: FxHashSet<_> = export_edges
-        .values()
-        .flatten()
-        .filter_map(|(from, to, _)| matches!(from, NodeId::File(_)).then_some(to.clone()))
-        .collect();
+    let exported = ExportedSymbols::from_edges(export_edges.values().flatten());
     let chunks: Vec<_> = input
         .graph_files
         .indexable()
@@ -95,11 +123,30 @@ fn collect_symbol_import_selectors(
     (edges, sites)
 }
 
-fn selector_target(inputs: &ExportEdgeInputs<'_>, source: &str) -> Option<PathBuf> {
+fn selector_target(
+    inputs: &ExportEdgeInputs<'_>,
+    source: &str,
+    load: WorkspaceLoadKind,
+) -> Option<PathBuf> {
+    let kind = match load {
+        WorkspaceLoadKind::Import => {
+            crate::codebase::dependencies::extract::ImportKind::Static
+        }
+        WorkspaceLoadKind::Require => {
+            crate::codebase::dependencies::extract::ImportKind::Require
+        }
+        WorkspaceLoadKind::Type => crate::codebase::dependencies::extract::ImportKind::Type,
+    };
     let classification =
         inputs
             .resolver
-            .classify_import(source, inputs.path, inputs.workspace, inputs.graph_files);
+            .classify_import(
+                source,
+                inputs.path,
+                inputs.workspace,
+                inputs.graph_files,
+                kind,
+            );
     // A visible resolver path wins. Otherwise use the prepared workspace
     // source, unless a tsconfig paths pattern owns the specifier.
     if let Some(path) = visible_selector_path(inputs, classification.resolver_path()) {
@@ -115,6 +162,28 @@ fn selector_target(inputs: &ExportEdgeInputs<'_>, source: &str) -> Option<PathBu
     workspace
 }
 
+fn selector_load_kind(is_type_only: bool) -> WorkspaceLoadKind {
+    if is_type_only {
+        WorkspaceLoadKind::Type
+    } else {
+        WorkspaceLoadKind::Import
+    }
+}
+
+fn workspace_import_target(
+    workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
+    path: &Path,
+    visible_files: &dyn crate::codebase::ts_resolver::VisiblePathLookup,
+    import: &crate::codebase::ts_symbols::NamedImport,
+) -> Option<PathBuf> {
+    workspace.resolve_specifier_from_file_visible_for_load(
+        &import.source,
+        path,
+        visible_files,
+        selector_load_kind(import.is_type_only),
+    )
+}
+
 fn visible_selector_path(inputs: &ExportEdgeInputs<'_>, path: Option<&Path>) -> Option<PathBuf> {
     path.and_then(|path| inputs.graph_files.visible_path(path))
         .map(Path::to_path_buf)
@@ -127,73 +196,4 @@ fn paths_alias_owns(inputs: &ExportEdgeInputs<'_>, source: &str) -> bool {
         return false;
     }
     inputs.resolver.matches_paths_alias(source, inputs.path)
-}
-
-fn selector_unknown(
-    inputs: &ExportEdgeInputs<'_>,
-    source: &str,
-    line: usize,
-    reason: &'static str,
-    edges: &mut Vec<Edge>,
-    sites: &mut SelectorImportSites,
-) {
-    let target = if let Some(target) = selector_target(inputs, source) {
-        // Assets cannot own TS/JS production exports.
-        if !is_indexable(&target) {
-            return;
-        }
-        NodeId::file_in(inputs.interner, target)
-    } else if existing_asset(inputs, source) {
-        return;
-    } else if source.starts_with('.')
-        || source.starts_with('/')
-        || Path::new(source).is_absolute()
-        || inputs
-            .workspace
-            .recognizes_specifier_from(source, inputs.path)
-        || selector_has_local_candidate(inputs.resolver, inputs.graph_files, source, inputs.path)
-    {
-        NodeId::module(source)
-    } else {
-        // External packages are outside this repository's export catalog.
-        return;
-    };
-    push_selector_site(
-        inputs,
-        target.clone(),
-        SelectorImportSite {
-            line: line.max(1),
-            specifier: source.to_owned(),
-            reason,
-        },
-        sites,
-    );
-    edges.push((
-        NodeId::file_in(inputs.interner, inputs.path),
-        target,
-        EdgeKind::SymbolImportUnknown,
-    ));
-}
-
-fn selector_unknown_symbol(
-    inputs: &ExportEdgeInputs<'_>,
-    file: &Path,
-    name: &str,
-    site: SelectorImportSite,
-    edges: &mut Vec<Edge>,
-    sites: &mut SelectorImportSites,
-) {
-    // A known file with no concrete export (including ambiguous/default stars)
-    // cannot be attached to an owning export, so preserve a global diagnostic.
-    sites.unknown_symbol_targets.insert((
-        FileNode::new(inputs.interner.intern_path(inputs.path)),
-        FileNode::new(inputs.interner.intern_path(file)),
-    ));
-    let target = NodeId::module(format!("{}#{name}", file.display()));
-    push_selector_site(inputs, target.clone(), site, sites);
-    edges.push((
-        NodeId::file_in(inputs.interner, inputs.path),
-        target,
-        EdgeKind::SymbolImportUnknown,
-    ));
 }

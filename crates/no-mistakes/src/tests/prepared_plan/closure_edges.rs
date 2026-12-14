@@ -10,6 +10,9 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+#[path = "closure_edges_injected.rs"]
+mod injected;
+
 pub(super) fn frontier_facts_complete(frontier: &[PathBuf], facts: &dyn TsFactLookup) -> bool {
     frontier.iter().all(|path| {
         facts
@@ -56,33 +59,7 @@ pub(super) fn advance_frontier<'a>(
         .collect();
     admit_targets(per_file.into_iter().flatten(), scope, files, &mut next);
     if next.is_empty() {
-        // Both sides of a call can arrive in different import waves. Project
-        // only after ordinary imports close, then admit new origins as usual.
-        let resolve = |path: &Path, source: &str| {
-            let import =
-                scope
-                    .resolver
-                    .classify_import(source, path, scope.workspace, scope.lookup);
-            import
-                .resolver_path()
-                .or_else(|| import.workspace_path())
-                .and_then(|target| scope.lookup.visible_path(target))
-                .map(Path::to_owned)
-        };
-        let injected = crate::codebase::dependencies::graph::injected_dependencies(
-            files
-                .paths
-                .iter()
-                .filter_map(|path| Some((path.as_path(), facts_for(path)?))),
-            resolve,
-            resolve,
-        );
-        admit_targets(
-            injected.into_iter().map(|(_, target)| target),
-            scope,
-            files,
-            &mut next,
-        );
+        injected::admit_injected_frontier(&facts_for, scope, files, &mut next);
     }
     crate::codebase::ts_source::sort_os_str_paths(&mut next);
     next.dedup();
@@ -135,11 +112,12 @@ pub(super) fn extract_resolved_targets(
     lookup: &GraphFiles,
 ) -> Vec<PathBuf> {
     let mut targets = Vec::new();
-    for imp in &facts.imports {
+    let mut resolve_import = |imp: &crate::codebase::dependencies::extract::ExtractedImport| {
         if imp.computed {
-            continue;
+            return;
         }
-        let classification = resolver.classify_import(&imp.specifier, path, workspace, lookup);
+        let classification =
+            resolver.classify_import(&imp.specifier, path, workspace, lookup, imp.kind);
         push_classification_targets(&classification, lookup, &mut targets);
         if imp.specifier.starts_with('.') || imp.specifier.starts_with('/') {
             if let Some(resolved) = resolver
@@ -153,12 +131,24 @@ pub(super) fn extract_resolved_targets(
                 targets.push(asset.to_path_buf());
             }
         }
+    };
+    for extracted in &facts.imports {
+        resolve_import(extracted);
+        if let Some(type_import) = extracted.mixed_type_operation() {
+            resolve_import(&type_import);
+        }
     }
     for call in vitest_import_calls(facts) {
         if call.computed || call.receiver != VitestReceiver::Direct {
             continue;
         }
-        let classification = resolver.classify_import(call.specifier, path, workspace, lookup);
+        let classification = resolver.classify_import(
+            call.specifier,
+            path,
+            workspace,
+            lookup,
+            crate::codebase::dependencies::extract::ImportKind::Dynamic,
+        );
         push_classification_targets(&classification, lookup, &mut targets);
     }
     targets

@@ -1,8 +1,20 @@
+fn erased_type_import(file_facts: &crate::codebase::ts_source::facts::TsFileFacts, local: &str) -> bool {
+    let Some(module) = file_facts.module_bindings.as_deref() else {
+        return false;
+    };
+    module.bindings.iter().any(|binding| {
+        binding.imported
+            && binding.name == local
+            && binding.references.iter().any(|reference| reference.type_only)
+            && !binding.references.iter().any(|reference| reference.runtime)
+    })
+}
+
 fn collect_symbol_import_selectors_file(
     inputs: ExportEdgeInputs<'_>,
     file_facts: &crate::codebase::ts_source::facts::TsFileFacts,
     export_edges: &[Edge],
-    exported: &FxHashSet<NodeId>,
+    exported: &ExportedSymbols,
     imports: bool,
 ) -> (Vec<Edge>, SelectorImportSites) {
     let mut edges = Vec::new();
@@ -49,13 +61,20 @@ fn collect_symbol_import_selectors_file(
             .unwrap_or(&reference.callee);
         *referenced.entry(root).or_insert(0usize) += 1;
     }
+    let verbatim_module_syntax = !inputs.symbols.imports.is_empty()
+        && !is_declaration_path(inputs.path)
+        && inputs.resolver.verbatim_module_syntax(inputs.path);
     for import in &inputs.symbols.imports {
-        let Some(target) = selector_target(&inputs, &import.source) else {
+        let type_only = import.is_type_only
+            || (!verbatim_module_syntax && erased_type_import(file_facts, &import.local));
+        let load = selector_load_kind(type_only);
+        let Some(target) = selector_target(&inputs, &import.source, load) else {
             selector_unknown(
                 &inputs,
                 &import.source,
                 import.line as usize,
                 "unresolved module selector",
+                load,
                 &mut edges,
                 &mut sites,
             );
@@ -98,6 +117,7 @@ fn collect_symbol_import_selectors_file(
                 &import.source,
                 import.line as usize,
                 "namespace selector",
+                load,
                 &mut edges,
                 &mut sites,
             );
@@ -106,7 +126,7 @@ fn collect_symbol_import_selectors_file(
             referenced.get(import.local.as_str()).copied().unwrap_or(0) > *aliases
         }) {
             let symbol = NodeId::symbol_in(inputs.interner, &target, &import.imported);
-            if !exported.contains(&symbol) {
+            if !exported.contains(&symbol, type_only) {
                 selector_unknown_symbol(
                     &inputs,
                     &target,
@@ -123,7 +143,7 @@ fn collect_symbol_import_selectors_file(
             edges.push((
                 NodeId::file_in(inputs.interner, inputs.path),
                 symbol,
-                if import.is_type_only {
+                if type_only {
                     EdgeKind::SymbolTypeImport
                 } else {
                     EdgeKind::SymbolImport

@@ -2,7 +2,7 @@ fn visit_import_declaration_with_scope(
     collector: &mut ImportCollector,
     import: &ImportDeclaration<'_>,
 ) {
-    let kind = import_declaration_kind(import);
+    let (kind, mixed_type_and_value) = import_declaration_kind_and_mix(import);
     let side_effect_only = import
         .specifiers
         .as_ref()
@@ -11,9 +11,11 @@ fn visit_import_declaration_with_scope(
         crate::ast::js_literal(&import.source).as_ref(),
         kind,
         import.span.start as usize,
-        side_effect_only,
-        false,
-        false,
+        ImportOperationFlags {
+            side_effect_only,
+            mixed_type_and_value,
+            ..ImportOperationFlags::default()
+        },
     );
     collector.record_imported_bindings(import);
 }
@@ -31,6 +33,7 @@ fn visit_export_all_declaration_with_scope(
         crate::ast::js_literal(&export.source).as_ref(),
         kind,
         export.span.start as usize,
+        false,
     );
     // `export * as namespace from` has one concrete exported name. Retain a
     // namespace marker rather than treating it as a transparent star source:
@@ -68,7 +71,7 @@ fn visit_import_expression_with_scope(
             .namespace
             .facts
             .literal_import_spans
-            .push((import.span.start, specifier.clone()));
+            .push((import.span.start, specifier.clone(), ImportKind::Dynamic));
         collector.push(&specifier, ImportKind::Dynamic, import.span.start as usize);
     } else {
         collector.push_computed(
@@ -95,7 +98,7 @@ fn record_runtime_require_import(
             .namespace
             .facts
             .literal_import_spans
-            .push((call.span.start, specifier.clone()));
+            .push((call.span.start, specifier.clone(), kind));
         if kind == ImportKind::RequireResolve {
             collector.namespace.facts.literal_require_resolve_offsets.push(call.span.start);
         }
@@ -148,7 +151,7 @@ fn visit_ts_import_type_with_scope(collector: &mut ImportCollector, import: &TSI
         .namespace
         .facts
         .literal_import_spans
-        .push((import.span.start, specifier.clone().into_owned()));
+        .push((import.span.start, specifier.clone().into_owned(), ImportKind::Type));
     collector.push(
         specifier.as_ref(),
         ImportKind::Type,

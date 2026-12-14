@@ -49,6 +49,13 @@ impl ImportResolution for ProjectImportResolver<'_> {
         }
     }
 
+    fn verbatim_module_syntax(&self, importing_file: &Path) -> bool {
+        match self {
+            Self::Scoped(resolver) => ImportResolution::verbatim_module_syntax(resolver.as_ref(), importing_file),
+            Self::Legacy(_) => false,
+        }
+    }
+
     fn visible_files(&self) -> Option<&dyn VisiblePathLookup> {
         match self {
             Self::Scoped(resolver) => ImportResolution::visible_files(resolver.as_ref()),
@@ -62,13 +69,14 @@ impl ImportResolution for ProjectImportResolver<'_> {
         importing_file: &Path,
         workspace: &crate::workspace_resolution::IndexedWorkspaceMap,
         visible_files: &dyn VisiblePathLookup,
+        kind: ImportKind,
     ) -> ImportClassification {
         match self {
             Self::Scoped(resolver) => {
-                resolver.classify_import(specifier, importing_file, workspace, visible_files)
+                resolver.classify_import(specifier, importing_file, workspace, visible_files, kind)
             }
             Self::Legacy(resolver) => {
-                resolver.classify_import(specifier, importing_file, workspace, visible_files)
+                resolver.classify_import(specifier, importing_file, workspace, visible_files, kind)
             }
         }
     }

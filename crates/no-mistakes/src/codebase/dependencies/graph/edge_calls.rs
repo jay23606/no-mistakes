@@ -1,4 +1,4 @@
-use crate::codebase::dependencies::extract::{InvocationKind, IterationReceiver};
+use crate::codebase::dependencies::extract::{ImportedBinding, InvocationKind, IterationReceiver};
 /// Resolve same-file bindings, imports and unambiguous re-exports.
 /// Dynamic calls cannot be connected by terminal name alone.
 /// Aliases and callable bindings are indexed once per file by lexical
@@ -13,8 +13,8 @@ struct CallableFileIndex {
     class_scopes: FxHashSet<String>,
     callable_bindings: ScopedNameMap<crate::codebase::dependencies::extract::CallableId>,
     callable_assignments: ScopedNameMap<IndexedCallableAssignment>,
-    imported: FxHashMap<String, crate::codebase::dependencies::extract::ImportedBinding>,
-    type_imported: FxHashMap<String, crate::codebase::dependencies::extract::ImportedBinding>,
+    imported: FxHashMap<String, IndexedImportedBinding>,
+    type_imported: FxHashMap<String, ImportedBinding>,
     exported: FxHashMap<String, crate::codebase::dependencies::extract::ExportedBinding>,
     aliases: ScopedNameMap<IndexedAlias>,
     binding_declared_at: ScopedNameMap<u32>,
@@ -31,6 +31,9 @@ struct CallableFileIndex {
     stars: Vec<String>,
     namespaces: NamespaceTable,
 }
+
+include!("edge_calls/indexed_import.rs");
+
 #[derive(Clone)]
 struct ClassBindingTarget {
     scope: String,
@@ -149,7 +152,7 @@ include!("edge_calls/traversal_filter.rs");
 struct CallableResolutionIndexes {
     files: std::sync::Arc<dashmap::DashMap<std::path::PathBuf, std::sync::Arc<CallableFileIndex>>>,
     exports: dashmap::DashMap<(std::path::PathBuf, String), ExportedCallableResolution>,
-    export_prerequisites: dashmap::DashMap<(std::path::PathBuf, String), std::sync::Arc<std::collections::BTreeSet<std::path::PathBuf>>>,
+    export_prerequisites: dashmap::DashMap<(PathBuf, String), Arc<BTreeSet<PathBuf>>>,
     namespace_roots: std::sync::Arc<dashmap::DashMap<(std::path::PathBuf, String), RootLookup>>,
     value_imports: bool,
     external_namespaces: bool,
@@ -161,11 +164,7 @@ struct CallableResolutionIndexes {
 #[derive(Clone)]
 enum ExportedCallableResolution {
     Absent,
-    Callable(
-        std::path::PathBuf,
-        String,
-        Option<crate::codebase::dependencies::extract::CallableId>,
-    ),
+    Callable(std::path::PathBuf, String, Option<CallableId>),
     ExternalModuleExport(String, String),
     Value(std::path::PathBuf, String),
     Namespace(std::path::PathBuf),

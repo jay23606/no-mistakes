@@ -1,3 +1,5 @@
+use no_mistakes_ts_facts::extract::ImportKind;
+
 use super::{ImportClassification, ImportResolver, ResolverVisible, ScopedImportResolver};
 use crate::ts_resolver::VisiblePathLookup;
 use std::collections::BTreeSet;
@@ -7,6 +9,24 @@ use std::path::{Path, PathBuf};
 /// This is the shared graph boundary during automatic workspace resolution.
 pub trait ImportResolverFacade: Sync {
     fn resolve(&self, specifier: &str, importing_file: &Path) -> Option<PathBuf>;
+
+    /// Resolve one runtime import operation. TypeScript-only resolution does
+    /// not depend on the operation, but workspace package fallbacks use it to
+    /// select the matching conditional export.
+    fn resolve_for_load(
+        &self,
+        specifier: &str,
+        importing_file: &Path,
+        _kind: ImportKind,
+    ) -> Option<PathBuf> {
+        self.resolve(specifier, importing_file)
+    }
+
+    /// True when the importing file's project uses `verbatimModuleSyntax`,
+    /// so a plain value import is retained even when referenced only as a type.
+    fn verbatim_module_syntax(&self, _importing_file: &Path) -> bool {
+        false
+    }
 
     /// Return conservative local resolution targets, including paths that no
     /// longer exist. This keeps deleted-file planning aligned with the
@@ -27,6 +47,7 @@ pub trait ImportResolverFacade: Sync {
         importing_file: &Path,
         workspace: &crate::workspace_resolution::IndexedWorkspaceMap,
         visible_files: &dyn VisiblePathLookup,
+        kind: ImportKind,
     ) -> ImportClassification;
 
     /// True when a tsconfig `paths` pattern matches `specifier`.
@@ -59,8 +80,16 @@ impl<'a> ImportResolverFacade for ImportResolver<'a> {
         importing_file: &Path,
         workspace: &crate::workspace_resolution::IndexedWorkspaceMap,
         visible_files: &dyn VisiblePathLookup,
+        kind: ImportKind,
     ) -> ImportClassification {
-        ImportResolver::classify_import(self, specifier, importing_file, workspace, visible_files)
+        ImportResolver::classify_import(
+            self,
+            specifier,
+            importing_file,
+            workspace,
+            visible_files,
+            kind,
+        )
     }
 
     fn matches_paths_alias(&self, specifier: &str, _importing_file: &Path) -> bool {
@@ -77,6 +106,10 @@ impl ImportResolverFacade for ScopedImportResolver<'_> {
         ScopedImportResolver::resolution_candidates(self, specifier, importing_file)
     }
 
+    fn verbatim_module_syntax(&self, importing_file: &Path) -> bool {
+        ScopedImportResolver::verbatim_module_syntax_for(self, importing_file)
+    }
+
     fn visible_files(&self) -> Option<&dyn VisiblePathLookup> {
         self.visible.as_ref().map(ResolverVisible::lookup)
     }
@@ -87,6 +120,7 @@ impl ImportResolverFacade for ScopedImportResolver<'_> {
         importing_file: &Path,
         workspace: &crate::workspace_resolution::IndexedWorkspaceMap,
         visible_files: &dyn VisiblePathLookup,
+        kind: ImportKind,
     ) -> ImportClassification {
         ScopedImportResolver::classify_import(
             self,
@@ -94,6 +128,7 @@ impl ImportResolverFacade for ScopedImportResolver<'_> {
             importing_file,
             workspace,
             visible_files,
+            kind,
         )
     }
 
@@ -133,41 +168,8 @@ impl<'a> WorkspaceFallbackResolver<'a> {
     }
 }
 
-impl ImportResolverFacade for WorkspaceFallbackResolver<'_> {
-    fn resolve(&self, specifier: &str, importing_file: &Path) -> Option<PathBuf> {
-        self.inner.resolve(specifier, importing_file).or_else(|| {
-            self.workspace.resolve_specifier_from_file_visible(
-                specifier,
-                importing_file,
-                self.visible,
-            )
-        })
-    }
+include!("scoped_facade/workspace_fallback_impl.rs");
 
-    fn resolution_candidates(&self, specifier: &str, importing_file: &Path) -> BTreeSet<PathBuf> {
-        self.inner.resolution_candidates(specifier, importing_file)
-    }
-
-    fn visible_files(&self) -> Option<&dyn VisiblePathLookup> {
-        self.inner.visible_files()
-    }
-
-    fn workspace_visible_files(&self) -> Option<&dyn VisiblePathLookup> {
-        Some(self.visible)
-    }
-
-    fn classify_import(
-        &self,
-        specifier: &str,
-        importing_file: &Path,
-        workspace: &crate::workspace_resolution::IndexedWorkspaceMap,
-        visible_files: &dyn VisiblePathLookup,
-    ) -> ImportClassification {
-        self.inner
-            .classify_import(specifier, importing_file, workspace, visible_files)
-    }
-
-    fn matches_paths_alias(&self, specifier: &str, importing_file: &Path) -> bool {
-        self.inner.matches_paths_alias(specifier, importing_file)
-    }
-}
+#[cfg(test)]
+#[path = "scoped_facade/workspace_fallback_tests.rs"]
+mod workspace_fallback_tests;

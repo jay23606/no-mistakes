@@ -1,3 +1,26 @@
+fn reachable_callback_argument_scopes(
+    facts: &crate::codebase::ts_source::facts::TsFileFacts,
+    reachable: &std::collections::HashSet<crate::codebase::dependencies::extract::CallableId>,
+) -> crate::fx::FxHashSet<crate::codebase::dependencies::extract::CallableId> {
+    facts
+        .function_calls
+        .iter()
+        .filter(|call| {
+            call.is_callback
+                && call.invocation
+                    == crate::codebase::dependencies::extract::InvocationKind::Callback
+                && facts.callback_arguments.binary_search(&call.offset).is_ok()
+                && import_scope_is_reachable(
+                    call.caller.as_deref(),
+                    call.caller_id,
+                    facts,
+                    reachable,
+                )
+        })
+        .map(|call| crate::codebase::dependencies::extract::CallableId(call.offset))
+        .collect()
+}
+
 fn import_file_pass(
     path: &Path,
     facts: &crate::codebase::ts_source::facts::TsFileFacts,
@@ -6,49 +29,70 @@ fn import_file_pass(
     workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
     graph_files: &GraphFiles,
     interner: &PathInterner,
-) -> (PathBuf, Vec<Edge>, Vec<(String, ImportTargetRecord)>) {
+) -> (PathBuf, Vec<Edge>, Vec<RecordedImportTarget>) {
     let mut edges = Vec::new();
     let mut targets = Vec::new();
-    for imp in &facts.imports {
-        if imp.computed {
-            continue;
-        }
-        let kind = graph_edge_kind_for_extracted_import(imp, facts, reachable);
-        let edge_kind = kind.unwrap_or_else(|| edge_kind_for_import(imp));
-        let classification = resolver.classify_import(&imp.specifier, path, workspace, graph_files);
-        let resolved = resolved_import_path(edge_kind, &classification, imp, graph_files);
-        let recorded = import_target_for(
-            resolved,
-            &classification,
-            resolver,
-            path,
-            &imp.specifier,
-            workspace,
-            graph_files,
-        );
-        targets.push((
-            imp.specifier.clone(),
-            ImportTargetRecord {
-                target: recorded,
-                workspace_entry: classification
-                    .workspace_path()
-                    .and_then(|entry| graph_files.visible_path(entry))
-                    .filter(|entry| Some(*entry) != resolved && resolved.is_some())
-                    .map(|entry| FileNode::new(interner.intern_path(entry))),
-                dependency_eligible: kind.is_some(),
-            },
-        ));
-        if let Some(kind) = kind {
-            if let Some(edge) = import_edge(interner, path, kind, imp, resolved, &classification) {
-                edges.push(edge);
+    let mut callback_argument_scopes = None;
+    for extracted in &facts.imports {
+        for_each_import_operation(extracted, |imp| {
+            if imp.computed {
+                return;
             }
-        }
+            let kind = graph_edge_kind_for_extracted_import(imp, facts, reachable);
+            let edge_kind = kind.unwrap_or_else(|| edge_kind_for_import(imp));
+            let classification =
+                resolver.classify_import(&imp.specifier, path, workspace, graph_files, imp.kind);
+            let resolved = resolved_import_path(edge_kind, &classification, imp, graph_files);
+            let recorded = import_target_for(
+                resolved,
+                &classification,
+                resolver,
+                path,
+                &imp.specifier,
+                workspace,
+                graph_files,
+            );
+            targets.push((
+                imp.specifier.clone(),
+                imp.kind,
+                !(imp.kind == ImportKind::Type && imp.mixed_type_and_value),
+                ImportTargetRecord {
+                    target: recorded,
+                    workspace_entry: classification
+                        .workspace_path()
+                        .and_then(|entry| graph_files.visible_path(entry))
+                        .filter(|entry| Some(*entry) != resolved && resolved.is_some())
+                        .map(|entry| FileNode::new(interner.intern_path(entry))),
+                    dependency_eligible: kind.is_some()
+                        || imp.function_scope_id.is_some_and(|scope_id| {
+                            callback_argument_scopes
+                                .get_or_insert_with(|| {
+                                    reachable_callback_argument_scopes(facts, reachable)
+                                })
+                                .contains(&scope_id)
+                        }),
+                },
+            ));
+            if let Some(kind) = kind {
+                if let Some(edge) =
+                    import_edge(interner, path, kind, imp, resolved, &classification)
+                {
+                    edges.push(edge);
+                }
+            }
+        });
     }
     for call in vitest_import_calls(facts) {
         if call.computed || call.receiver != VitestReceiver::Direct {
             continue;
         }
-        let classification = resolver.classify_import(call.specifier, path, workspace, graph_files);
+        let classification = resolver.classify_import(
+            call.specifier,
+            path,
+            workspace,
+            graph_files,
+            ImportKind::Dynamic,
+        );
         let resolved = classification
             .resolver_path()
             .and_then(|target| graph_files.visible_path(target))
@@ -68,6 +112,8 @@ fn import_file_pass(
         );
         targets.push((
             call.specifier.to_owned(),
+            ImportKind::Dynamic,
+            true,
             ImportTargetRecord {
                 target: recorded,
                 workspace_entry: None,
@@ -83,118 +129,4 @@ fn import_file_pass(
     (path.to_path_buf(), edges, targets)
 }
 
-fn import_target_for(
-    resolved: Option<&Path>,
-    classification: &crate::codebase::ts_resolver::ImportClassification,
-    resolver: &dyn ImportResolution,
-    importer: &Path,
-    specifier: &str,
-    workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
-    graph_files: &GraphFiles,
-) -> ImportTarget {
-    if let Some(target) = resolved {
-        return ImportTarget::File(target.to_path_buf());
-    }
-    // Static workspace imports keep their visible package file here. The import
-    // edge for that path is recorded by the workspace pass.
-    if let Some(target) = classification
-        .workspace_path()
-        .and_then(|target| graph_files.visible_path(target))
-    {
-        return ImportTarget::File(target.to_path_buf());
-    }
-    if let Some(asset) = existing_relative_asset(importer, specifier) {
-        return ImportTarget::File(asset);
-    }
-    if specifier_is_project(resolver, importer, specifier, classification, workspace) {
-        ImportTarget::Unresolved
-    } else {
-        ImportTarget::External
-    }
-}
-
-fn existing_relative_asset(importer: &Path, specifier: &str) -> Option<PathBuf> {
-    let path_part = specifier.split(['?', '#']).next().unwrap_or(specifier);
-    if !(path_part.starts_with("./") || path_part.starts_with("../")) {
-        return None;
-    }
-    let candidate =
-        crate::codebase::ts_resolver::normalize_path(&importer.parent()?.join(path_part));
-    (!is_indexable(&candidate) && candidate.is_file()).then_some(candidate)
-}
-
-fn specifier_is_project(
-    resolver: &dyn ImportResolution,
-    importer: &Path,
-    specifier: &str,
-    classification: &crate::codebase::ts_resolver::ImportClassification,
-    workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
-) -> bool {
-    specifier_is_local(specifier)
-        || resolver.matches_paths_alias(specifier, importer)
-        || classification.workspace_path().is_some()
-        || workspace.recognizes_specifier_from(specifier, importer)
-}
-
-fn specifier_is_local(specifier: &str) -> bool {
-    specifier.starts_with(['.', '/', '#', '\\']) || specifier_has_drive(specifier)
-}
-
-fn specifier_has_drive(specifier: &str) -> bool {
-    let bytes = specifier.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'/' || bytes[2] == b'\\')
-}
-
-fn resolved_import_path<'a>(
-    kind: EdgeKind,
-    classification: &crate::codebase::ts_resolver::ImportClassification,
-    imp: &ExtractedImport,
-    graph_files: &'a GraphFiles,
-) -> Option<&'a Path> {
-    if kind == EdgeKind::RequireResolve {
-        return classification
-            .preferred_path()
-            .and_then(|target| graph_files.visible_path(target));
-    }
-    classification
-        .resolver_path()
-        .and_then(|target| graph_files.visible_path(target))
-        // Workspace exports may resolve through an invisible node_modules symlink.
-        // Keep the literal dynamic edge kind while using the prepared visible target.
-        .or_else(|| {
-            matches!(imp.kind, ImportKind::Dynamic)
-                .then(|| {
-                    classification
-                        .workspace_path()
-                        .and_then(|target| graph_files.visible_path(target))
-                })
-                .flatten()
-        })
-}
-
-fn import_edge(
-    interner: &PathInterner,
-    path: &Path,
-    kind: EdgeKind,
-    imp: &ExtractedImport,
-    resolved: Option<&Path>,
-    classification: &crate::codebase::ts_resolver::ImportClassification,
-) -> Option<Edge> {
-    if let Some(target) = resolved {
-        return (is_indexable(target) || kind == EdgeKind::RequireResolve).then(|| {
-            (
-                NodeId::file_in(interner, path),
-                NodeId::file_in(interner, target),
-                kind,
-            )
-        });
-    }
-    if classification.is_unresolved_external() {
-        return bare_module_node_in(interner, &imp.specifier)
-            .map(|module| (NodeId::file_in(interner, path), module, kind));
-    }
-    None
-}
+type RecordedImportTarget = (String, ImportKind, bool, ImportTargetRecord);

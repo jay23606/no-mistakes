@@ -12,6 +12,7 @@ fn cross_module_check_json_snapshot() {
         "custom",
         "edges",
         "diamond",
+        "mixed",
         "scoped-symbols",
     ]
     .map(|policy| {
@@ -53,5 +54,42 @@ fn cross_module_diamonds_analyze_shared_bindings_once() {
     ] {
         let expected = format!("[work] cross_module.{count}");
         assert!(stderr.lines().any(|line| line == expected), "{stderr}");
+    }
+}
+
+#[test]
+fn cross_module_type_reexports_keep_their_own_load_kind_target() {
+    let root = rules_path("cross-module", "fixture", "");
+    let config = rules_path("cross-module", "configs", "dual.yml");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_no-mistakes"))
+        .args([
+            "check",
+            "--root",
+            root.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+            "--format",
+            "json",
+            "--lock-timeout",
+            "0",
+        ])
+        .output()
+        .expect("no-mistakes should run");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    for category in ["rules", "advisories", "warnings"] {
+        assert!(
+            report[category]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| { item["file"].as_str() != Some("type-dual-entry.ts") }),
+            "{category}: {report:#}"
+        );
     }
 }

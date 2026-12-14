@@ -98,7 +98,11 @@ fn collect_pure_barrel_consumer(
         ));
     };
     for import in &inputs.symbols.imports {
-        let Some(target) = selector_target(&inputs, &import.source) else {
+        let Some(target) = selector_target(
+            &inputs,
+            &import.source,
+            selector_load_kind(import.is_type_only),
+        ) else {
             continue;
         };
         if pure_barrel_set.contains(target.as_path()) {
@@ -107,7 +111,11 @@ fn collect_pure_barrel_consumer(
     }
     for export in &inputs.symbols.exports {
         if let ExportKind::ReExport { source, imported } = &export.kind {
-            let Some(target) = selector_target(&inputs, source) else {
+            let Some(target) = selector_target(
+                &inputs,
+                source,
+                selector_load_kind(export.is_type_only),
+            ) else {
                 continue;
             };
             if pure_barrel_set.contains(target.as_path()) {
@@ -119,7 +127,11 @@ fn collect_pure_barrel_consumer(
         if !imp.side_effect_only {
             continue;
         }
-        let Some(target) = selector_target(&inputs, &imp.specifier) else {
+        let Some(target) = selector_target(
+            &inputs,
+            &imp.specifier,
+            WorkspaceLoadKind::from(imp.kind),
+        ) else {
             continue;
         };
         if pure_barrel_set.contains(target.as_path()) {
@@ -129,8 +141,9 @@ fn collect_pure_barrel_consumer(
             ));
         }
     }
-    for (_, specifier) in &file_facts.namespaces.literal_import_spans {
-        let Some(target) = selector_target(&inputs, specifier) else {
+    for (_, specifier, kind) in &file_facts.namespaces.literal_import_spans {
+        let Some(target) = selector_target(&inputs, specifier, WorkspaceLoadKind::from(*kind))
+        else {
             continue;
         };
         if pure_barrel_set.contains(target.as_path()) {

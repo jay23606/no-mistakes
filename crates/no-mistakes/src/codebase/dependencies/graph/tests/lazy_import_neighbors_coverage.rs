@@ -8,6 +8,7 @@ fn extracted(specifier: &str, kind: ImportKind) -> ExtractedImport {
         side_effect_only: false,
         re_export: false,
         runtime_reachable: false,
+        mixed_type_and_value: false,
         computed: false,
     }
 }
@@ -195,6 +196,7 @@ impl crate::codebase::ts_resolver::ImportResolution for ScriptedImportResolver {
         _importing_file: &Path,
         _workspace: &crate::codebase::workspaces::IndexedWorkspaceMap,
         _visible_files: &dyn crate::codebase::ts_resolver::VisiblePathLookup,
+        _: crate::codebase::dependencies::extract::ImportKind,
     ) -> crate::codebase::ts_resolver::ImportClassification {
         self.by_specifier.get(specifier).cloned().unwrap_or_else(|| {
             crate::codebase::ts_resolver::ImportClassification::from_parts(None, None, false)

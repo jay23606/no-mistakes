@@ -54,7 +54,7 @@ fn classify_for_importer(
         };
     }
     let classification =
-        resolver.classify_import(&imp.specifier, importing_file, workspace, visible);
+        resolver.classify_import(&imp.specifier, importing_file, workspace, visible, imp.kind);
     // A configured alias remains authoritative even when its spelling overlaps
     // a workspace package. Workspace targets use the graph's visible projection.
     let resolved = classification
@@ -82,6 +82,19 @@ fn classify_for_importer(
         resolved: resolved.map(|path| super::super::shared::rel_str(path, root)),
         computed: false,
     }
+}
+
+/// Classify the static operation and, for a mixed inline declaration, its
+/// synthetic type operation in deterministic source order.
+pub(super) fn classify_resolution_operations(
+    imp: &ExtractedImport,
+    mut classify: impl FnMut(&ExtractedImport) -> ImportRow,
+) -> Vec<ImportRow> {
+    let mut rows = vec![classify(imp)];
+    if let Some(type_import) = imp.mixed_type_operation() {
+        rows.push(classify(&type_import));
+    }
+    rows
 }
 
 /// Classify imports from facts already collected by a prepared project

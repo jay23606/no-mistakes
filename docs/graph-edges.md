@@ -638,8 +638,17 @@ remain external; computed imports remain unresolved without becoming edges.
 Literal dynamic workspace imports retain `dynamic-import` or
 `conditional-dynamic-import` according to execution reachability, including
 wildcard package `exports` and package `#imports`. Their workspace target also
-has a `workspace` edge. Import-only forward walks and canonical reverse
-queries use the same prepared visible target; computed specifiers emit no edge.
+has a `workspace` edge. Static and dynamic `import()` operations match the
+`import` and `default` export conditions; type-only operations use import mode
+with `types` also applicable. A mixed inline type/value declaration keeps one
+static operation and adds a synthetic type operation for its inline type
+specifiers. Literal `require()` and `require.resolve()` match
+`require` and `default`. Applicable conditions are evaluated in package-manifest
+declaration order, matching Node and TypeScript. When neither the operation's
+applicable condition nor `default` resolves, no-mistakes retains the
+compatibility fallback to the other runtime condition and then `types`.
+Import-only forward walks and canonical reverse queries
+use the same prepared visible target; computed specifiers emit no edge.
 
 Synchronous inline arrows, function expressions, and returned helpers retain their enclosing
 invocation context when resolving supplied receiver arguments and defaults. A

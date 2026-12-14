@@ -148,6 +148,24 @@ fn vitest_barrel_initialization_keeps_runtime_and_type_paths_distinct() {
             &["tests/lazy.test.ts", "tests/registered.test.ts"],
         ),
         (
+            "packages/lamp/boot.cjs",
+            &[
+                "tests/both-dual-label.test.ts",
+                "tests/require-dual-label.test.ts",
+            ],
+        ),
+        (
+            "packages/lamp/boot.mjs",
+            &[
+                "tests/both-dual-label.test.ts",
+                "tests/import-dual-label.test.ts",
+            ],
+        ),
+        (
+            "packages/lamp/boot-require-values.ts",
+            &["tests/require-barrel-label.test.ts"],
+        ),
+        (
             "packages/lamp/setting.ts",
             &["tests/lazy.test.ts", "tests/registered.test.ts"],
         ),

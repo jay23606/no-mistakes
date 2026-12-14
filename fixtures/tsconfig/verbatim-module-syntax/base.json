@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@app/*": [
+        "src/*"
+      ]
+    }
+  }
+}

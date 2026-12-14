@@ -22,7 +22,7 @@ fn proven_dynamic_selectors<'a>(
             .find(|(start, _, _)| *start == load.span.start)
             .filter(|(_, _, calls)| {
                 calls.is_empty()
-                    || selector_target(inputs, &load.specifier)
+                    || selector_target(inputs, &load.specifier, WorkspaceLoadKind::Import)
                         .is_some_and(|target| receiver_safe(inputs, &target, calls))
             })
             .map(|(_, names, _)| names.iter().map(String::as_str).collect::<Vec<_>>());
@@ -51,16 +51,16 @@ fn push_dynamic_selectors(
     specifier: &str,
     line: usize,
     names: &[&str],
-    exported: &FxHashSet<NodeId>,
+    exported: &ExportedSymbols,
     edges: &mut Vec<Edge>,
     sites: &mut SelectorImportSites,
 ) -> bool {
-    let Some(target) = selector_target(inputs, specifier).filter(|path| is_indexable(path)) else {
+    let Some(target) = selector_target(inputs, specifier, WorkspaceLoadKind::Import).filter(|path| is_indexable(path)) else {
         return false;
     };
     for name in names {
         let symbol = NodeId::symbol_in(inputs.interner, &target, name);
-        if !exported.contains(&symbol) {
+        if !exported.contains(&symbol, false) {
             let site = SelectorImportSite {
                 line,
                 specifier: specifier.to_string(),
@@ -80,7 +80,7 @@ fn push_dynamic_selectors(
 fn collect_dynamic_and_side_effect_selectors(
     inputs: &ExportEdgeInputs<'_>,
     file_facts: &crate::codebase::ts_source::facts::TsFileFacts,
-    exported: &FxHashSet<NodeId>,
+    exported: &ExportedSymbols,
     edges: &mut Vec<Edge>,
     sites: &mut SelectorImportSites,
     imports: bool,
@@ -90,7 +90,7 @@ fn collect_dynamic_and_side_effect_selectors(
     let folded_sites = folded_import_sites(inputs, file_facts, exported, edges, sites, imports);
     for import in &file_facts.imports {
         if import.kind == ImportKind::Static && import.side_effect_only && !import.computed {
-            if let Some(target) = selector_target(inputs, &import.specifier) {
+            if let Some(target) = selector_target(inputs, &import.specifier, WorkspaceLoadKind::Import) {
                 if is_indexable(&target) {
                     sites.side_effect_imports.insert((
                         FileNode::new(inputs.interner.intern_path(inputs.path)),
@@ -134,6 +134,7 @@ fn collect_dynamic_and_side_effect_selectors(
                 &import.specifier,
                 import.line as usize,
                 "dynamic or require selector",
+                WorkspaceLoadKind::from(import.kind),
                 edges,
                 sites,
             );
