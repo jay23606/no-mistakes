@@ -57,12 +57,34 @@ fn tests_plan_json_distinguishes_vitest_data_and_initialization() {
     ]);
     for (changed, config, expected) in [
         ("src/standby.txt", ".no-mistakes.yml", json!([])),
+        ("src/unused-panel.txt", ".no-mistakes.yml", json!([])),
+        ("src/unused-panel-method.txt", ".no-mistakes.yml", json!([])),
         (
             "src/panel.txt",
             ".no-mistakes.yml",
             json!(["tests/panel.test.ts"]),
         ),
+        (
+            "src/panel-helper.txt",
+            ".no-mistakes.yml",
+            json!(["tests/panel.test.ts"]),
+        ),
+        (
+            "src/dynamic-panel.txt",
+            ".no-mistakes.yml",
+            json!(["tests/panel.test.ts"]),
+        ),
+        (
+            "src/dynamic-sibling.txt",
+            ".no-mistakes.yml",
+            json!(["tests/panel.test.ts"]),
+        ),
         ("src/installed.txt", ".no-mistakes.yml", display.clone()),
+        (
+            "src/palette.json",
+            ".no-mistakes.yml",
+            json!(["tests/theme.test.ts"]),
+        ),
         (
             "src/theme.json",
             ".no-mistakes.yml",

@@ -1,6 +1,7 @@
 export { StandbyPanel } from './standby-panel'
 export { Child, makePanel } from './panels'
+export { makeDynamicPanel } from './dynamic-panels'
 export { installed } from './installed'
 export { Keyed } from './keys'
-export { getTheme } from './theme'
+export { getPalette, getTheme } from './theme'
 export { label } from './label'
