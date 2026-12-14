@@ -8,6 +8,7 @@ mod entries;
 pub(super) use entries::{Entry, Projection};
 #[path = "required_frontier.rs"]
 mod required_frontier;
+use required_frontier::ObligationKind;
 pub(super) use required_frontier::RequiredFrontier;
 #[path = "traversal_budget.rs"]
 mod budget;
@@ -84,8 +85,12 @@ impl<'a> Frontier<'a> {
         (node_out, walk_out): (&mut Outcome, &mut Outcome),
     ) {
         let limits = (cx.options.max_depth.unwrap_or(64), cx.options.max_nodes.unwrap_or(10000));
-        let (mut ordinary, mut members, mut reachable) =
-            (targets.ordinary, targets.required, targets.scoped);
+        let (mut ordinary, mut members, groups, mut reachable) = (
+            targets.ordinary,
+            targets.required,
+            targets.required_groups,
+            targets.scoped,
+        );
         reachable.extend(
             cx.graph
                 .dependencies_of_node(node)
@@ -94,6 +99,7 @@ impl<'a> Frontier<'a> {
                 .filter(|(_, kind)| matches!(kind, EdgeKind::Call | EdgeKind::AssertionOwner))
                 .map(|(target, _)| target.clone()),
         );
+        let mut group_proofs = FxHashMap::default();
         for target in &reachable {
             for entry in members.remove(target).into_iter().flatten() {
                 if let Some(trace) = trace.as_deref_mut() {
@@ -101,6 +107,13 @@ impl<'a> Frontier<'a> {
                 }
                 let visit = Visit { node: target.clone(), depth: depth + 1, entry };
                 required.enqueue(visit, node, limits, budget, node_out);
+            }
+            if groups.iter().any(|(_, group)| group.contains(target)) {
+                if let Some(trace) = trace.as_deref_mut() {
+                    trace.record_required(node_id);
+                }
+                let visit = Visit { node: target.clone(), depth: depth + 1, entry: Entry::default() };
+                group_proofs.insert(target.clone(), required.schedule(visit, node, limits, budget, node_out));
             }
             for entry in ordinary.remove(target).into_iter().flatten() {
                 self.enqueue_ordinary(
@@ -112,6 +125,9 @@ impl<'a> Frontier<'a> {
                     (node_out, walk_out),
                 );
             }
+        }
+        for (kind, group) in groups {
+            required.require_group(kind, group.iter().map(|target| group_proofs[target]).collect());
         }
     }
 

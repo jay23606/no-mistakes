@@ -2,6 +2,7 @@ use super::*;
 use std::collections::BTreeMap;
 #[path = "required_frontier/proofs.rs"]
 mod proofs;
+pub(super) use proofs::ObligationKind;
 use proofs::MemberProofs;
 
 #[derive(Default)]
@@ -20,25 +21,41 @@ impl<'a> RequiredFrontier<'a> {
         budget: &mut Budget<'a>,
         out: &mut Outcome,
     ) {
+        let proof = self.schedule(visit, parent, limits, budget, out);
+        self.proofs.require(proof);
+    }
+
+    pub(super) fn require_group(&mut self, kind: ObligationKind, proofs: Vec<usize>) {
+        self.proofs.require_group(kind, proofs);
+    }
+
+    pub(super) fn schedule(
+        &mut self,
+        visit: Visit<'a>,
+        parent: &NodeId,
+        limits: (usize, usize),
+        budget: &mut Budget<'a>,
+        out: &mut Outcome,
+    ) -> usize {
         let key = (visit.node.clone(), visit.entry.key());
         let (proof, shallowest) = self
             .scheduled
             .entry(key.clone())
             .or_insert_with(|| (self.proofs.add(visit.node.clone()), None));
-        self.proofs.require(*proof);
+        let proof = *proof;
         if shallowest.is_some_and(|depth| depth <= visit.depth) {
-            return;
+            return proof;
         }
         let (max_depth, _) = limits;
         if visit.depth <= max_depth && !budget.admit(&key, visit.depth, limits, parent, out) {
-            out.unresolved_members = true;
-            return;
+            return proof;
         }
         *shallowest = Some(visit.depth);
         self.pending
             .entry(visit.depth)
             .or_default()
             .push_back((visit, parent.clone()));
+        proof
     }
 
     pub(in super::super) fn pop(
@@ -68,7 +85,6 @@ impl<'a> RequiredFrontier<'a> {
                     &parent,
                     out,
                 );
-                out.unresolved_members = true;
                 continue;
             }
             self.proofs.current = proof;
