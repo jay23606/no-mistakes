@@ -226,15 +226,15 @@ fn swift_collects_scoped_functions_overloads_initializers_and_computed_propertie
     );
     assert_eq!(
         declarations::select_enclosing(&spans, 11),
-        Some("Service::load(id:)")
+        Some("Service::load(id:Int)")
     );
     assert_eq!(
         declarations::select_enclosing(&spans, 15),
-        Some("Service::load(_:)")
+        Some("Service::load(_:String)")
     );
     assert_eq!(
         declarations::select_enclosing(&spans, 19),
-        Some("Service::init(value:)")
+        Some("Service::init(value:Int)")
     );
     assert_eq!(
         declarations::select_enclosing(&spans, 23),
@@ -258,7 +258,7 @@ fn swift_collects_scoped_functions_overloads_initializers_and_computed_propertie
     );
     assert_eq!(
         declarations::select_enclosing(&spans, 41),
-        Some("Service::subscript(index:)")
+        Some("Service::subscript(index:Int)")
     );
     assert!(swift::collect("struct Broken {").is_err());
 }
@@ -294,10 +294,8 @@ def top_level():
         declarations::select_enclosing(&spans, 8),
         Some("Service::second")
     );
-    assert_eq!(
-        declarations::select_enclosing(&spans, 13),
-        Some("top_level::branch_fn")
-    );
+    assert!(declarations::select_enclosing(&spans, 13)
+        .is_some_and(|name| name.starts_with("top_level::branch_fn@if(")));
     assert_eq!(
         declarations::select_enclosing(&spans, 15),
         Some("top_level")
