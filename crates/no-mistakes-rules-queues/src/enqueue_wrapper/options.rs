@@ -103,6 +103,14 @@ pub(super) fn dedup<'a>(
         ResolvedProperty::Unknown => return (false, Vec::new(), true),
         ResolvedProperty::Value(value) => value,
     };
+    if visitor.tracks_job_token(value) {
+        let stable = visitor.active_processor.is_some_and(|processor| {
+            visitor
+                .wrapper_mutations
+                .stable_job_token(value, &visitor.object_bindings, processor)
+        });
+        return (stable, Vec::new(), !stable);
+    }
     if !visitor
         .wrapper_mutations
         .stable(value, &visitor.object_bindings)

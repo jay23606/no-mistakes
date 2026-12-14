@@ -37,6 +37,25 @@ impl Mutations {
         origins.follow(expr, bindings, 0);
         self.accepts(&origins)
     }
+
+    pub(super) fn stable_job_token<'a>(
+        &self,
+        expr: &'a Expression<'a>,
+        bindings: &ObjectBindings<'a>,
+        processor: u32,
+    ) -> bool {
+        // Job frames also track nested callbacks named job. Require the
+        // scalar's alias chain to reach the actual processor parameter.
+        let mut origins = Origins {
+            follow_destructured_token: true,
+            ..Origins::default()
+        };
+        origins.follow(expr, bindings, 0);
+        origins.parameter_scope == Some(processor)
+            && self.unmodified(&origins)
+            && !origins.locals.iter().any(|&at| bindings.is_mutated(at))
+    }
+
     pub(super) fn stable_local(&self, name: &str, at: u32, bindings: &ObjectBindings<'_>) -> bool {
         let mut origins = Origins::default();
         origins.local(name, at, bindings, 0);
@@ -48,8 +67,11 @@ impl Mutations {
     }
 
     fn accepts(&self, origins: &Origins) -> bool {
+        !origins.unknown && self.unmodified(origins)
+    }
+
+    fn unmodified(&self, origins: &Origins) -> bool {
         !self.unknown
-            && !origins.unknown
             && origins.locals.is_disjoint(&self.locals)
             && origins.objects.is_disjoint(&self.objects)
             && origins.imports.is_disjoint(&self.imports)

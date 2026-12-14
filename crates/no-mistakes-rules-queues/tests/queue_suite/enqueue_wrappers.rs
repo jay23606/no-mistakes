@@ -76,6 +76,7 @@ fn enqueue_wrappers_abstain_on_direct_and_aliased_object_mutations() {
             || (finding.job.is_none() && finding.kind != "debounce-ttl")));
     assert!(report.diagnostics.iter().any(|diagnostic| {
         diagnostic.file == "mutations.ts"
+            && diagnostic.line == 46
             && diagnostic.message.contains("debounce-ttl was not judged")
     }));
 }
@@ -142,33 +143,37 @@ fn enqueue_wrapper_controls_keep_exact_sites_and_abstain_on_unknown_evidence() {
 }
 
 #[test]
+fn returned_wrapper_requires_an_unmodified_processor_token() {
+    let report = analyze_project(&wrapper_fixture(), None, &[]).unwrap();
+    let lines: Vec<_> = report
+        .check
+        .iter()
+        .filter(|finding| {
+            finding.file == "token-origins.ts" && finding.kind == "self-dedup-enqueue"
+        })
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [13, 15, 44, 53, 72]);
+}
+
+#[test]
 fn returned_wrapper_preserves_worker_job_deduplication() {
     let report = analyze_project(&wrapper_fixture(), None, &[]).unwrap();
     assert!(report
         .producers
         .iter()
         .any(|site| { site.file == "feedback.ts" && site.job.as_deref() == Some("aliased") }));
-    assert_eq!(
-        report
-            .check
-            .iter()
-            .filter(|finding| finding.file == "feedback.ts")
-            .count(),
-        2,
-        "{report:#?}"
-    );
     assert!(report
         .check
         .iter()
-        .any(|finding| finding.kind == "self-dedup-enqueue"
-            && finding.file == "feedback.ts"
-            && finding.line == 9));
-    assert!(report
+        .all(|finding| finding.file != "mutated-token.ts" || finding.kind != "self-dedup-enqueue"));
+    let lines: Vec<_> = report
         .check
         .iter()
-        .any(|finding| finding.kind == "self-dedup-enqueue"
-            && finding.file == "feedback.ts"
-            && finding.line == 10));
+        .filter(|finding| finding.file == "feedback.ts" && finding.kind == "self-dedup-enqueue")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [9, 10, 11, 13]);
     assert!(report.diagnostics.iter().any(|diagnostic| {
         diagnostic.file == "feedback.ts"
             && diagnostic.line == 10
