@@ -53,7 +53,7 @@ impl super::MigrationLocations {
             self.uncertain_relation_comments.insert(table.to_owned());
         }
         for column in &relation.columns {
-            if column.comment_uncertain {
+            if column.comment_uncertain.is_some() {
                 self.uncertain_comments
                     .entry(table.to_owned())
                     .or_default()
@@ -125,11 +125,12 @@ impl SchemaCatalog {
     }
 
     pub fn shape_relation_comment_known(&self, table: &str) -> bool {
-        !self
-            .locations
-            .shape
-            .uncertain_relation_comments
-            .contains(table)
+        self.shape_category_known(table, super::Category::TableComments)
+            && !self
+                .locations
+                .shape
+                .uncertain_relation_comments
+                .contains(table)
     }
 
     pub fn shape_column_comment_known(&self, table: &str, column: &str) -> bool {

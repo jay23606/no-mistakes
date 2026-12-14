@@ -1,7 +1,7 @@
-use super::events::{SqlSchemaEvent, SqlSchemaEventKind as Kind};
-use super::{model::SchemaProvenance, SchemaState};
+use super::{SchemaProvenance, SchemaState, SqlSchemaEvent, SqlSchemaEventKind as Kind};
 use crate::migration_order::cmp_sql_rel;
 use crate::types::SqlSchemaFileFacts;
+use steps::Step;
 mod alter;
 mod apply_constraints;
 mod apply_table;
@@ -21,7 +21,6 @@ mod scope_tests;
 mod steps;
 mod type_inventory;
 pub(super) use alter::AttachmentCoverage;
-use steps::Step;
 pub(super) fn replay_files(files: &[(&str, &SqlSchemaFileFacts)]) -> SchemaState {
     let mut ordered: Vec<_> = files.to_vec();
     ordered.sort_by(|left, right| cmp_sql_rel(left.0, right.0));
@@ -35,6 +34,7 @@ pub(super) fn replay_files(files: &[(&str, &SqlSchemaFileFacts)]) -> SchemaState
         steps::discard_temporary(&mut state);
         ctx.uncertain_temp_names.clear();
     }
+    resolve::finish_comments(&mut state);
     alter::partition::finish_index_coverage(&mut state);
     state.routine_gap_index = Default::default();
     state.possible_view_renames.clear();
@@ -118,6 +118,7 @@ fn apply_event<'a>(
     if guards::skip_event(state, &event.kind, tx.unknown_path, &provenance) {
         return;
     }
+    scope::invalidate_displaced_comments(state, &event.kind, tx.unknown_path, &provenance);
     if tx.unknown_path && scope::depends_on_search_path(&event.kind) {
         state.attachment_coverage = None;
         if steps::drop_unqualified_temp(state, tx, &event.kind, &provenance) {
@@ -133,7 +134,7 @@ fn apply_event<'a>(
         if let Some((target, only)) = scope::qualified_alter_target(&event.kind) {
             scope::mark_table_change(state, target, only, &categories, reason, &provenance);
         } else {
-            resolve::poison_all_defined(state, &categories, reason, &provenance);
+            resolve::unknown_path_gap(state, &event.kind, &categories, reason, &provenance);
         }
         if let Kind::Auxiliary(event) = &event.kind {
             auxiliary::record_enum_gap(state, event);
@@ -155,7 +156,7 @@ fn apply_event<'a>(
         Kind::CreateSchema {
             name,
             conditional: false,
-        } => state.record_created_schema(name),
+        } => state.record_created_schema(name, provenance.replay_step),
         Kind::OpaqueTypeInventory => state.fresh_type_schemas.clear(),
         Kind::Auxiliary(aux) => {
             auxiliary::apply(state, aux, &provenance, top_level, !tx.unknown_path)

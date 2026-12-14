@@ -62,6 +62,8 @@ pub enum SqlSchemaEventKind {
         attaches_partition: bool,
         invalidate_incoming_foreign_keys: bool,
         rename_target: Option<String>,
+        displaced_columns: Vec<String>,
+        introduced_column: Option<String>,
         preserves_namespace: bool,
     },
     CreateTable(SqlSchemaCreateTable),
@@ -169,7 +171,6 @@ pub enum SqlSchemaEventKind {
         reason: String,
     },
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogGuardBinding {
     Qualified,

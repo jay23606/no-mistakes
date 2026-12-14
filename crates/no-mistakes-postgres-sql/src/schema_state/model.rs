@@ -17,16 +17,20 @@ pub enum SchemaCoverageCategory {
     Triggers,
     Partitions,
     Rls,
+    TableComments,
+    ColumnComments,
 }
 
 impl SchemaCoverageCategory {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Columns,
         Self::Constraints,
         Self::Indexes,
         Self::Triggers,
         Self::Partitions,
         Self::Rls,
+        Self::TableComments,
+        Self::ColumnComments,
     ];
 }
 
@@ -99,4 +103,45 @@ pub struct OpaqueSchemaStatement {
     pub query_catalog_only: bool,
     #[serde(skip)]
     pub(crate) preserves_namespace: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct CommentTarget {
+    pub last: usize,
+    pub qualified: Option<usize>,
+}
+
+impl OpaqueSchemaStatement {
+    pub(super) fn comments_only(&self) -> bool {
+        use SchemaCoverageCategory::{ColumnComments, TableComments};
+        !self.categories.is_empty()
+            && self
+                .categories
+                .iter()
+                .all(|cat| matches!(cat, TableComments | ColumnComments))
+    }
+}
+
+impl super::SchemaState {
+    pub(super) fn record_opaque_statement(&mut self, statement: OpaqueSchemaStatement) {
+        if statement.comments_only() {
+            self.comment_only_gaps += 1;
+        } else {
+            self.fresh_type_schemas.clear();
+        }
+        self.opaque_statements.push(statement);
+    }
+
+    /// A comment cannot have targeted a schema created later in replay.
+    pub fn comment_predates_schema(&self, gap: &OpaqueSchemaStatement, schema: &str) -> bool {
+        gap.comments_only()
+            && gap
+                .replay_step
+                .zip(self.comment_schema_start.get(schema))
+                .is_some_and(|(step, start)| step < *start)
+    }
+
+    pub(super) fn relation_gap_count(&self) -> usize {
+        self.opaque_statements.len() - self.routine_only_gaps - self.comment_only_gaps
+    }
 }

@@ -1,4 +1,5 @@
 mod bindings;
+mod comments;
 mod defaults;
 mod generated;
 mod type_owner;
@@ -23,6 +24,7 @@ pub(super) fn merge(
     };
     if !relation.coverage.columns.is_proven() {
         baseline.columns.clone_from(&candidate.columns);
+        comments::restore(relation, baseline, context);
         return;
     }
     let proven_columns = baseline
@@ -108,7 +110,9 @@ pub(super) fn merge(
             &supplied.ordinal_position,
         );
         let provenance = column.authored_comment_at().unwrap_or(provenance);
-        if !unresolved || column.authored_comment_at().is_some() {
+        if column.comment_uncertain.is_some() {
+            proven.comment.clone_from(&supplied.comment);
+        } else if !unresolved || column.authored_comment_at().is_some() {
             context.record(
                 ("column", name),
                 category,

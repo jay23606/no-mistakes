@@ -248,6 +248,8 @@ fn postgres_runtime_table_shapes_check_json_snapshot() {
     }
 }
 
+#[path = "cli_check_postgres_supplement_scoping/comment_cascades.rs"]
+mod comment_cascades;
 #[path = "cli_check_postgres_supplement_scoping/finding_literals.rs"]
 mod finding_literals;
 #[path = "cli_check_postgres_supplement_scoping/schema_gap_policy.rs"]
@@ -342,3 +344,101 @@ fn direct_temp_table_check_json_snapshot() {
     });
     assert_saved_fixture("direct_temp_table", &cases);
 }
+
+#[test]
+fn strict_comment_evidence_check_json_snapshot() {
+    let root = coverage_scoping_root().with_file_name("schema-gap-policy");
+    let arrays = root.join("index-only-gap/schema-gap-index-only-gap.yml");
+    let tables = root.join("conditional-comment/schema-gap-conditional-comment.yml");
+    let output = assert_saved_fixture_report(
+        "strict_comment_evidence",
+        &[
+            ("like", root.join("ordering-table-comments"), tables),
+            ("table", root.join("conditional-comment"), arrays.clone()),
+            ("column", root.join("column-mutation"), arrays),
+            (
+                "view",
+                root.join("view-move-multi-candidate"),
+                root.join("view-move-multi-candidate/views.yml"),
+            ),
+            (
+                "table-supplied",
+                root.join("conditional-comment"),
+                root.join("conditional-comment/complete.yml"),
+            ),
+            (
+                "column-supplied",
+                root.join("column-mutation"),
+                root.join("column-mutation/complete.yml"),
+            ),
+        ],
+        &[],
+        &[],
+    );
+    assert_eq!(output["view"]["exitCode"], 1);
+    assert_eq!(
+        output["view"]["report"]["rules"][0]["target"],
+        "unanalyzable"
+    );
+    let supplied = output["column-supplied"]["report"]["rules"]
+        .as_array()
+        .unwrap();
+    assert_eq!(supplied.len(), 2, "{supplied:?}");
+    for target in ["column:items.stable", "column:items.restored"] {
+        assert!(
+            supplied.iter().any(|finding| finding["target"] == target),
+            "{supplied:?}"
+        );
+    }
+    for case in ["like", "table", "column", "table-supplied"] {
+        assert_eq!(output[case]["exitCode"], 0, "{case}: {}", output[case]);
+        assert_eq!(output[case]["report"]["warnings"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn resolved_and_ambiguous_comment_writes_check_json_snapshot() {
+    let root = coverage_scoping_root().with_file_name("schema-gap-policy");
+    let table = root.join("conditional-comment");
+    let column = root.join("column-mutation");
+    let output = assert_saved_fixture_report(
+        "comment_write_resolution",
+        &[
+            ("removed", table.clone(), table.join("removed.yml")),
+            ("replaced", table.clone(), table.join("replaced.yml")),
+            ("stale", table.clone(), table.join("stale.yml")),
+            ("path", column.clone(), column.join("path.yml")),
+            ("table-path", column.clone(), column.join("table-path.yml")),
+        ],
+        &[],
+        &["--catalog-conflict-treatment", "sql"],
+    );
+    for case in ["removed", "stale", "path"] {
+        assert_eq!(output[case]["exitCode"], 1, "{case}: {}", output[case]);
+    }
+    assert_eq!(output["replaced"]["exitCode"], 0);
+    let table_path = output["table-path"]["report"]["rules"].as_array().unwrap();
+    assert_eq!(table_path.len(), 2, "{table_path:?}");
+    assert!(table_path
+        .iter()
+        .any(|finding| finding["target"] == "table:public.labels"));
+    let removed = output["removed"]["report"]["rules"].as_array().unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0]["target"], "table:public.items");
+    let path = output["path"]["report"]["rules"].as_array().unwrap();
+    assert_eq!(path.len(), 4, "{path:?}");
+    for target in [
+        "unanalyzable",
+        "column:public.items.stable",
+        "column:archive.items.id",
+        "column:public.labels.id",
+    ] {
+        assert!(
+            path.iter().any(|finding| finding["target"] == target),
+            "{path:?}"
+        );
+    }
+}
+
+#[path = "cli_check_postgres_supplement_scoping/comment_bindings.rs"]
+mod comment_bindings;

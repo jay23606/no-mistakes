@@ -114,6 +114,13 @@ pub struct SchemaState {
     last_routine_inventory_drop: Option<usize>,
     #[serde(default, skip_serializing_if = "is_zero")]
     routine_only_gaps: usize,
+    #[serde(skip)]
+    comment_only_gaps: usize,
+    #[serde(skip)]
+    comment_schema_start: BTreeMap<String, usize>,
+    /// Unreplayed COMMENT targets by stored name and possible schema, with last replay step.
+    #[serde(skip)]
+    comment_targets: BTreeMap<String, BTreeMap<String, model::CommentTarget>>,
     #[serde(default, skip_serializing_if = "is_zero")]
     enum_label_only_gaps: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -177,11 +184,6 @@ impl SchemaState {
             && !self
                 .possible_tables
                 .contains_key(&(schema.to_owned(), name.to_owned()))
-    }
-
-    fn record_opaque_statement(&mut self, statement: OpaqueSchemaStatement) {
-        self.fresh_type_schemas.clear();
-        self.opaque_statements.push(statement);
     }
 }
 

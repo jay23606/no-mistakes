@@ -6,6 +6,11 @@ A schema comment is the documentation that travels with the database. It shows
 up in psql, in generated types, and in AI tooling. Without a check, new tables
 and views land with no `COMMENT ON`.
 
+A table comment is independent of its column definitions. An unresolved
+`LIKE` source can hide columns and their comments, but it cannot change a
+comment on the destination table. A conditional change to that table comment
+still leaves the table check uncertain.
+
 ## What it catches/requires
 
 The rule reads comments replayed from configured migration SQL; a saved catalog or live connection can supply facts that replay leaves unknown. A comment is missing when it
@@ -32,6 +37,17 @@ Migration replay defers a selected column's missing-comment check and warns
 when both the column type and comment evidence are unresolved. A recorded
 comment, an explicit comment removal, or a compatible catalog observation
 provides comment evidence.
+
+A complete catalog can fill missing columns without replacing a comment
+that replay proves on a known column. For example, a missing `LIKE` source
+leaves the inventory incomplete, but a later `COMMENT ON COLUMN ... IS NULL`
+still removes an older catalog comment. A column known only from the catalog
+keeps its observed comment.
+A conditional drop or rename alone preserves the comment if the column
+survives. If a later operation reuses its name, the replacement takes its
+observed comment until a new unconditional comment establishes the value.
+Locally declared child columns survive a parent drop. A type change alone
+preserves the comment.
 
 A conditional `COMMENT ON COLUMN` makes the targeted comment uncertain
 only when it could change the recorded value.

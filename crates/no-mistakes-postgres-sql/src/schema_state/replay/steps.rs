@@ -45,9 +45,9 @@ fn direct_categories(kind: &Kind) -> &'static [Cat] {
         | Kind::AttachIndex(_)
         | Kind::OpaqueIndex { .. }
         | Kind::DropIndex { .. } => &[Cat::Indexes],
-        Kind::SetColumnDefault { .. } | Kind::CommentColumn { .. } | Kind::CommentTable { .. } => {
-            &[Cat::Columns]
-        }
+        Kind::SetColumnDefault { .. } => &[Cat::Columns],
+        Kind::CommentColumn { .. } => &[Cat::ColumnComments],
+        Kind::CommentTable { .. } => &[Cat::TableComments],
         Kind::AddColumn { .. }
         | Kind::AddConstraint { .. }
         | Kind::AddColumnIdentity { .. }
@@ -75,6 +75,10 @@ pub(super) fn init_state(
 }
 
 pub(super) fn discard_temporary(state: &mut crate::schema_state::SchemaState) {
+    state.comment_targets.retain(|_, targets| {
+        targets.remove("pg_temp");
+        !targets.is_empty()
+    });
     state.attachment_coverage = None;
     state
         .relations

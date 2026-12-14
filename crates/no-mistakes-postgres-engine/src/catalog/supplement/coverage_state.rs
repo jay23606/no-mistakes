@@ -66,6 +66,7 @@ impl SupplementCoverage {
     pub(super) fn record_catalog_only(&mut self, table: &SnapshotTable) {
         if table.columns.is_none() {
             self.remove_from_all(Category::Columns);
+            self.remove_from_all(Category::ColumnComments);
         }
         if table.row_security.is_none() {
             self.remove_from_all(Category::Rls);
@@ -88,7 +89,7 @@ impl SupplementCoverage {
         sql_schema: Option<&str>,
     ) {
         for statement in &state.opaque_statements {
-            if !coverage::opaque_in_scope(statement, sql_schema) {
+            if !coverage::opaque_in_scope(state, statement, sql_schema) {
                 continue;
             }
             if !supplement.resolves_statement(statement) {

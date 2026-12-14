@@ -3,7 +3,7 @@ use no_mistakes_postgres_engine::{CategoryCoverage, SchemaCoverageCategory as Ca
 use std::collections::BTreeSet;
 
 mod finding;
-pub(super) use finding::finding;
+pub(super) use finding::{finding, ReplayGap};
 
 /// Ordering coverage proves column names and types but never comments or enum
 /// definitions. A gap covered only by that partial evidence stays a gap for
@@ -53,16 +53,6 @@ pub(super) fn supplement_resolution(
     (supplement.resolves_category(target, category) || complete(category)).into()
 }
 
-pub(super) struct ReplayGap {
-    file: String,
-    line: usize,
-    reason: String,
-    category: Category,
-    routine_applies: Option<bool>,
-    ordering_partial: bool,
-    routine_only: bool,
-}
-
 pub(super) fn unresolved(
     state: &SchemaState,
     schema: Option<&str>,
@@ -90,6 +80,9 @@ pub(super) fn unresolved_in(
     };
     let mut gaps = BTreeSet::new();
     for (index, statement) in state.opaque_statements.iter().enumerate() {
+        if schema.is_some_and(|name| state.comment_predates_schema(statement, name)) {
+            continue;
+        }
         let target = statement.target.as_ref();
         let routine_applies = state.opaque_routine_applies_in(index, schema, database);
         if target.is_some_and(|(schema, _)| !in_scope(schema)) && routine_applies != Some(true) {
@@ -105,7 +98,7 @@ pub(super) fn unresolved_in(
                     statement.file.as_str(),
                     statement.line,
                     statement.reason.as_str(),
-                    category,
+                    (category, None),
                     routine_applies,
                     resolution == Resolution::OrderingPartial,
                     false,
@@ -125,7 +118,7 @@ pub(super) fn unresolved_in(
                 statement.file.as_str(),
                 statement.line,
                 statement.reason.as_str(),
-                Category::Columns,
+                (Category::Columns, None),
                 routine_applies,
                 false,
                 true,
@@ -135,43 +128,58 @@ pub(super) fn unresolved_in(
     // Some replayed statements (for example, CREATE TABLE LIKE) record uncertainty
     // directly on the relation without producing an opaque statement record.
     for (target, relation) in &state.relations {
-        if relation.temporary
-            || relation
-                .view
-                .as_ref()
-                .is_some_and(|view| view.has_proven_definition())
-            || !in_scope(&target.0)
-        {
+        if relation.temporary || !in_scope(&target.0) {
             continue;
         }
+        let proven_view = relation
+            .view
+            .as_ref()
+            .is_some_and(|view| view.has_proven_definition());
         for category in Category::ALL {
+            if proven_view && category != Category::TableComments {
+                continue;
+            }
             if let CategoryCoverage::Unknown {
                 file, line, reason, ..
             } = relation.coverage.category(category)
             {
                 let resolution = resolved(Some(target), category, None);
                 if resolution != Resolution::Full {
-                    gaps.insert((
-                        file.as_str(),
-                        *line,
-                        reason.as_str(),
-                        category,
-                        None,
-                        resolution == Resolution::OrderingPartial,
-                        false,
-                    ));
+                    let view_kind =
+                        super::scope::comment_evidence::view_comment_kind(relation.kind, category);
+                    let mut record = |source, line| {
+                        gaps.insert((
+                            source,
+                            line,
+                            reason.as_str(),
+                            (category, view_kind),
+                            None,
+                            resolution == Resolution::OrderingPartial,
+                            false,
+                        ));
+                    };
+                    record(file.as_str(), *line);
+                    if category == Category::ColumnComments {
+                        for column in &relation.columns {
+                            if let Some(at) = &column.comment_uncertain {
+                                record(at.file.as_str(), at.line);
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     gaps.into_iter()
         .map(
-            |(file, line, reason, category, routine_applies, ordering_partial, routine_only)| {
+            |(file, line, reason, evidence, routine_applies, ordering_partial, routine_only)| {
+                let (category, view_kind) = evidence;
                 ReplayGap {
                     file: file.to_owned(),
                     line,
                     reason: reason.to_owned(),
                     category,
+                    view_kind,
                     routine_applies,
                     ordering_partial,
                     routine_only,
