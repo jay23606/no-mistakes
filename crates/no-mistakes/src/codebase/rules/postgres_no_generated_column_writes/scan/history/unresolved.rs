@@ -29,7 +29,14 @@ impl Catalogs {
                 && schema_matches_add(add, &write.table[..write.table.len() - bare.len() - 1]);
         }
         let Some(path) = self.write_search_path(bare) else {
-            return !self.known_tables.contains_key(&format!("pg_temp.{bare}"));
+            // A qualified DROP or replacement may have retired the provisional
+            // replay without settling the ADD on other surviving schemas.
+            let covered = add.replayed_bare
+                && self
+                    .combined
+                    .get_exact(bare)
+                    .is_some_and(|table| table.generated.contains(&add.column));
+            return !covered && !self.known_tables.contains_key(&format!("pg_temp.{bare}"));
         };
         match self.scoped_target(bare, path) {
             Some(key) if key.starts_with("pg_temp.") => false,
@@ -63,10 +70,7 @@ fn write_may_assign_column(write: &SqlWriteFact, target: &str) -> bool {
     match &write.columns {
         SqlWriteColumns::Named(columns) => columns.iter().enumerate().any(|(index, column)| {
             let key = write.column_keys.as_ref().and_then(|keys| keys.get(index));
-            key.map_or_else(
-                || column.eq_ignore_ascii_case(target),
-                |key| key == target,
-            )
+            key.map_or_else(|| column.eq_ignore_ascii_case(target), |key| key == target)
         }),
         SqlWriteColumns::All => true,
         SqlWriteColumns::Positional(Some(0)) => false,

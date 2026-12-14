@@ -1,3 +1,4 @@
+use crate::codebase::postgres::generated_replay::{self as replay, Identity, Relation};
 use crate::codebase::postgres::{SqlColumnMetadata, SqlSchemaFileFacts};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -53,10 +54,24 @@ pub(crate) struct LiveTable<'a> {
     // generated status unknown without supplying its definition or position.
     pub(super) unreplayed_drops: BTreeMap<&'a str, bool>,
     pub(super) temporary: bool,
-    pub(super) on_commit_drop: bool,
-    pub(super) can_qualify: bool,
+    pub(in super::super) identity: Identity,
+    pub(in super::super) possibly_dropped: bool,
     pub(in super::super) creation_uncertain: bool,
-    pub(in super::super) visible_by_bare: bool,
+}
+
+impl Relation for LiveTable<'_> {
+    const RESOLVE_UNIQUE_SCHEMA: bool = true;
+
+    fn definitely_present(&self) -> bool {
+        !self.possibly_dropped && !self.creation_uncertain
+    }
+
+    fn identity(&self) -> &Identity {
+        &self.identity
+    }
+    fn identity_mut(&mut self) -> &mut Identity {
+        &mut self.identity
+    }
 }
 
 impl LiveTable<'_> {

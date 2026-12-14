@@ -369,3 +369,53 @@ DO $$ BEGIN NULL; ALTER TABLE public.items RENAME TO discarded; ROLLBACK; END $$
     assert!(rb_live.contains_key("public.items"));
     assert!(!rb_live.contains_key("public.discarded"));
 }
+
+#[test]
+fn generated_column_replay_respects_guards_temp_order_and_cascade() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/schema.sql"
+    )));
+    let live = live_columns(&[&file]);
+    assert!(live["items"]["g"].is_generated);
+    assert_eq!(live["items"].len(), 2);
+    assert!(!live.contains_key("audit.items"));
+    assert!(!live.contains_key("public.items"));
+    assert_eq!(live["app.entries"].len(), 2);
+    assert!(!live["app.entries"]["g"].is_generated);
+    assert!(live["app.\"a.b\""]["normalized"].is_generated);
+}
+
+#[test]
+fn generated_column_replay_does_not_infer_missing_peers_from_an_earlier_path() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/peers.sql"
+    )));
+    let live = live_columns(&[&file]);
+    assert!(live["app.reset_peer"]["g"].is_generated);
+    assert!(live["verified.first_peer"]["g"].is_generated);
+    for key in ["public.dropped_path", "public.renamed_path"] {
+        assert!(live[key]["g"].is_generated, "{key}");
+    }
+    assert!(!live.contains_key("public.first_peer"));
+    assert!(live.contains_key("guarded_peer"));
+    assert!(!live["public.guarded_peer"]["g"].is_generated);
+}
+
+#[test]
+fn generated_column_bare_mutations_preserve_qualified_namesakes() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/bare.sql"
+    )));
+    let live = live_columns(&[&file]);
+    assert!(!live["single_match"]["g"].is_generated);
+    assert!(live["audit.single_match"]["g"].is_generated);
+    assert!(!live["items"]["g"].is_generated);
+    assert!(live["items"]["derived"].is_generated);
+    assert!(!live["app.items"]["g"].is_generated);
+    assert!(live["audit.items"]["g"].is_generated);
+    assert!(!live.contains_key("retired"));
+    assert!(live.contains_key("app.retired") && live.contains_key("audit.retired"));
+}

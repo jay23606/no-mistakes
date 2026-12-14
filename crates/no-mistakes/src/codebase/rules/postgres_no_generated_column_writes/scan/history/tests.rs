@@ -7,6 +7,7 @@ use std::sync::Arc;
 fn add(bare: &str, schemas: Option<&[&str]>, retired: &[&str], column: &str) -> crate::codebase::rules::postgres_no_generated_column_writes::catalog::UnresolvedAdd {
     crate::codebase::rules::postgres_no_generated_column_writes::catalog::UnresolvedAdd {
         bare: bare.to_owned(),
+        replayed_bare: false,
         schemas: schemas.map(|list| list.iter().map(|s| (*s).to_owned()).collect()),
         retired_schemas: retired.iter().map(|s| (*s).to_owned()).collect(),
         column: column.to_owned(),
@@ -77,4 +78,60 @@ fn unresolved_add_matches_qualified_scoped_ordered_and_write_column_shapes() {
         search_path: Some(SqlCreationNamespace::Ordered(vec!["app".into(), "public".into()])),
     };
     assert!(open_ordered.has_unresolved_add_for(&write("items", SqlWriteColumns::All, None, false)));
+}
+
+#[test]
+fn generated_column_possible_drop_leaves_ordered_targets_uncertain() {
+    use crate::codebase::rules::postgres_no_generated_column_writes::{
+        catalog, compile_options, Options,
+    };
+    let file = crate::codebase::postgres::extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/replacements.sql"
+    )));
+    let tables = catalog::live_tables(&[&file], &Default::default());
+    let options = compile_options(&Options::default()).unwrap();
+    let mut catalogs = Catalogs::build(&tables, &options);
+    for schemas in [["app", "public"], ["public", "app"]] {
+        let path = SqlCreationNamespace::Ordered(schemas.map(String::from).to_vec());
+        assert_eq!(catalogs.scoped_target("shifted", &path), None);
+    }
+    let one = SqlCreationNamespace::Ordered(vec!["missing".into(), "app".into()]);
+    assert_eq!(catalogs.scoped_target("shifted", &one).as_deref(), Some("app.shifted"));
+    assert!(catalogs.catalog.get_exact("public.shifted").is_some());
+    assert!(catalogs.catalog.get_exact("app.shifted").is_none());
+    catalogs.search_path = Some(SqlCreationNamespace::Ordered(vec!["public".into(), "app".into()]));
+    let common = catalogs.metadata(&catalogs.catalog, "agree").unwrap();
+    assert!(common.generated.contains("g"));
+    assert!(catalogs.metadata(&catalogs.catalog, "off_path").is_none());
+    let off_path = write("off_path", SqlWriteColumns::Named(vec!["g".into()]), None, false);
+    assert!(!catalogs.uncertain_write_target(&catalogs.catalog, &off_path));
+}
+
+#[test]
+fn generated_column_paths_include_bare_candidates_and_retire_provisional_adds() {
+    use crate::codebase::rules::postgres_no_generated_column_writes::{
+        catalog, compile_options, Options,
+    };
+    let file = crate::codebase::postgres::extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/replacements.sql"
+    )));
+    let tables = catalog::live_tables(&[&file], &Default::default());
+    let options = compile_options(&Options::default()).unwrap();
+    let mut catalogs = Catalogs::build(&tables, &options);
+    for key in ["occupied", "occupied_later"] {
+        assert_eq!(catalogs.ordered_creations[key], ["audit"]);
+    }
+    let update = write("provisional", SqlWriteColumns::Named(vec!["g".into()]), None, false);
+    assert!(catalogs.has_unresolved_add_for(&update));
+    for (path, definite) in [
+        (vec!["audit", "public", "app"], false),
+        (vec!["public", "app"], true),
+    ] {
+        catalogs.search_path = Some(SqlCreationNamespace::Ordered(
+            path.into_iter().map(String::from).collect(),
+        ));
+        assert_eq!(catalogs.metadata(&catalogs.catalog, "shadowed").is_some(), definite);
+    }
 }

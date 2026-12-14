@@ -1,9 +1,7 @@
 use super::super::super::catalog::{self, LiveTables, UnresolvedAdd};
 use super::super::super::CompiledOptions;
-use super::candidate;
-use crate::codebase::postgres::dml::{GeneratedTable, GeneratedTableColumns};
+use crate::codebase::postgres::dml::GeneratedTableColumns;
 use crate::codebase::postgres::idents::{relation_suffix_key, resolve_relation_key};
-use crate::codebase::postgres::SqlWriteFact;
 use no_mistakes_postgres_sql::types::SqlCreationNamespace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
@@ -17,6 +15,8 @@ pub(in super::super) struct CatalogBase {
     pub(in super::super) pending_generated: GeneratedTableColumns,
     pub(in super::super) known_tables: BTreeMap<String, bool>,
     pub(in super::super) occupied_views: BTreeSet<String>,
+    pub(in super::super) ordered_creations: BTreeMap<String, Vec<String>>,
+    pub(in super::super) possibly_dropped: BTreeSet<String>,
     pub(in super::super) uncertain_tables: BTreeSet<String>,
     pub(in super::super) known_visible: BTreeMap<String, String>,
     pub(in super::super) unresolved_adds: Vec<UnresolvedAdd>,
@@ -58,7 +58,7 @@ impl CatalogBase {
             .collect();
         let known_visible = tables
             .iter()
-            .filter(|(_, table)| table.visible_by_bare)
+            .filter(|(name, _)| tables.preferred_by_bare(name))
             .map(|(name, _)| (relation_suffix_key(name).to_owned(), name.clone()))
             .collect();
         let unresolved_adds = tables
@@ -80,6 +80,11 @@ impl CatalogBase {
             pending_generated,
             known_tables,
             occupied_views,
+            ordered_creations: tables.iter().filter_map(|(key, table)| {
+                Some((key.clone(), table.identity.ordered_path()?.to_vec()))
+            }).collect(),
+            possibly_dropped: tables.iter().filter(|(_, table)| table.possibly_dropped)
+                .map(|(key, _)| key.clone()).collect(),
             uncertain_tables,
             known_visible,
             unresolved_adds,
@@ -126,57 +131,10 @@ impl Catalogs {
             && self.uncertain_tables.contains(relation_suffix_key(name))
     }
 
-    pub(in super::super) fn metadata<'a>(
-        &self,
-        catalog: &'a GeneratedTableColumns,
-        name: &str,
-    ) -> Option<&'a GeneratedTable> {
-        if let Some(path) = self.write_search_path(name) {
-            return self
-                .scoped_target(name, path)
-                .and_then(|key| catalog.get_exact(&key));
-        }
-        catalog.get(name)
-    }
-
-    pub(in super::super) fn uncertain_write_target(
-        &self,
-        catalog: &GeneratedTableColumns,
-        write: &SqlWriteFact,
-    ) -> bool {
-        let Some(path) = self.write_search_path(&write.table) else {
-            return false;
-        };
-        match self.scoped_target(&write.table, path) {
-            None => catalog.any_candidate(&write.table, |candidate| {
-                candidate::may_write(write, candidate)
-            }),
-            Some(key)
-                if !self.known_tables.contains_key(&key) && !self.occupied_views.contains(&key) =>
-            {
-                catalog
-                    .get_exact(&write.table)
-                    .is_some_and(|candidate| candidate::may_write(write, candidate))
-            }
-            Some(_) => false,
-        }
-    }
-
     pub(in super::super) fn write_search_path(&self, name: &str) -> Option<&SqlCreationNamespace> {
         self.search_path.as_ref().filter(|path| {
             !matches!(path, SqlCreationNamespace::Ambient) && relation_suffix_key(name) == name
         })
-    }
-
-    pub(in super::super) fn scoped_target(
-        &self,
-        name: &str,
-        path: &SqlCreationNamespace,
-    ) -> Option<String> {
-        SqlCreationNamespace::mutation_key(Some(path), name, None, |key| {
-            self.known_tables.contains_key(key) || self.occupied_views.contains(key)
-        })
-        .map(std::borrow::Cow::into_owned)
     }
 
     fn relation_key(&self, name: &str) -> Option<String> {

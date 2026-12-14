@@ -111,7 +111,7 @@ CREATE TABLE audit.items (id int);
 ALTER TABLE public.items ADD COLUMN note text;";
     let facts = extract_migration_facts(sql);
     let replayed = live_tables(&[&facts], &LiveTables::default());
-    assert!(replayed["public.items"].visible_by_bare);
+    assert!(replayed["public.items"].identity.visible_by_bare);
     let catalog = super::super::catalog_from_tables(&replayed, &[]);
     assert!(catalog.get("items").is_some_and(|table| table.generated.contains("g")));
 }
@@ -138,7 +138,7 @@ CREATE TABLE archive.items (id int, g int);
 ALTER TABLE audit.items ADD COLUMN g int GENERATED ALWAYS AS (id + 1) STORED;";
     let facts = extract_migration_facts(sql);
     let replayed = live_tables(&[&facts], &LiveTables::default());
-    assert!(replayed["audit.items"].visible_by_bare);
+    assert!(replayed["audit.items"].identity.visible_by_bare);
     let catalog = super::super::catalog_from_tables(&replayed, &[]);
     let resolved = catalog.get("items").expect("bare items resolves to audit.items");
     assert_eq!(resolved.name, "audit.items");
@@ -151,7 +151,7 @@ CREATE TABLE public.items (id int, g int);
 ALTER TABLE audit.items ADD COLUMN g int GENERATED ALWAYS AS (id + 1) STORED;";
     let ambient_facts = extract_migration_facts(ambient_sql);
     let ambient_replayed = live_tables(&[&ambient_facts], &LiveTables::default());
-    assert!(!ambient_replayed["audit.items"].visible_by_bare);
+    assert!(!ambient_replayed["audit.items"].identity.visible_by_bare);
     let ambient_catalog = super::super::catalog_from_tables(&ambient_replayed, &[]);
     assert!(ambient_catalog.get("items").is_none());
 }
@@ -309,4 +309,100 @@ fn baseline_view_rewind_downgrade_rename_and_set_schema() {
     assert!(single_base.occupied_views.contains("br"));
     assert!(single_base.occupied_views.contains("public.av"));
     assert!(single_base.occupied_views.contains("missing_r"));
+}
+
+#[test]
+fn generated_column_replay_respects_guards_temp_order_and_cascade() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/schema.sql"
+    )));
+    let live = live_tables(&[&file], &LiveTables::default());
+    let columns = |key: &str| {
+        live[key]
+            .columns
+            .iter()
+            .map(|column| (column.name, column.generated))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(columns("items"), [("id", false), ("g", true)]);
+    assert!(!live.contains_key("audit.items"));
+    assert!(live["public.items"].creation_uncertain);
+    assert!(columns("public.items").is_empty());
+    assert_eq!(columns("app.entries"), [("id", false), ("g", false)]);
+    assert_eq!(columns("app.\"a.b\""), [("id", false), ("normalized", true)]);
+}
+
+#[test]
+fn generated_column_replay_does_not_infer_missing_peers_from_an_earlier_path() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/peers.sql"
+    )));
+    let live = live_tables(&[&file], &LiveTables::default());
+    assert!(live.contains_key("guarded_peer"));
+    assert!(live["public.guarded_peer"].creation_uncertain);
+    assert!(live["app.reset_peer"].columns[1].generated);
+    assert!(live["verified.first_peer"].columns[1].generated);
+    for key in ["public.dropped_path", "public.renamed_path"] {
+        assert!(live[key].columns.iter().any(|col| col.name == "g" && col.generated), "{key}");
+    }
+    assert!(live["public.maybe_dropped"].creation_uncertain);
+    assert!(live["public.maybe_dropped"].columns.is_empty());
+    assert!(live["app.maybe_dropped"].possibly_dropped);
+    assert!(!live["app.maybe_dropped"].creation_uncertain);
+    assert_eq!(live["app.maybe_dropped"].columns[0].name, "id");
+    assert!(!live.contains_key("public.first_peer"));
+    assert!(!live["public.role_peer"].columns[1].generated);
+    assert!(live.unresolved_adds.iter().any(|add| add.bare == "role_peer" && add.generated));
+    for name in ["public.mixed_peer", "app.single_peer"] {
+        let column = live[name].columns.iter().find(|col| col.name == "g").unwrap();
+        assert!(!column.generated, "{name}");
+    }
+}
+
+#[test]
+fn generated_column_bare_mutations_preserve_qualified_namesakes() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/bare.sql"
+    )));
+    let live = live_tables(&[&file], &LiveTables::default());
+    assert!(!live["single_match"].columns[1].generated);
+    assert!(live["audit.single_match"].columns[1].generated);
+    assert!(!live["items"].columns[1].generated);
+    assert!(live["items"].columns[2].generated);
+    assert!(!live["app.items"].columns[1].generated);
+    assert!(live["audit.items"].columns[1].generated);
+    assert!(!live.contains_key("retired"));
+    assert!(live.contains_key("app.retired") && live.contains_key("audit.retired"));
+    assert_eq!(live.unresolved_adds.len(), 1);
+    let pending = &live.unresolved_adds[0];
+    assert_eq!((pending.bare.as_str(), pending.column.as_str()), ("ordered_peer", "g"));
+    assert!(pending.generated && pending.retired_schemas.is_empty());
+    assert!(live["ordered_peer"].columns[1].generated);
+    let catalog = super::super::catalog_from_tables(&live, &[]);
+    assert!(catalog.get("single_match").is_none());
+    assert!(catalog.get("audit.single_match").unwrap().generated.contains("g"));
+}
+
+#[test]
+fn generated_column_replacements_keep_qualified_survivor_definitions() {
+    let file = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres-generated-replay/replacements.sql"
+    )));
+    let live = live_tables(&[&file], &LiveTables::default());
+    assert_eq!(live["guard_target"].columns.len(), 2);
+    assert_eq!(live["guard_target"].columns[1].name, "definite");
+    assert!(live["guard_target"].columns[1].generated);
+    assert!(live.unresolved_adds.iter().any(|add| add.bare == "guard_target" && add.generated));
+    assert!(!live["replaced_items"].columns[1].generated);
+    for schema in ["app", "audit"] {
+        assert!(live[&format!("{schema}.replaced_items")].columns[1].generated);
+        let survivor = &live[&format!("{schema}.survivors")];
+        assert!(survivor.possibly_dropped);
+        assert!(!survivor.creation_uncertain);
+        assert_eq!(survivor.columns[0].name, "id");
+    }
 }

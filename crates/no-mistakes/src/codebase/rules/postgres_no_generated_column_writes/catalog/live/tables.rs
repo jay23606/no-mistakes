@@ -1,5 +1,5 @@
 use super::LiveTable;
-use crate::codebase::postgres::idents::{relation_suffix_key, resolve_live_relation_key};
+use crate::codebase::postgres::idents::relation_suffix_key;
 use crate::codebase::postgres::{SqlSchemaFileFacts, SqlTableSchemaEvent};
 use no_mistakes_postgres_sql::types::SqlCreationNamespace;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +32,7 @@ pub(crate) struct UnresolvedAdd {
     pub(crate) retired_schemas: BTreeSet<String>,
     pub(crate) column: String,
     pub(crate) generated: bool,
+    pub(crate) replayed_bare: bool,
 }
 
 #[derive(Clone, Default)]
@@ -44,6 +45,16 @@ pub(crate) struct LiveTables<'a> {
 }
 
 impl LiveTables<'_> {
+    // Keep named and positional writes on the relation used for ambient DDL.
+    pub(crate) fn preferred_by_bare(&self, key: &str) -> bool {
+        let bare = relation_suffix_key(key);
+        if self.get(bare).is_some_and(|table| table.identity.ambient()) {
+            return key == bare;
+        }
+        self.get(key)
+            .is_some_and(|table| table.identity.visible_by_bare)
+    }
+
     pub(super) fn view_occupies(&self, target: &str, bare: &str) -> bool {
         target != bare && self.occupied_views.contains(target)
     }
@@ -60,11 +71,34 @@ impl LiveTables<'_> {
         }
     }
 
-    pub(super) fn record_unresolved_mutation(
+    pub(super) fn column_target<'a>(
+        &mut self,
+        scope: Option<&SqlCreationNamespace>,
+        key: &'a str,
+        add: Option<(&str, bool)>,
+        guarded: bool,
+    ) -> Option<std::borrow::Cow<'a, str>> {
+        let target =
+            super::replay::mutation_key(&self.relations, scope, self.namespace.as_deref(), key);
+        if target.is_some() || relation_suffix_key(key) != key {
+            return target;
+        }
+        // A column guard may skip the ADD on another candidate. Otherwise
+        // the same ambient lookup observes its own ALTER, but a qualified
+        // write still needs the unresolved mutation evidence.
+        let replayed_bare = !guarded
+            && matches!(scope, None | Some(SqlCreationNamespace::Ambient))
+            && self.contains_key(key);
+        self.record_unresolved_mutation(scope, key, add, replayed_bare);
+        replayed_bare.then_some(std::borrow::Cow::Borrowed(key))
+    }
+
+    fn record_unresolved_mutation(
         &mut self,
         scope: Option<&SqlCreationNamespace>,
         bare: &str,
         add: Option<(&str, bool)>,
+        replayed_bare: bool,
     ) {
         let schemas = match scope {
             Some(SqlCreationNamespace::Ordered(schemas)) => Some(schemas.clone()),
@@ -91,7 +125,26 @@ impl LiveTables<'_> {
                 retired_schemas: BTreeSet::new(),
                 column: column.to_owned(),
                 generated,
+                replayed_bare,
             });
+        }
+    }
+
+    pub(super) fn unresolved_drop(&mut self, key: &str, scope: Option<&SqlCreationNamespace>) {
+        if relation_suffix_key(key) != key {
+            self.retire_unresolved_add(key, None);
+            return;
+        }
+        if matches!(scope, Some(SqlCreationNamespace::Ordered(_))) {
+            // An ordered lookup already checked every candidate.
+            return;
+        }
+        for (name, table) in &mut self.relations {
+            if !name.starts_with("pg_temp.") && relation_suffix_key(name) == key {
+                // A qualified write can only succeed on a surviving table.
+                // Keep its definition until a guarded CREATE can replace it.
+                table.possibly_dropped = true;
+            }
         }
     }
 
@@ -125,46 +178,5 @@ impl<'a> std::ops::Deref for LiveTables<'a> {
 impl std::ops::DerefMut for LiveTables<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.relations
-    }
-}
-
-pub(super) fn existing_key(
-    tables: &LiveTables<'_>,
-    key: &str,
-    unqualified: &str,
-) -> Option<String> {
-    let keys: Vec<_> = tables.keys().map(String::as_str).collect();
-    if key == relation_suffix_key(key) && !tables.contains_key(&format!("pg_temp.{key}")) {
-        let mut visible = tables.iter().filter(|(existing, table)| {
-            table.visible_by_bare && relation_suffix_key(existing) == key
-        });
-        if let Some((existing, _)) = visible.next() {
-            if visible.next().is_none() {
-                return Some(existing.clone());
-            }
-        }
-    }
-    resolve_live_relation_key(
-        &keys,
-        |base| tables.get(base).is_some_and(|table| table.can_qualify),
-        key,
-        unqualified,
-    )
-}
-
-pub(super) fn alter_key(
-    tables: &mut LiveTables<'_>,
-    key: &str,
-    unqualified: &str,
-) -> Option<String> {
-    let resolved = existing_key(tables, key, unqualified)?;
-    if key != relation_suffix_key(key) && resolved == relation_suffix_key(key) {
-        let mut table = tables.remove(&resolved)?;
-        table.can_qualify = false;
-        table.visible_by_bare |= key == format!("public.{resolved}");
-        tables.insert(key.to_owned(), table);
-        Some(key.to_owned())
-    } else {
-        Some(resolved)
     }
 }
