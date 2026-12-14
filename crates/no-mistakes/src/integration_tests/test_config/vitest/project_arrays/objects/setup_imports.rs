@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 mod commonjs;
 mod static_expression;
 
-use static_expression::{exported_setup_expression, is_static_setup_expression};
+pub(super) use static_expression::exported_setup_expression;
+use static_expression::is_static_setup_expression;
 
 /// Resolve literal setup values exported by an imported helper module. This
 /// mirrors imported project parsing while keeping arbitrary code dynamic.
@@ -73,6 +74,10 @@ fn imported_setup_dependencies_inner(
                         seen: parent.seen,
                         local_seen: &mut local_seen,
                         object_seen: &mut object_seen,
+                        reassigned:
+                            crate::integration_tests::test_config::shared::reassigned_program_names(
+                                program,
+                            ),
                     };
                     exported_setup_dependencies(
                         program,

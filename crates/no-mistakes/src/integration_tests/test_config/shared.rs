@@ -2,10 +2,15 @@ use crate::codebase::ts_source::unwrap_ts_wrappers;
 use oxc_ast::ast::{BindingPattern, Declaration, Expression, FunctionBody, Program, Statement};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bindings;
 mod objects;
 
+pub(in crate::integration_tests) use bindings::{
+    declared_body_binding_names, reassigned_program_names,
+};
+
 pub(in crate::integration_tests) use super::shared_literals::{
-    inferred_string_or_array, optional_string, property_key_name, required_string,
+    optional_string, property_key_name, required_string,
 };
 pub(in crate::integration_tests) use objects::{
     default_export_object, expression_config_object, property_expression_deep,
