@@ -110,7 +110,7 @@ pub(crate) fn advisory_digest(
     facts: &CheckFactMap,
     verdict: &SqlObligationVerdict,
 ) -> Option<String> {
-    let path = root.join(&verdict.file);
+    let path = facts.resolve_verdict_path(root, verdict);
     let embedded = facts.embedded_sql(&path, &verdict.profile).ok();
     let call = embedded.and_then(|file| {
         let index = file
@@ -173,3 +173,6 @@ pub(crate) fn call_digest(
 #[cfg(all(test, any(nm_shard_all, nm_shard_0)))]
 #[path = "advisory_tests.rs"]
 mod tests;
+#[cfg(all(test, any(nm_shard_all, nm_shard_0)))]
+#[path = "advisory/tests.rs"]
+mod verdict_paths_tests;
