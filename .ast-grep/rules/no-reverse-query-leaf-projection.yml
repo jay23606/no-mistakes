@@ -21,7 +21,9 @@ rule:
 files:
   - "crates/no-mistakes/src/codebase/queries/**"
 ignores:
-  - "crates/no-mistakes/src/codebase/queries/reverse/build.rs"
+  # The reverse implementation is covered by no-reverse-query-projection-owner,
+  # which permits only the projection owner's functions instead of the whole file.
+  - "crates/no-mistakes/src/codebase/queries/reverse/**"
   - "crates/no-mistakes/src/codebase/queries/**/tests/**"
   - "crates/no-mistakes/src/codebase/queries/**/*_tests.rs"
   - "crates/no-mistakes/src/codebase/queries/**/tests.rs"
