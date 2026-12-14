@@ -1,10 +1,12 @@
+mod columns;
 use super::{CompiledOptions, SourceStore, RULE_ID};
 use crate::codebase::check_facts::CheckFactMap;
 use crate::codebase::postgres::statements::{SqlFactSite, SqlJsonWriteFact};
-use crate::codebase::postgres::{AllowList, CatalogTable, SchemaCatalog, SqlWriteColumns};
+use crate::codebase::postgres::{AllowList, SchemaCatalog};
 use crate::codebase::rules::{PostgresFindings, VariantFindingDedup};
 use crate::codebase::ts_source::relative_slash_path;
 use anyhow::Result;
+use columns::{positional_column, runtime_column, writes_column};
 use no_mistakes_rule_kernel::finding::RuleFinding;
 use std::path::{Path, PathBuf};
 
@@ -56,14 +58,32 @@ pub(super) fn scan(
                 Some(columns.iter().map(move |column| (table, column.as_str())))
             })
             .flatten();
-        allow.bind_column_candidates(catalog_columns.chain(written_columns))
+        // A positional write has no column_keys. Include its declared target in
+        // ambiguity checks under the generated table name, never the template.
+        let runtime_columns = selected
+            .iter()
+            .flat_map(|(_, _, statements)| statements.iter())
+            .flat_map(|statement| &statement.json_writes)
+            .filter_map(|write| {
+                runtime_column(catalog?, write).map(|name| (write.table.as_str(), name))
+            });
+        allow.bind_column_candidates(
+            catalog_columns
+                .chain(written_columns)
+                .chain(runtime_columns),
+        )
     } else {
         allow
     };
     let allowed = |table: &str, column: &str| allows(&allow, table, column);
     let mut findings = PostgresFindings::default();
     if let Some(catalog) = catalog {
-        findings.extend(super::fingerprint::scan(opts, catalog, facts.catalog_report_path(&opts.schema_catalog_path), &allowed));
+        findings.extend(super::fingerprint::scan(
+            opts,
+            catalog,
+            facts.catalog_report_path(&opts.schema_catalog_path),
+            &allowed,
+        ));
     }
     // Literal JSON documents give every key the same SQL token origin. Keep
     // separate key identities while still deduplicating repeated branch variants.
@@ -104,11 +124,9 @@ fn json_finding(
     let table = catalog.and_then(|catalog| catalog.relation(&write.table));
     let table_name = table.map_or(write.table.as_str(), |table| table.name.as_str());
     let column = write.column.as_deref().or_else(|| {
-        table.and_then(|table| {
-            write
-                .column_index
-                .and_then(|index| positional_column(table, index))
-        })
+        let index = write.column_index?;
+        // A template supplies ordinals but cannot prove a foreign key on this table.
+        positional_column(&table?.columns, index)
     });
     let mapped = opts.key_column_map.get(&write.key);
     if mapped.is_some()
@@ -129,7 +147,9 @@ fn json_finding(
     }) {
         return None;
     }
-    if allows(table_name, column.unwrap_or_default()) {
+    // Keep the diagnostic target and message stable for existing advisory baselines.
+    let allowed_column = column.or_else(|| runtime_column(catalog?, write));
+    if allows(table_name, allowed_column.unwrap_or_default()) {
         return None;
     }
     let mapped = mapped.map_or("a mapped column", String::as_str);
@@ -157,24 +177,4 @@ fn json_finding(
         import: None,
         target: Some(target), uncovered_lines: Vec::new()
     })
-}
-
-fn positional_column(table: &CatalogTable, index: usize) -> Option<&str> {
-    table
-        .columns
-        .iter()
-        .find(|column| column.ordinal_position as usize == index + 1)
-        .map(|column| column.name.as_str())
-}
-
-fn writes_column(write: &SqlJsonWriteFact, table: &CatalogTable, mapped: &str) -> bool {
-    match &write.written_columns {
-        SqlWriteColumns::Named(columns) => columns.iter().any(|column| column == mapped),
-        SqlWriteColumns::Positional(Some(width)) => table.columns.iter().any(|column| {
-            column.name == mapped
-                && column.ordinal_position > 0
-                && column.ordinal_position as usize <= *width
-        }),
-        _ => false,
-    }
 }

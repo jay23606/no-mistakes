@@ -1299,6 +1299,9 @@ remain relative to the repository root.
 `resolveConfig({ view: "declared" })` returns
 `postgresCatalog.runtimeTables` as `PostgresRuntimeTableDeclaration[]` when
 configured. `check()` reads the same declarations from its selected config.
+For positional JSON inserts, `postgres-json-relation-ids` checks column allowances
+using template ordinals. Unsuppressed runtime writes retain their table target
+so previously accepted advisory baselines still match.
 The explicit-columns rule uses the template's column count, and the transformed
 UUID predicates rule uses its column types. Missing runtime index evidence
 can produce an `unobserved-runtime-index-inventory` advisory or a strict
