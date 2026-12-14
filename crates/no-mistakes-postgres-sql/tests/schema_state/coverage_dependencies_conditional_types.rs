@@ -72,3 +72,55 @@ fn unknown_path_routine_drop_matches_only_the_explicit_builtin_overload() {
         .collect::<Vec<_>>();
     assert_eq!(overloads, [("public.text", true), ("text", false)]);
 }
+
+#[test]
+fn conditional_enum_cascade_marks_predicate_only_and_dependent_views_uncertain() {
+    let state = replay("enum_conditional_predicate_view_cascade.sql");
+    for name in ["filtered_counts", "filtered_summary", "ordered_enum_view"] {
+        let view = state
+            .relation("public", name)
+            .expect("view should stay present as uncertain")
+            .view
+            .as_ref()
+            .unwrap();
+        assert!(!view.has_proven_presence(), "{name}");
+    }
+    for name in [
+        "unrelated_view",
+        "unrelated_ordered_view",
+        "unrelated_ordinal_only_view",
+    ] {
+        let unrelated = state
+            .relation("public", name)
+            .unwrap()
+            .view
+            .as_ref()
+            .unwrap();
+        assert!(unrelated.has_proven_presence(), "{name}");
+    }
+}
+
+#[test]
+fn computed_cte_columns_allow_outer_count_star_output_and_withhold_direct_select() {
+    let state = replay("view_computed_cte_outputs.sql");
+    let counts = state.relation("public", "flagged_counts").unwrap();
+    assert!(counts.coverage.columns.is_proven());
+    assert_eq!(counts.columns.len(), 1);
+    assert_eq!(counts.columns[0].name, "active_count");
+    assert_eq!(counts.columns[0].data_type, "bigint");
+
+    let selected = state.relation("public", "selected_flag").unwrap();
+    assert!(!selected.coverage.columns.is_proven());
+}
+
+#[test]
+fn composite_order_by_withholds_direct_reads_and_avoids_false_cascade() {
+    let state = replay("view_order_composite_field_cascade.sql");
+    let view = state
+        .relation("public", "composite_ordered")
+        .expect("composite_ordered must survive unrelated DROP COLUMN status CASCADE")
+        .view
+        .as_ref()
+        .unwrap();
+    assert!(!view.has_proven_presence());
+}
