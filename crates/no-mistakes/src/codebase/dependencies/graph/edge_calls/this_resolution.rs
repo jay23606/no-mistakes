@@ -19,11 +19,17 @@ impl CallableFileIndex {
         if let Some(bound) = caller_id.and_then(|id| self.iteration_receivers.get(&id)) {
             let (scope, name) = bound.binding.as_ref()?;
             let class = scoped_name(&self.class_bindings, *scope, name)?;
+            if bound.instance && self.initialized_field(class, member) {
+                return None;
+            }
             return self.resolve_this_member_on_class(class, member, !bound.instance);
         }
         let (class, caller_is_static, method) = self.enclosing_this_class(caller, caller_id)?;
+        if receiver == "this" && !caller_is_static && self.initialized_field(class, member) {
+            return None;
+        }
         let start = if receiver == "super" {
-            self.unique_class_binding_named(class.local_base.as_deref()?)?
+            self.local_base_class(class)?
         } else if !caller_is_static {
             self.inherited_receiver(class, method, member).unwrap_or(class)
         } else {
@@ -102,18 +108,9 @@ impl CallableFileIndex {
         found
     }
 
-    fn unique_class_binding_named(&self, name: &str) -> Option<&ClassBindingTarget> {
-        let mut found: Option<&ClassBindingTarget> = None;
-        for bindings in self.class_bindings.values() {
-            let Some(target) = bindings.get(name) else {
-                continue;
-            };
-            if found.is_some_and(|existing| existing.class_id != target.class_id) {
-                return None;
-            }
-            found = Some(target);
-        }
-        found
+    fn local_base_class(&self, class: &ClassBindingTarget) -> Option<&ClassBindingTarget> {
+        let (scope, name) = class.local_base.as_ref()?;
+        scoped_name(&self.class_bindings, *scope, name)
     }
 
     fn resolve_this_member_on_class<'a>(
@@ -130,8 +127,7 @@ impl CallableFileIndex {
             if let Some(resolved) = self.this_member_on_own_class(class, member, caller_is_static) {
                 return resolved;
             }
-            let base = class.local_base.as_deref()?;
-            class = self.unique_class_binding_named(base)?;
+            class = self.local_base_class(class)?;
         }
     }
 
@@ -149,6 +145,12 @@ impl CallableFileIndex {
                 || class.static_setter_ids.contains_key(member)
                 || self.instance_member_id(class, member).is_some())
                 .then_some(None);
+        }
+        // Keep the read edge even when the subsequent invocation is unknown.
+        // A setter alone still shadows the inherited property.
+        if self.has_instance_accessor(class, member) {
+            return Some(self.instance_getter_id(class, member)
+                .map(|id| self.this_member_callee(class, member, id)));
         }
         if let Some(id) = self.instance_member_id(class, member) {
             return Some(Some(self.this_member_callee(class, member, id)));
@@ -175,13 +177,9 @@ impl CallableFileIndex {
     ) -> Option<crate::codebase::dependencies::extract::CallableId> {
         let display = format!("{}/{}", class.scope, member);
         let ids = self.scope_ids_by_display.get(&display)?;
-        let static_id = class.static_member_ids.get(member);
         let mut found = None;
         for id in ids {
-            if static_id == Some(id)
-                || class.static_getter_ids.get(member) == Some(id)
-                || class.static_setter_ids.get(member) == Some(id)
-            {
+            if self.instance_members.get(id) != Some(&(class.class_id, InvocationKind::Call)) {
                 continue;
             }
             if found.is_some() {

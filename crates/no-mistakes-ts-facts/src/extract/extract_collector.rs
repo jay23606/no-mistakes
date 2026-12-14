@@ -42,8 +42,7 @@ struct ImportCollector {
     /// Synthetic ownership of a default value evaluated by the module itself.
     module_evaluation_owner: Option<CallableId>,
     sloppy_script: bool,
-    /// The Annex B for-in initializer runs before the first iteration. Its
-    /// binding target still runs only when the right-hand side has a key.
+    /// Annex B initializes before iteration but binds only when a key exists.
     annex_b_for_in_initializer: Option<(oxc_span::Span, bool, bool, usize)>,
     function_calls: Vec<FunctionCall>,
     collect_call_eligibility: bool,
@@ -113,8 +112,7 @@ struct ImportCollector {
     /// source aggregate's members have been collected.
     aggregate_alias_candidates: Vec<AggregateAliasCandidate>,
     /// `const inner = later` candidates whose target is not yet proven callable
-    /// during the walk. Materialized after bindings exist so a nested closure
-    /// can alias a later direct function/arrow in the enclosing scope.
+    /// during the walk. Materialized after enclosing bindings exist.
     deferred_simple_aliases: Vec<AggregateAliasCandidate>,
     callable_binding_declared_at: Vec<FxHashMap<String, u32>>,
     lexical_binding_names: Vec<FxHashSet<String>>,
@@ -125,7 +123,10 @@ struct ImportCollector {
     class_local_bases: FxHashMap<CallableId, String>,
     abstract_classes: Vec<CallableId>,
     receiver_dispatch: ReceiverDispatch,
-    /// Declaration lines of classes with a base.
+    private_instance_methods: Vec<CallableId>,
+    instance_members: Vec<(CallableId, (CallableId, InvocationKind))>,
+    initialized_fields: Vec<(CallableId, String)>,
+    private_constructor_classes: Vec<CallableId>,
     class_declaration_lines: Vec<(CallableId, u32)>,
     erased_references: Vec<usize>,
     namespace: NamespaceState,

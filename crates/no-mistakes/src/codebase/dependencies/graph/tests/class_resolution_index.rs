@@ -111,6 +111,9 @@ fn alias_resolution_walks_parent_scopes_and_stops_on_cycles() {
         binding_declared_at: fx_map(),
         invocation_offsets: fx_map(),
         class_bindings: fx_map(),
+        instance_members: Default::default(),
+        initialized_fields: Default::default(),
+        private_instance_methods: Default::default(),
         super_delegations: fx_map(),
         iteration_receivers: fx_map(),
         lexical_scope_parents: [(0, None), (1, Some(0))].into_iter().collect(),
@@ -189,6 +192,9 @@ fn non_dotted_alias_resolution_exhausts_parents_and_stops_on_cycles() {
         binding_declared_at: fx_map(),
         invocation_offsets: fx_map(),
         class_bindings: fx_map(),
+        instance_members: Default::default(),
+        initialized_fields: Default::default(),
+        private_instance_methods: Default::default(),
         super_delegations: fx_map(),
         iteration_receivers: fx_map(),
         lexical_scope_parents: [(0, None), (1, Some(0))].into_iter().collect(),
@@ -290,7 +296,7 @@ fn this_member_resolution_stops_on_duplicate_class_ids_and_instance_ids() {
                     InvocationKind::Call,
                 )
                 .is_none()
-            || index.unique_class_binding_named("Twin").is_none(),
+            || index.unique_class_binding("Twin").is_none(),
         "duplicate Twin bindings and duplicate instance ids must stay defined"
     );
 }
@@ -367,6 +373,9 @@ fn local_callable_id_walks_parents_and_rejects_dotted_bindings() {
         binding_declared_at: fx_map(),
         invocation_offsets: fx_map(),
         class_bindings: fx_map(),
+        instance_members: Default::default(),
+        initialized_fields: Default::default(),
+        private_instance_methods: Default::default(),
         super_delegations: fx_map(),
         iteration_receivers: fx_map(),
         lexical_scope_parents: [(0, None), (1, Some(0))].into_iter().collect(),

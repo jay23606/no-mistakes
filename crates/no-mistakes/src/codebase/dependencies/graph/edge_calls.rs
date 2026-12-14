@@ -1,13 +1,10 @@
 use crate::codebase::dependencies::extract::{InvocationKind, IterationReceiver};
-/// This resolves same-file bindings, direct named and namespace imports, and
-/// explicit or unambiguous-star re-export chains. Dynamic calls and computed
-/// members deliberately remain absent: connecting those by terminal name would
-/// make call traversal unsound.
+/// Resolve same-file bindings, imports and unambiguous re-exports.
+/// Dynamic calls cannot be connected by terminal name alone.
 /// Aliases and callable bindings are indexed once per file by lexical
 /// `(binding scope, local name)`. `resolve_alias` is the cycle-safe resolver
 /// shared with import reachability for plain, dotted, class, import, and
 /// deferred aliases. It honors `declared_at` (TDZ) and `invalidated_at`.
-/// Class-member maps are built separately by `index_class_members_by_id`.
 #[derive(Clone)]
 struct CallableFileIndex {
     values: FlowFileIndex,
@@ -22,11 +19,13 @@ struct CallableFileIndex {
     aliases: ScopedNameMap<IndexedAlias>,
     binding_declared_at: ScopedNameMap<u32>,
     invocation_offsets: FxHashMap<crate::codebase::dependencies::extract::CallableId, Vec<u32>>,
-    /// Class bindings resolve to their internal class scope and exact parser
-    /// identity. A display scope can repeat in sibling blocks.
+    /// Class identity disambiguates repeated display scopes in sibling blocks.
     class_bindings: ScopedNameMap<ClassBindingTarget>,
     iteration_receivers: FxHashMap<CallableId, IterationReceiver>,
-    super_delegations: FxHashMap<CallableId, FxHashSet<String>>,
+    instance_members: FxHashMap<CallableId, (CallableId, InvocationKind)>,
+    initialized_fields: FxHashMap<CallableId, FxHashSet<String>>,
+    private_instance_methods: FxHashSet<CallableId>,
+    super_delegations: SuperDelegations,
     lexical_scope_parents: FxHashMap<usize, Option<usize>>,
     scope_ids_by_display: FxHashMap<String, Vec<CallableId>>,
     stars: Vec<String>,
@@ -41,7 +40,7 @@ struct ClassBindingTarget {
     static_setter_ids: FxHashMap<String, crate::codebase::dependencies::extract::CallableId>,
     /// A simple local `extends Base` relationship. Imported, computed, and
     /// expression bases intentionally stay unresolved here.
-    local_base: Option<String>,
+    local_base: Option<(usize, String)>,
     receiver: Option<Box<ConstructedReceivers>>,
 }
 
@@ -50,14 +49,12 @@ struct ResolvedLocalCallee {
     callee: String,
     callable_id: Option<crate::codebase::dependencies::extract::CallableId>,
 }
-
 include!("edge_calls/index_build.rs");
 #[path = "edge_calls/value_flow.rs"]
 mod value_flow;
 use value_flow::{refine_value_calls, FlowFileIndex};
 include!("edge_calls/scoped_names.rs");
 include!("edge_calls/namespace_table.rs");
-
 impl CallableFileIndex {
     fn from_facts(file: &crate::codebase::ts_source::facts::TsFileFacts) -> Self {
         let class_scopes: FxHashSet<String> = file.class_scopes.iter().cloned().collect();
@@ -76,11 +73,16 @@ impl CallableFileIndex {
                 .iter()
                 .map(|(scope, binding, id)| ((*scope, binding.clone()), *id)),
         );
-        let receivers = constructed_receivers(file, &callable_bindings);
-        let invocation_offsets = invocation_offsets_from_bindings(&callable_bindings, &file.function_calls);
+        let aliases = index_callable_aliases(&file.callable_aliases);
+        let receivers = constructed_receivers(file, &callable_bindings, &class_scope_by_id, &aliases);
+        let invocation_offsets =
+            invocation_offsets_from_bindings(&callable_bindings, &file.function_calls);
         let (imported, type_imported) = index_import_bindings(file);
         let mut index = Self {
             iteration_receivers: file.receiver_dispatch.callbacks.clone(),
+            instance_members: file.instance_members.iter().copied().collect(),
+            initialized_fields: index_initialized_fields(file),
+            private_instance_methods: file.private_instance_methods.iter().copied().collect(),
             super_delegations: fx_map(),
             values: FlowFileIndex::new(
                 &file.value_flow,
@@ -95,7 +97,7 @@ impl CallableFileIndex {
             imported,
             type_imported,
             exported: index_export_bindings(file),
-            aliases: index_callable_aliases(&file.callable_aliases),
+            aliases,
             binding_declared_at: index_binding_declared_at(&file.callable_binding_declared_at),
             invocation_offsets,
             class_bindings: index_scoped_names(file.callable_bindings.iter().filter_map(
@@ -172,7 +174,6 @@ enum ExportedCallableResolution {
 }
 
 include!("edge_calls/resolution_indexes.rs");
-
 include!("edge_calls/call_site_resolution.rs");
 include!("edge_calls/collection.rs");
 include!("edge_calls/class_declarations.rs");

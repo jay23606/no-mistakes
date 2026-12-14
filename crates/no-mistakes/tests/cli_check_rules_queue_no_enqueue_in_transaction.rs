@@ -452,3 +452,49 @@ fn queue_no_enqueue_in_transaction_scoped_handles_json_matches_snapshot() {
 
 #[path = "queue_transaction_escape_assertions.rs"]
 mod escape_assertions;
+
+#[test]
+fn queue_no_enqueue_in_transaction_open_receivers_check_json_snapshot() {
+    let root = rules_path(RULE, "fixture", "open-receivers");
+    let reports = assert_saved_fixture_report(
+        "queue_no_enqueue_in_transaction_open_receivers",
+        &[
+            ("open", root.clone(), root.join(".no-mistakes.yml")),
+            ("forbidden", root.clone(), root.join("forbidden.yml")),
+        ],
+        &[],
+        &[],
+    );
+    let calls = reports["forbidden"]["report"]["rules"].as_array().unwrap();
+    // Computed calls and ECMAScript #names already lack a resolved target.
+    // Only protected and public methods can gain an unknown alternative.
+    let mut dispatch: Vec<_> = calls
+        .iter()
+        .filter(|call| call["import"] == "this.helper")
+        .map(|call| call["line"].as_u64().unwrap())
+        .collect();
+    dispatch.sort_unstable();
+    assert_eq!(dispatch, [8, 35]);
+    let findings = reports["open"]["report"]["rules"].as_array().unwrap();
+    assert_eq!(findings.len(), 4);
+    for line in [6, 26] {
+        for import in ["this.items", "<unknown>.push"] {
+            assert!(findings.iter().any(|finding| {
+                finding["line"] == line
+                    && finding["target"] == "unanalyzable"
+                    && finding["import"] == import
+            }));
+        }
+    }
+}
+
+#[test]
+fn queue_no_enqueue_in_transaction_concrete_receivers_check_json_snapshot() {
+    let root = rules_path(RULE, "fixture", "concrete-receivers");
+    assert_saved_fixture_report(
+        "queue_no_enqueue_in_transaction_concrete_receivers",
+        &[("concrete", root.clone(), root.join(".no-mistakes.yml"))],
+        &[],
+        &[],
+    );
+}

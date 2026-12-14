@@ -61,6 +61,9 @@ fn callable_alias_resolution_uses_the_callee_binding_scope() {
         binding_declared_at: fx_map(),
         invocation_offsets: fx_map(),
         class_bindings: fx_map(),
+        instance_members: Default::default(),
+        initialized_fields: Default::default(),
+        private_instance_methods: Default::default(),
         super_delegations: fx_map(),
         iteration_receivers: fx_map(),
         lexical_scope_parents: [(0, None), (1, Some(0))].into_iter().collect(),
@@ -306,9 +309,12 @@ fn callable_alias_resolution_is_indexed_once_per_file() {
         helpers.contains("fn index_callable_aliases("),
         "aliases must be grouped once by lexical binding identity",
     );
-    assert!(
-        source.contains("aliases: index_callable_aliases(&file.callable_aliases)"),
-        "from_facts must assemble the alias map in one pass",
+    assert_eq!(
+        source
+            .matches("index_callable_aliases(&file.callable_aliases)")
+            .count(),
+        1,
+        "from_facts must build the alias index once for receiver and call resolution",
     );
     assert!(
         reachability.contains("CallableFileIndex::from_facts(facts)"),

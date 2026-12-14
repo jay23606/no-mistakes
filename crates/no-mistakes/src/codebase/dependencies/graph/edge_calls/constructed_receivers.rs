@@ -2,6 +2,8 @@
 struct ConstructedReceivers {
     bindings: Vec<(usize, String)>,
     exclusive: bool,
+    exported: bool,
+    open_children: Vec<String>,
 }
 
 // An extends transition is synthetic and cannot itself prove instantiation.
@@ -9,20 +11,20 @@ struct ConstructedReceivers {
 fn constructed_receivers(
     file: &TsFileFacts,
     bindings: &ScopedNameMap<CallableId>,
+    classes: &FxHashMap<CallableId, String>,
+    aliases: &ScopedNameMap<IndexedAlias>,
 ) -> FxHashMap<CallableId, ConstructedReceivers> {
-    if file.abstract_classes.is_empty() {
+    if classes.is_empty() {
         return fx_map();
     }
     let mut children: FxHashMap<_, Vec<_>> = fx_map();
+    let mut parents = fx_map();
     let mut constructed = fx_map();
-    // Exports name module bindings, including aliases never used with new.
-    let open: FxHashSet<_> = file
-        .exported_bindings
-        .iter()
-        .filter(|binding| binding.specifier.is_none())
-        .filter_map(|binding| scoped_name(bindings, 0, &binding.local).copied())
-        .chain(file.namespaces.members.iter().filter(|m| m.exported).map(|m| m.id))
-        .collect();
+    let exported = exported_receiver_classes(file, bindings, classes, aliases);
+    let mut open = exported.clone();
+    if open.is_empty() && file.abstract_classes.is_empty() {
+        return fx_map();
+    }
     for call in &file.function_calls {
         if call.invocation != InvocationKind::Construct {
             continue;
@@ -34,9 +36,28 @@ fn constructed_receivers(
             continue;
         };
         if let Some((child, _)) = class_base_owner(call) {
+            parents.insert(child, id);
             children.entry(id).or_default().push(child);
         } else if !call.is_callback {
             constructed.insert(id, (scope, call.callee.as_str()));
+        }
+    }
+    // Exporting a descendant also exposes inherited methods on its bases.
+    // A private subclass or a runtime reference alone proves no such escape.
+    let mut pending: Vec<_> = open.iter().copied().collect();
+    while let Some(child) = pending.pop() {
+        if let Some(parent) = parents.get(&child).copied().filter(|id| open.insert(*id)) {
+            pending.push(parent);
+        }
+    }
+    // A named class expression can have a display name different from its
+    // module binding (notably a parenthesized default export).
+    let mut open_children: FxHashMap<_, Vec<_>> = fx_map();
+    for (scope, name, id) in &file.callable_bindings {
+        if *scope == 0 && open.contains(id) {
+            if let Some(&parent) = parents.get(id) {
+                open_children.entry(parent).or_default().push(name.clone());
+            }
         }
     }
     // A named extends clause records the heritage reference on the child
@@ -55,23 +76,27 @@ fn constructed_receivers(
             *references.entry(*id).or_insert(0usize) += 1;
         }
     }
-    file.abstract_classes
-        .iter()
+    // Concrete bases can be instantiated directly. Only abstract bases
+    // can be narrowed to an exclusive child.
+    let abstract_bases: FxHashSet<_> = file.abstract_classes.iter().copied().collect();
+    abstract_bases.union(&open)
         .filter_map(|base| {
-            let direct = children.get(base)?;
-            let exclusive = matches!(direct.as_slice(), [child]
-            if references.get(base) == Some(&2)
-                && !open.contains(base) && !open.contains(child) && !children.contains_key(child));
+            let direct = children.get(base).map_or(&[][..], Vec::as_slice);
+            let has_unknown = open.contains(base);
+            let exclusive = matches!(direct, [child]
+                if !has_unknown && references.get(base) == Some(&2) && !children.contains_key(child));
             let bindings = direct
                 .iter()
                 .filter_map(|id| constructed.get(id))
                 .map(|&(scope, name)| (scope, name.to_owned()))
                 .collect::<Vec<_>>();
-            (!bindings.is_empty()).then_some((
+            (has_unknown || !bindings.is_empty()).then_some((
                 *base,
                 ConstructedReceivers {
                     bindings,
                     exclusive,
+                    exported: exported.contains(base),
+                    open_children: open_children.remove(base).unwrap_or_default(),
                 },
             ))
         })
@@ -86,19 +111,15 @@ impl CallableFileIndex {
         member: &str,
     ) -> Option<&ClassBindingTarget> {
         let child = self.exclusive_child(owner)?;
-        if !self.can_enter_base_method(child, caller) {
+        if self.private_instance_method(owner, member)
+            || !self.can_enter_base_method(owner, child, caller)
+        {
             return None;
         }
+        if self.has_instance_accessor(child, member) {
+            return Some(child);
+        }
         self.instance_member_id(child, member).map(|_| child)
-    }
-
-    // Any instance method on the receiver can enter a base method via super.
-    // Use class identity so a sibling or a static method cannot lend evidence.
-    fn can_enter_base_method(&self, child: &ClassBindingTarget, caller: &str) -> bool {
-        // Constructors are chained through super(), not overridden methods.
-        caller == "constructor" || self.instance_member_id(child, caller).is_none()
-            || self.super_delegations.get(&child.class_id)
-                .is_some_and(|methods| methods.contains(caller))
     }
 
     // An open hierarchy keeps its lexical edge as well as known constructed
@@ -126,15 +147,25 @@ impl CallableFileIndex {
         let Some(receivers) = owner.receiver.as_deref().filter(|r| !r.exclusive) else {
             return;
         };
+        if self.private_instance_method(owner, member) {
+            return;
+        }
         let mut known = Vec::new();
+        let mut has_unknown = self.open_receiver_enters(owner, caller);
         for (binding, name) in &receivers.bindings {
             let Some(child) = scoped_name(&self.class_bindings, *binding, name) else {
                 continue;
             };
-            if !self.can_enter_base_method(child, caller) {
+            if !self.can_enter_base_method(owner, child, caller) {
                 continue;
             }
-            let Some(id) = self.instance_member_id(child, member) else {
+            let target = if self.has_instance_accessor(child, member) {
+                has_unknown = true;
+                self.instance_getter_id(child, member)
+            } else {
+                self.instance_member_id(child, member)
+            };
+            let Some(id) = target else {
                 continue;
             };
             let scope = format!("{}/{}", child.scope, member);
@@ -148,7 +179,7 @@ impl CallableFileIndex {
                 node: Some(node),
             });
         }
-        if !known.is_empty() {
+        if has_unknown || !known.is_empty() {
             known.push(ResolvedCallCandidate {
                 target: KnownCallTarget::RepositoryFunction {
                     file: file.clone(),
@@ -157,10 +188,12 @@ impl CallableFileIndex {
                 node: site.target_node.take(),
             });
             site.target = ResolvedCallTarget::Alternatives(
-                ResolvedCallAlternatives::new(known, false).into(),
+                ResolvedCallAlternatives::new(known, has_unknown).into(),
             );
         }
     }
 }
 
 include!("receiver_entry.rs");
+include!("receiver_exports.rs");
+include!("receiver_getters.rs");

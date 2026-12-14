@@ -38,15 +38,35 @@ a project root.
 
 Instance calls in inherited methods follow the constructed subclass when a
 non-exported abstract class has a single non-exported direct subclass with
-no descendants and an explicit construction. In open hierarchies the graph
-keeps the lexical target alongside known direct overrides. A `super.method()`
-call starts lookup at the declaring class’s local base. A literal bracket
-call such as `super["read"]()` starts there too. Namespace exports keep
-the hierarchy open. An ordinary callback on a known array can receive a local
-class or constructed instance as its explicit `thisArg`. Arrows retain the
-enclosing receiver, including inside a static setter paired with a getter.
-Call edges use the array identity at method lookup, before the callback
-can mutate its source. This also applies when only `forbidden-calls` is active.
+no descendants and an explicit construction. Concrete classes retain their
+own implementation even when only one local child is constructed. Exporting
+a subclass can expose inherited calls on a non-exported base unless a private
+constructor prevents further subclassing. A subclass that replaces a method
+without delegating to it hides that path. A sibling that inherits the method
+or delegates through `super` keeps its own path open. Delegating methods and
+accessors remain entry points until a descendant replaces them. Anonymous default classes
+use their default export binding. In open hierarchies the graph
+keeps the lexical target alongside known direct overrides. When another
+subclass could supply an override, the call site also records an unknown
+target. TypeScript private methods keep their declared target because a
+subclass cannot override them. Public and protected methods can still dispatch
+to overrides, even when called from a private method.
+A `super.method()` call starts lookup at the declaring class’s local base.
+A getter and setter together still shadow one inherited property. When
+`super.job()` or `this.job()` calls a getter result, the graph records the
+getter read separately. The returned function remains unknown, and known
+method overrides on other receivers remain possible call targets.
+An initialized instance field shadows a prototype getter for `this`. A
+base constructor runs before derived fields are installed. A `super` read
+always starts at the base prototype.
+
+Literal bracket calls such as `super["read"]()` also start at the base.
+Namespace exports keep the hierarchy open. An ordinary callback on a known
+array can receive a local class or constructed instance as its explicit
+`thisArg`. Arrows retain the enclosing receiver, including inside a static
+setter paired with a getter. Call edges use the array identity at method
+lookup, before the callback can mutate its source. This also applies when
+only `forbidden-calls` is active.
 
 Class-base and constructor analysis can demand package declaration facts through
 the request-owned source store. These facts add canonical `Extends` targets,

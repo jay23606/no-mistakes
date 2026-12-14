@@ -20,10 +20,9 @@ pub(crate) fn collect_file_facts_from_program_with_semantic(
     let inert_module_body = plan.module_initialization
         && parse_error.is_none()
         && module_initialization::is_inert(program);
-    let queue_enabled = plan.queue_project;
     let needs_semantic = semantic.is_none();
     let (record_waits, build_queue_semantic) =
-        super::queue_semantic_demand(path, context, source, queue_enabled, needs_semantic);
+        super::queue_semantic_demand(path, context, source, plan.queue_project, needs_semantic);
     let (additional_semantic, mapper_bindings_needed) = mapper::prepare(
         program,
         plan.query_chunk_proofs,
@@ -101,8 +100,6 @@ pub(crate) fn collect_file_facts_from_program_with_semantic(
     } else {
         Vec::new()
     };
-    let call_sites = domain.call_sites;
-    let call_owners = domain.call_owners;
     let react_components = if plan.react {
         (super::super::react_analysis::hooks().extract_components)(path, source, program, context)
     } else {
@@ -149,8 +146,8 @@ pub(crate) fn collect_file_facts_from_program_with_semantic(
         unreachable_call_ranges: import_facts.unreachable_call_ranges,
         import_inactive_call_ranges: import_facts.import_inactive_call_ranges,
         unknown_calls: import_facts.unknown_calls,
-        call_sites,
-        call_owners,
+        call_sites: domain.call_sites,
+        call_owners: domain.call_owners,
         resource_calls: resources.calls,
         resource_diagnostics: resources.diagnostics,
         symbol_references: import_facts.symbol_references,
@@ -170,6 +167,10 @@ pub(crate) fn collect_file_facts_from_program_with_semantic(
         class_scopes: import_facts.class_scopes,
         abstract_classes: import_facts.abstract_classes,
         receiver_dispatch: import_facts.receiver_dispatch,
+        private_instance_methods: import_facts.private_instance_methods,
+        instance_members: import_facts.instance_members,
+        initialized_fields: import_facts.initialized_fields,
+        private_constructor_classes: import_facts.private_constructor_classes,
         class_declaration_lines: import_facts.class_declaration_lines,
         namespaces: import_facts.namespaces,
         has_unknown_top_level_call: import_facts.has_unknown_top_level_call,

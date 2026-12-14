@@ -40,12 +40,22 @@ fn walk_class_with_scoped_methods<'a>(
         }
         if let ClassElement::MethodDefinition(method) = element {
             let method_id = class_method_callable_id(class, method);
-            record_class_computed_key_symbol_reference(
-                collector,
-                class_name,
-                class_id,
-                &method.key,
-            );
+            if !method.r#static {
+                let kind = match method.kind {
+                    MethodDefinitionKind::Get => InvocationKind::Get,
+                    MethodDefinitionKind::Set => InvocationKind::Set,
+                    _ => InvocationKind::Call,
+                };
+                collector.instance_members.push((method_id, (class_id, kind)));
+            }
+            if !method.r#static && method.accessibility == Some(oxc_ast::ast::TSAccessibility::Private) {
+                if method.kind == MethodDefinitionKind::Constructor {
+                    collector.private_constructor_classes.push(class_id);
+                } else {
+                    collector.private_instance_methods.push(method_id);
+                }
+            }
+            record_class_computed_key_symbol_reference(collector, class_name, class_id, &method.key);
             if let Some(name) = class_method_membership_name(method) {
                 collector.record_aggregate_callable_member_id(class_id, &name, method_id);
                 if !method.r#static && matches!(method.kind, MethodDefinitionKind::Get | MethodDefinitionKind::Set) {

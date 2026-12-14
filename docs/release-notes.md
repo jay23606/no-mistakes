@@ -69,7 +69,10 @@ tool upgrade together.
   ratchet even if the test files have not changed.
 - [Queue calls in transactions](rules/queue-no-enqueue-in-transaction.md#when-an-override-can-return-a-queue)
   previously treated as local can now report `unanalyzable` when an override
-  may return a queue. The same receiver analysis exposes
+  may return a queue. This includes exported concrete and abstract bases and
+  exported subclasses even when all known implementations return arrays. For example,
+  `this.items().push("receipt")` in the linked example changed from clean
+  to `unanalyzable`. The same receiver analysis exposes
   [new per-item query paths](../plugins/no-mistakes/skills/no-mistakes/references/rules/query-reached-per-item.md#newly-reachable-calls).
 - [Named Playwright reports](cli/playwright.md) can now fail when a wrapper
   could rename another config to the selected name. An unresolved imported
