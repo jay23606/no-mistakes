@@ -272,3 +272,97 @@ fn atomic_generated_columns_cover_explicit_and_implicit_virtual_rewrites() {
     alter_lines.dedup();
     assert_eq!(alter_lines, [3, 4, 5, 6], "{facts:#?}");
 }
+
+#[test]
+fn conditional_temp_tables_only_shadow_the_named_relation() {
+    use crate::schema_state::{OpaqueTablePresence, SqlSchemaEventKind};
+
+    for name in [
+        "direct",
+        "temporary",
+        "local",
+        "global",
+        "else",
+        "elsif",
+        "qualified",
+        "case",
+        "as",
+        "execute",
+    ] {
+        let facts = extract_migration_facts(&temp_fixture(name));
+        assert!(
+            facts.unanalyzable_statements.is_empty(),
+            "{name}: {facts:?}"
+        );
+        assert!(
+            facts.schema_events.iter().any(|event| matches!(
+                &event.kind,
+                SqlSchemaEventKind::Opaque {
+                    table_presence: OpaqueTablePresence::TempTable(Some(table)), ..
+                } if table == "items" && event.line == 5
+            )),
+            "{name}: {:?}",
+            facts.schema_events
+        );
+    }
+}
+
+#[test]
+fn invalid_procedural_ddl_keeps_the_schema_gap() {
+    for name in [
+        "bare",
+        "malformed",
+        "unknown",
+        "reserved",
+        "typed-as",
+        "missing-type",
+    ] {
+        let facts = extract_migration_facts(&temp_fixture(name));
+        assert!(
+            facts
+                .unanalyzable_statements
+                .iter()
+                .any(|failure| failure.schema_unanalyzable && failure.line == 5),
+            "{name}: {facts:?}"
+        );
+    }
+}
+
+fn temp_fixture(name: &str) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    let path = no_mistakes_invocation::RepoPath::parse(&format!(
+        "test-cases/codebase-analysis/postgres-catalog-supplement/schema-gap-policy/direct-temp/{name}.sql"
+    )).unwrap();
+    std::fs::read_to_string(path.to_os_path(root)).unwrap()
+}
+
+#[test]
+fn temporary_bindings_only_divert_comments_when_they_precede_the_target() {
+    let base = extract_migration_facts(&temp_fixture("base"));
+    for (name, definite) in [
+        ("direct", false),
+        ("both", false),
+        ("execute", false),
+        ("temporary", false),
+        ("permanent-first", true),
+        ("explicit", true),
+        ("other-name", true),
+        ("clear", true),
+    ] {
+        let facts = extract_migration_facts(&temp_fixture(name));
+        let state = crate::SchemaState::from_named_files(&[("01.sql", &base), ("02.sql", &facts)]);
+        for schema in ["public", "tenant"] {
+            let table = &state.relations[&(schema.into(), "items".into())];
+            let expected = definite && schema == "public";
+            assert_eq!(table.comment.is_some(), expected, "{name}: {schema}");
+            assert_eq!(
+                table.columns[0].comment.is_some(),
+                expected,
+                "{name}: {schema}"
+            );
+        }
+    }
+}
