@@ -43,6 +43,7 @@ pub(crate) struct MermaidFenceCollector<'source> {
     source: &'source str,
     html_fallback: HtmlFallbackMode,
     list_item_depth: usize,
+    blockquote_depth: usize,
     mdx_expression: MdxExpressionScanner,
     mdx_scanned_until: usize,
     mdx_scanning_enabled: bool,
@@ -70,6 +71,7 @@ impl<'source> MermaidFenceCollector<'source> {
             source,
             html_fallback,
             list_item_depth: 0,
+            blockquote_depth: 0,
             mdx_expression: MdxExpressionScanner::default(),
             mdx_scanned_until: 0,
             mdx_scanning_enabled: html_fallback == HtmlFallbackMode::All,
@@ -84,42 +86,19 @@ impl<'source> MermaidFenceCollector<'source> {
             self.mdx_scanned_until = self.mdx_scanned_until.max(range.end);
         }
         match event {
-            Event::Start(Tag::Item) => {
-                self.list_item_depth += 1;
-            }
+            Event::Start(Tag::Item) => self.list_item_depth += 1,
+            Event::Start(Tag::BlockQuote(_)) => self.blockquote_depth += 1,
+            Event::Start(Tag::Paragraph) => self.observe_mdx_paragraph(range),
             Event::Start(Tag::HtmlBlock)
                 if self.html_fallback == HtmlFallbackMode::All
                     || (self.html_fallback == HtmlFallbackMode::ClearMdxJsx
                         && html_fallback::looks_like_clear_mdx_jsx(self.source, range.clone())) =>
             {
-                if self.html_fallback == HtmlFallbackMode::ClearMdxJsx && !self.mdx_scanning_enabled
-                {
-                    // Preserve CommonMark semantics before there is concrete
-                    // evidence that an omitted-filename document is MDX.
-                    self.mdx_scanned_until = self.mdx_scanned_until.max(range.start);
-                    self.mdx_scanning_enabled = true;
-                }
-                self.advance_mdx_expression_to(range.start);
-                let start = range.start.max(self.mdx_scanned_until.min(range.end));
-                let extracted =
-                    html_fallback::extract(self.source, start..range.end, &mut self.mdx_expression);
-                self.fences.extend(extracted.fences);
-                self.mdx_scanned_until = self
-                    .mdx_scanned_until
-                    .max(range.end)
-                    .max(extracted.consumed_until);
+                self.observe_mdx_html_block(range);
             }
             Event::Start(Tag::CodeBlock(kind)) => {
-                if self.recover_overlapping_mdx_code_block(range.clone()) {
-                    self.mdx_code_block = true;
+                if self.observe_mdx_code_block(kind, range.clone()) {
                     return;
-                }
-                if self.mdx_scanning_enabled {
-                    self.advance_mdx_expression_to(range.start);
-                    self.mdx_expression
-                        .resolve_deferred_esm_before_markdown(self.source, range.start);
-                    self.mdx_code_block = true;
-                    self.mdx_scanned_until = self.mdx_scanned_until.max(range.end);
                 }
                 if !self.mdx_expression.is_masking_markdown() {
                     if let CodeBlockKind::Fenced(info) = kind {
@@ -140,10 +119,7 @@ impl<'source> MermaidFenceCollector<'source> {
                     }
                 }
             }
-            Event::Code(_) if self.mdx_scanning_enabled => {
-                self.advance_mdx_expression_to(range.start);
-                self.mdx_scanned_until = self.mdx_scanned_until.max(range.end);
-            }
+            Event::Code(_) if self.mdx_scanning_enabled => self.observe_mdx_code_span(range),
             Event::Text(text) => {
                 if let Some(active) = &mut self.active {
                     active.content.push_str(text);
@@ -161,7 +137,10 @@ impl<'source> MermaidFenceCollector<'source> {
                 self.mdx_code_block = false;
             }
             Event::End(TagEnd::Item) => {
-                self.list_item_depth = self.list_item_depth.saturating_sub(1);
+                self.list_item_depth = self.list_item_depth.saturating_sub(1)
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                self.blockquote_depth = self.blockquote_depth.saturating_sub(1)
             }
             _ => {}
         }
