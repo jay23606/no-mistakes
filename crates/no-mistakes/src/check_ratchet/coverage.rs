@@ -37,12 +37,19 @@ pub struct SqlScopes {
     no_empty: advisory_scope::NoEmptyScope,
     runner_policy: runner_scope::RunnerPolicyScope,
     allow_audits: BTreeSet<String>,
+    recovered_ownerless: BTreeSet<(String, PathBuf, String)>,
+    owner_missing: owner_transfer::OwnerMissingCache,
 }
 use test_no_duplicate_bodies::project_paths::ProjectPaths;
 mod advisory_scope;
+mod legacy_helpers;
+mod owner_transfer;
 mod profile;
 mod runner_scope;
 mod sql_scopes;
+pub use legacy_helpers::{
+    build_legacy_ownerless_graph, prepare_legacy_ownerless_plan, LegacyOwnerlessGraphInputs,
+};
 pub(crate) use profile::{annotation_head_profile_id, profile_id};
 impl BaselineCoverage {
     pub fn planned(root: &Path, config: &NoMistakesConfig, plan: &CheckFactPlan) -> Result<Self> {
@@ -72,6 +79,8 @@ impl BaselineCoverage {
                 no_empty: advisory_scope::NoEmptyScope::new(root, config)?,
                 runner_policy: runner_scope::RunnerPolicyScope::new(root, config)?,
                 allow_audits: crate::codebase::rules::allow_audit::baseline_profiles(root, config),
+                recovered_ownerless: BTreeSet::new(),
+                owner_missing: Default::default(),
             }),
         })
     }
@@ -79,6 +88,14 @@ impl BaselineCoverage {
     pub fn set_runner_directory_covered(&mut self, covered: bool) {
         if let Self::Complete { scopes, .. } = self {
             scopes.runner_policy.set_directory_covered(covered);
+        }
+    }
+
+    pub fn set_live_catalog(&mut self, live: bool) {
+        if live {
+            if let Self::Complete { scopes, .. } = self {
+                scopes.catalogs.clear();
+            }
         }
     }
     #[doc(hidden)]
@@ -120,7 +137,11 @@ impl BaselineCoverage {
             let native = kind != "unproven-query"
                 && *native_sql
                 && scopes.native_covers(advisory, &path, &entry.file, false);
-            native || scopes.embedded_covers(advisory, &path, &entry.file)
+            native
+                || scopes.embedded_covers(advisory, &path, &entry.file)
+                || advisory.is_some_and(|rule| {
+                    scopes.recovered_ownerless_covers(rule, &path, &entry.fingerprint)
+                })
         } else if let Some(rule) = advisory {
             scopes.rule_covers(rule, &path)
         } else {
@@ -153,5 +174,16 @@ impl Coverage for BaselineCoverage {
                 .retain(|profile| !scopes.profile_covers(&entry.kind, profile, &path, &entry.file));
         }
         true
+    }
+
+    fn can_transfer_owner_profile(
+        &self,
+        site: &BaselineSite,
+        entry_profiles: &BTreeSet<String>,
+    ) -> bool {
+        let Self::Complete { scopes, .. } = self else {
+            return false;
+        };
+        scopes.can_transfer_owner_profile(site, entry_profiles)
     }
 }
