@@ -2,10 +2,8 @@ use crate::codebase::ts_resolver::ImportResolution;
 use anyhow::Result;
 use oxc_ast::ast::{FunctionBody, Program};
 use oxc_ast::ast::{ImportDeclaration, ImportDeclarationSpecifier};
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 pub(super) mod calls;
 mod context;
@@ -18,7 +16,9 @@ pub(super) mod members;
 pub(super) mod object_calls;
 pub(super) mod object_members;
 pub(super) mod static_initializer;
-pub(super) use context::{Context, ExprMap, FnMap};
+pub(super) use context::{
+    body_written_locals, written_binding_names, Context, ExprMap, FnMap, ModuleScope,
+};
 pub(super) use exports::{imported_reexport, named_export_object, sourced_reexport};
 pub(super) use functions::{parameterless_functions, top_level_function_bodies};
 
@@ -87,6 +87,7 @@ pub(super) fn imported_function_options<T: Default>(
     base_path: &Path,
     ctx: &mut Context<'_, '_>,
     import_bindings: for<'a> fn(&'a Program<'a>) -> BTreeMap<String, ImportBinding>,
+    exclude_written_objects: bool,
     evaluate: impl for<'a, 'r> FnOnce(&'a FunctionBody<'a>, &mut Context<'a, 'r>) -> Result<T>,
 ) -> Result<T> {
     let resolver = ctx.resolver;
@@ -100,12 +101,18 @@ pub(super) fn imported_function_options<T: Default>(
     let result = read_imported_program(&path, |program, source| {
         let mut local_seen = BTreeSet::new();
         let mut object_seen = BTreeSet::new();
+        let bindings =
+            crate::integration_tests::test_config::shared::top_level_object_bindings(program);
+        let reassigned = if exclude_written_objects {
+            written_binding_names(program, &bindings)
+        } else {
+            crate::integration_tests::test_config::shared::reassigned_program_names(program)
+        };
         let mut scoped = Context {
             is_test_object,
             source,
-            bindings: crate::integration_tests::test_config::shared::top_level_object_bindings(
-                program,
-            ),
+            bindings,
+            module: None,
             functions: top_level_function_bodies(program),
             imports: import_bindings(program),
             resolver,
@@ -113,9 +120,7 @@ pub(super) fn imported_function_options<T: Default>(
             seen: ctx.seen,
             local_seen: &mut local_seen,
             object_seen: &mut object_seen,
-            reassigned: crate::integration_tests::test_config::shared::reassigned_program_names(
-                program,
-            ),
+            reassigned,
         };
         let Some(body) = scoped.functions.get(import.imported.as_str()).copied() else {
             return Ok(T::default());

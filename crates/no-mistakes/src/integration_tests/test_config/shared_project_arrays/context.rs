@@ -4,10 +4,19 @@ use oxc_ast::ast::{Expression, FunctionBody};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod body_writes;
+pub(in crate::integration_tests::test_config) use body_writes::body_written_locals;
+
 pub(in crate::integration_tests::test_config) type ExprMap<'a> =
     BTreeMap<String, &'a Expression<'a>>;
 pub(in crate::integration_tests::test_config) type FnMap<'a> =
     BTreeMap<String, &'a FunctionBody<'a>>;
+
+#[derive(Clone, Copy)]
+pub(in crate::integration_tests::test_config) struct ModuleScope<'a, 'r> {
+    pub(in crate::integration_tests::test_config) bindings: &'r ExprMap<'a>,
+    pub(in crate::integration_tests::test_config) reassigned: &'r BTreeSet<String>,
+}
 
 /// Both project-array walkers share import and cycle state. The scope flag is
 /// meaningful for Vitest nested test objects and always false for Playwright.
@@ -15,6 +24,7 @@ pub(in crate::integration_tests::test_config) struct Context<'a, 'r> {
     pub(in crate::integration_tests::test_config) is_test_object: bool,
     pub(in crate::integration_tests::test_config) source: &'a str,
     pub(in crate::integration_tests::test_config) bindings: ExprMap<'a>,
+    pub(in crate::integration_tests::test_config) module: Option<ModuleScope<'a, 'r>>,
     pub(in crate::integration_tests::test_config) functions: FnMap<'a>,
     pub(in crate::integration_tests::test_config) imports: BTreeMap<String, ImportBinding>,
     pub(in crate::integration_tests::test_config) resolver: &'r dyn ImportResolution,
@@ -23,6 +33,67 @@ pub(in crate::integration_tests::test_config) struct Context<'a, 'r> {
     pub(in crate::integration_tests::test_config) local_seen: &'r mut BTreeSet<String>,
     pub(in crate::integration_tests::test_config) object_seen: &'r mut BTreeSet<String>,
     pub(in crate::integration_tests::test_config) reassigned: BTreeSet<String>,
+}
+
+impl<'a, 'r> Context<'a, 'r> {
+    pub(in crate::integration_tests::test_config) fn is_module_binding(
+        &self,
+        name: &str,
+        expr: &Expression<'_>,
+    ) -> bool {
+        self.module.is_some_and(|m| {
+            m.bindings
+                .get(name)
+                .is_some_and(|me| std::ptr::eq(*me, expr))
+        })
+    }
+}
+
+pub(in crate::integration_tests::test_config) fn written_binding_names(
+    program: &oxc_ast::ast::Program<'_>,
+    bindings: &ExprMap<'_>,
+) -> BTreeSet<String> {
+    let reassigned =
+        crate::integration_tests::test_config::shared::reassigned_program_names(program);
+    let mut written = reassigned.clone();
+    let mut filtered = bindings.clone();
+    crate::playwright::playwright_config::exclude_written(program, &mut filtered);
+    for name in bindings.keys() {
+        if !filtered.contains_key(name) && !is_stable_primitive(name, bindings, &reassigned) {
+            written.insert(name.clone());
+        }
+    }
+    written
+}
+
+fn is_stable_primitive(name: &str, bindings: &ExprMap<'_>, reassigned: &BTreeSet<String>) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut current = name;
+    while seen.insert(current) {
+        if reassigned.contains(current) {
+            return false;
+        }
+        let Some(expr) = bindings.get(current) else {
+            return false;
+        };
+        match crate::codebase::ts_source::unwrap_ts_wrappers(expr) {
+            Expression::Identifier(id) => current = id.name.as_str(),
+            other => return is_primitive_literal(other),
+        }
+    }
+    false
+}
+
+fn is_primitive_literal(expression: &Expression<'_>) -> bool {
+    match crate::codebase::ts_source::unwrap_ts_wrappers(expression) {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_) => true,
+        Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+        _ => false,
+    }
 }
 
 impl ImportContext for Context<'_, '_> {
