@@ -135,6 +135,19 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
     assert_eq!(config.projects.len(), 1);
     assert_eq!(config.projects[0].test_dir, "desktop");
     assert_eq!(issues.lock().unwrap().len(), 1);
+    for file in [
+        "spread-profile.config.ts",
+        "unrelated-profile.config.ts",
+        "alias-profile.config.ts",
+        "public-local.config.ts",
+        "public-forward.config.ts",
+        "public-import.config.ts",
+        "layered-profile.config.ts",
+    ] {
+        let profile = load(file).unwrap();
+        assert_eq!(profile.projects[0].test_dir, "restored");
+        assert_eq!(profile.projects[0].test_ignore, ["**/current/**"]);
+    }
     let restored = load("restored-matchers.config.ts").unwrap();
     assert!(restored.matcher_warnings(&root).is_empty());
     assert_eq!(restored.projects[0].test_match, ["**/*.pw.ts"]);
@@ -166,6 +179,16 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         .is::<super::UnresolvedProjects>());
     for (file, directory) in [
         ("empty-override.config.ts", "default"),
+        ("deadline-only.config.ts", "desktop"),
+        ("nested-controls.config.ts", "desktop"),
+        ("metadata-profile.config.ts", "desktop"),
+        ("deadline-root.config.ts", "desktop"),
+        ("visible-star.config.ts", "desktop"),
+        ("visible-star-root.config.ts", "desktop"),
+        ("restored-member.config.ts", "restored"),
+        ("imported-restored.config.ts", "restored"),
+        ("spread-profile.config.ts", "restored"),
+        ("namespace-profile.config.ts", "namespace"),
         ("logical-workers.config.ts", "browser"),
         ("conditional-bracket.config.ts", "browser"),
         ("bound-wrapper.config.ts", "desktop"),
@@ -197,6 +220,11 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
     }
     for file in [
         "conditional-opaque.config.ts",
+        "opaque-member.config.ts",
+        "null-profile.config.ts",
+        "getter-profile.config.ts",
+        "hidden-profile.config.ts",
+        "imported-member.config.ts",
         "conditional-list.config.ts",
         "conditional-directory.config.ts",
         "computed-spread.config.ts",
@@ -243,6 +271,26 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         "logical-mutation.config.ts",
         "written-directory.config.ts",
         "written-profile-member.config.ts",
+        "written-import.config.ts",
+        "written-workers.config.ts",
+        "nested-write.config.ts",
+        "shared-metadata.config.ts",
+        "shared-call.config.ts",
+        "nested-alias.config.ts",
+        "written-timeout.config.ts",
+        "deadline-first.config.ts",
+        "local-worker-map.config.ts",
+        "local-timeout-map.config.ts",
+        "local-alias-map.config.ts",
+        "deadline-last.config.ts",
+        "shadow-star-project.config.ts",
+        "shadow-star-root.config.ts",
+        "written-timeout-array.config.ts",
+        "written-namespace-array.config.ts",
+        "written-namespace.config.ts",
+        "written-namespace-alias.config.ts",
+        "written-alias.config.ts",
+        "written-default.config.ts",
         "unknown-directory.config.ts",
         "unknown-empty.config.ts",
         "unknown-project-directory.config.ts",

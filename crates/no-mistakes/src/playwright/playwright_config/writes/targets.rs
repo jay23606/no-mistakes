@@ -1,6 +1,6 @@
 use super::{Expression, IdentifierReference, Mutation, SymbolId, Writes};
 use oxc_ast::ast::{BindingPattern, MemberExpression};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// None within a path means a computed key that might name any property.
 #[derive(Clone)]
@@ -10,15 +10,26 @@ pub(super) struct Target {
 }
 
 impl Target {
-    fn affects_selection(&self, name_only: bool, exported: bool) -> bool {
-        let Some(Some(field)) = self.path.first() else {
+    fn affects_selection(&self, name_only: bool, selected: bool, cause: Mutation) -> bool {
+        // Within a selected profile, interpret settings relative to its value.
+        // Replacing the profile itself leaves an empty path and invalidates it.
+        let path = if selected {
+            &self.path[1..]
+        } else {
+            &self.path[..]
+        };
+        if path.last().and_then(Option::as_deref) == Some("timeout") {
+            return false;
+        }
+        let Some(Some(field)) = path.first() else {
             return true;
         };
         if name_only {
-            return field == "name";
+            return matches!(field.as_str(), "name" | "defineConfig");
         }
-        // A field on a profile map can itself hold an entire config.
-        if !exported && self.path.len() > 1 {
+        // A nested write can reach a shared project through metadata. Replacing
+        // the setting itself leaves that shared object intact.
+        if path.len() > 1 || (field == "metadata" && cause == Mutation::Call) {
             return true;
         }
         !matches!(
@@ -29,26 +40,48 @@ impl Target {
 }
 
 impl Writes<'_, '_> {
-    pub(super) fn invalidated(
-        mut self,
-        exported: Option<oxc_span::Span>,
-    ) -> BTreeMap<SymbolId, Mutation> {
+    pub(super) fn profile_read(&mut self, expression: &Expression<'_>) {
+        let Expression::StaticMemberExpression(member) = expression.get_inner_expression() else {
+            return;
+        };
+        let Expression::Identifier(id) = member.object.get_inner_expression() else {
+            return;
+        };
+        if let Some(symbol) = self.symbol(id) {
+            self.maps.insert((symbol, member.property.name.to_string()));
+        }
+    }
+
+    pub(super) fn invalidate(&mut self, profile: Option<&str>) {
+        // Trace reads through local aliases before classifying writes.
+        let mut maps: Vec<_> = self.maps.iter().cloned().collect();
+        while let Some((symbol, key)) = maps.pop() {
+            for alias in self.aliases.get(&symbol).into_iter().flatten() {
+                if alias.path.is_empty() && self.maps.insert((alias.symbol, key.clone())) {
+                    maps.push((alias.symbol, key.clone()));
+                }
+            }
+        }
         let mut seen = BTreeSet::new();
         while let Some((target, cause)) = self.pending.pop() {
-            // Only the first property distinguishes the selection fields at
-            // each alias boundary. Bound cycles without discarding sibling paths.
+            let selected = matches!(target.path.first(), Some(Some(key))
+                if profile == Some(key.as_str()) || self.maps.contains(&(target.symbol, key.clone())));
+            let private = cause == Mutation::Write
+                && self.metadata_write(target.symbol, &target.path, selected);
+            // Deadline writes and directory writes can share the same prefix.
+            let deadline = target.path.last().and_then(Option::as_deref) == Some("timeout");
             if !seen.insert((
                 target.symbol,
                 cause,
                 target.path.first().cloned(),
-                target.path.len().min(2),
+                target.path.get(1).cloned(),
+                target.path.len().min(3),
+                deadline,
+                private,
             )) {
                 continue;
             }
-            let direct = matches!(self.semantic.symbol_declaration(target.symbol).kind(),
-                oxc_ast::AstKind::VariableDeclarator(decl) if matches!(decl.init.as_ref().map(Expression::get_inner_expression),
-                    Some(Expression::ObjectExpression(object)) if Some(object.span) == exported));
-            if target.affects_selection(self.name_only, direct) {
+            if !private && target.affects_selection(self.name_only, selected, cause) {
                 self.invalid
                     .entry(target.symbol)
                     .and_modify(|prior| *prior = (*prior).min(cause))
@@ -62,7 +95,6 @@ impl Writes<'_, '_> {
                 }
             }
         }
-        self.invalid
     }
 
     pub(super) fn symbol(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
@@ -152,10 +184,6 @@ impl Writes<'_, '_> {
     }
 
     pub(super) fn member_write(&mut self, member: &MemberExpression<'_>) {
-        // Deadline analysis tracks these writes independently of project selection.
-        if member.static_property_name().and_then(|key| key.as_str()) == Some("timeout") {
-            return;
-        }
         if let Some(mut target) = self.root(member.object()) {
             target.path.push(
                 member

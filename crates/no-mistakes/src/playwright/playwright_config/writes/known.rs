@@ -22,7 +22,14 @@ impl<'a> Writes<'_, 'a> {
         let Some(symbol) = self.symbol(id) else {
             return false;
         };
-        let declaration = self.semantic.scoping().symbol_declaration(symbol);
+        let scope = self.semantic.scoping();
+        if scope.symbol_is_mutated(symbol)
+            || !scope.symbol_redeclarations(symbol).is_empty()
+            || self.invalid.contains_key(&symbol)
+        {
+            return false;
+        }
+        let declaration = scope.symbol_declaration(symbol);
         let nodes = self.semantic.nodes();
         if let AstKind::VariableDeclarator(decl) = nodes.kind(declaration) {
             let Some(Expression::CallExpression(call)) = &decl.init else {
@@ -78,6 +85,47 @@ impl<'a> Writes<'_, 'a> {
             return None;
         };
         decl.init.as_ref().map(Expression::get_inner_expression)
+    }
+
+    // Replacing a field on an inline metadata object cannot mutate a project
+    // stored in that field. Stop at aliases, accessors and dynamic receivers.
+    pub(super) fn metadata_write(
+        &self,
+        symbol: super::SymbolId,
+        path: &[Option<String>],
+        selected: bool,
+    ) -> bool {
+        let start = usize::from(selected);
+        if path.len() < start + 2 || path[start].as_deref() != Some("metadata") {
+            return false;
+        }
+        let AstKind::VariableDeclarator(decl) = self.semantic.symbol_declaration(symbol).kind()
+        else {
+            return false;
+        };
+        let Some(Expression::ObjectExpression(mut_receiver)) =
+            decl.init.as_ref().map(Expression::get_inner_expression)
+        else {
+            return false;
+        };
+        let mut receiver = mut_receiver.as_ref();
+        for key in &path[..path.len() - 1] {
+            let Some(key) = key else { return false };
+            let Property::Value(property, _) = lookup(receiver, &Default::default(), key) else {
+                return false;
+            };
+            let Expression::ObjectExpression(object) = property.value.get_inner_expression() else {
+                return false;
+            };
+            receiver = object.as_ref();
+        }
+        // An assignment may invoke a setter on the destination itself.
+        path.last().and_then(Option::as_deref).is_some_and(|key| {
+            matches!(
+                lookup(receiver, &Default::default(), key),
+                Property::Absent | Property::Value(..)
+            )
+        })
     }
 
     pub(super) fn array_read(

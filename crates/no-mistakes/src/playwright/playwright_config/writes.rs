@@ -20,20 +20,43 @@ pub(super) enum Mutation {
 
 // Initializers are not reliable spread sources once the binding or its
 // properties have been written. Invalidate aliases of the same object too.
-pub(crate) fn exclude_written(
-    program: &Program<'_>,
-    bindings: &mut BTreeMap<String, &Expression<'_>>,
+pub(crate) fn exclude_written<'a>(
+    program: &'a Program<'a>,
+    bindings: &mut BTreeMap<String, &'a Expression<'a>>,
 ) {
     filter_writes(program, bindings, false);
 }
 
-pub(super) fn filter_writes(
-    program: &Program<'_>,
-    bindings: &mut BTreeMap<String, &Expression<'_>>,
+pub(super) fn filter_writes<'a>(
+    program: &'a Program<'a>,
+    bindings: &mut BTreeMap<String, &'a Expression<'a>>,
     name_only: bool,
-) -> Option<Mutation> {
-    if bindings.is_empty() {
-        return None;
+) -> (Option<Mutation>, bool) {
+    filter_bindings(program, bindings, name_only, None)
+}
+
+// Even "workers" may be a profile name, so preserve the key selected by the caller.
+pub(crate) fn exclude_written_profiles<'a>(
+    member: &str,
+    program: &'a Program<'a>,
+    bindings: &mut BTreeMap<String, &'a Expression<'a>>,
+) {
+    filter_bindings(program, bindings, false, Some(member));
+}
+
+fn filter_bindings<'a>(
+    program: &'a Program<'a>,
+    bindings: &mut BTreeMap<String, &'a Expression<'a>>,
+    name_only: bool,
+    profile: Option<&str>,
+) -> (Option<Mutation>, bool) {
+    if bindings.is_empty()
+        && !matches!(
+            super::ast_nav::export_expression(program).map(Expression::get_inner_expression),
+            Some(Expression::CallExpression(_))
+        )
+    {
+        return (None, false);
     }
     let semantic = SemanticBuilder::new()
         .with_build_nodes(true)
@@ -46,18 +69,23 @@ pub(super) fn filter_writes(
         name_only,
         pending: Vec::new(),
         aliases: BTreeMap::new(),
+        maps: Default::default(),
     };
     writes.visit_program(program);
     let exported =
         super::ast_nav::default_export_object(program, bindings).map(|(object, _)| object.span);
-    let invalid = writes.invalidated(exported);
+    writes.invalidate(profile);
+    let opaque =
+        super::ast_nav::export_value(program, bindings, |callee| writes.config_wrapper(callee))
+            .is_some_and(|(_, uncertain)| uncertain);
+
     // Remove writes before possible mutations so an unrelated call cannot
     // take credit for invalidating the exported object.
     let mut lost = None;
     for cause in [Mutation::Write, Mutation::Call] {
         let count = bindings.len();
         for symbol in scope.iter_bindings_in(scope.root_scope_id()) {
-            if invalid.get(&symbol) == Some(&cause) {
+            if writes.invalid.get(&symbol) == Some(&cause) {
                 bindings.remove(scope.symbol_name(symbol));
             }
         }
@@ -69,7 +97,7 @@ pub(super) fn filter_writes(
             lost = Some(cause);
         }
     }
-    lost
+    (lost, opaque)
 }
 
 struct Writes<'s, 'a> {
@@ -77,10 +105,27 @@ struct Writes<'s, 'a> {
     invalid: BTreeMap<SymbolId, Mutation>,
     pending: Vec<(Target, Mutation)>,
     aliases: BTreeMap<SymbolId, Vec<Target>>,
+    maps: std::collections::BTreeSet<(SymbolId, String)>,
     name_only: bool,
 }
 
 impl<'a> Visit<'a> for Writes<'_, '_> {
+    fn visit_object_property_kind(&mut self, property: &oxc_ast::ast::ObjectPropertyKind<'a>) {
+        if let oxc_ast::ast::ObjectPropertyKind::SpreadProperty(spread) = property {
+            self.profile_read(&spread.argument);
+        }
+        walk::walk_object_property_kind(self, property);
+    }
+
+    fn visit_array_expression(&mut self, array: &oxc_ast::ast::ArrayExpression<'a>) {
+        for element in &array.elements {
+            if let Some(expression) = element.as_expression() {
+                self.profile_read(expression);
+            }
+        }
+        walk::walk_array_expression(self, array);
+    }
+
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &assignment.left {
             if let (Some(alias), Some(target)) = (self.symbol(id), self.root(&assignment.right)) {

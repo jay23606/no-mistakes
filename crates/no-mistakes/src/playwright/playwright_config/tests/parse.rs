@@ -7,6 +7,11 @@ fn shadowed_writes_and_reads_preserve_exported_projects() {
     for file in [
         "shadow-parameter.ts",
         "read-import.ts",
+        "read-use-timeout.ts",
+        "metadata-literal.ts",
+        "metadata-nested.ts",
+        "read-use-workers.ts",
+        "read-use-array.ts",
         "read-namespace.ts",
         "read-reporters.ts",
         "read-array.ts",
@@ -287,4 +292,17 @@ fn quoted_selection_keys_preserve_the_test_directory_and_matcher() {
     let parsed = parse(&source, Path::new("/repo")).unwrap();
     assert_eq!(parsed.projects[0].test_dir, "browser");
     assert_eq!(parsed.projects[0].test_match, ["**/*.pw.ts"]);
+}
+
+#[test]
+fn metadata_setters_can_change_shared_selector_settings() {
+    for file in [
+        "metadata-setter.ts",
+        "metadata-alias.ts",
+        "metadata-dynamic.ts",
+    ] {
+        let source = fixture_source(&["ast-snippets", "playwright_config", file]);
+        let error = parse(&source, Path::new("/repo")).err().expect(file);
+        assert!(error.is::<super::super::UnresolvedProjects>(), "{file}");
+    }
 }

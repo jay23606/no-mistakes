@@ -14,7 +14,7 @@ pub(super) mod conditional;
 mod deadline_projection;
 mod exports;
 mod members;
-pub(super) use exports::{imported_reexport, named_export_object, sourced_reexport};
+pub(super) use exports::{imported_reexport, named_export_object, shadows_star, sourced_reexport};
 
 pub(super) fn project_options(
     object: &ObjectExpression<'_>,
@@ -81,10 +81,10 @@ fn spread_project_options_inner(
     }
 }
 
-fn namespace_member_project_options(
+pub(super) fn namespace_member_project_options<T: members::Profile>(
     member: &oxc_ast::ast::StaticMemberExpression<'_>,
     ctx: &mut Ctx<'_, '_>,
-) -> Result<Option<Vec<Options>>> {
+) -> Result<Option<T>> {
     let Expression::Identifier(object) = &member.object else {
         return Ok(None);
     };
@@ -101,14 +101,14 @@ fn namespace_member_project_options(
             member.property.name.as_str(),
             ctx.path,
             ctx,
-        );
+        )
+        .map(Option::flatten);
     }
-    imported_project_options(
+    T::namespace(
         &ImportBinding {
             source: import.source,
             imported: member.property.name.to_string(),
         },
-        ctx.path,
         ctx,
     )
 }
@@ -146,7 +146,8 @@ fn exported_project_options(
     path: &Path,
     parent: &mut Ctx<'_, '_>,
 ) -> Result<Option<Vec<Options>>> {
-    let bindings = shared::top_level_object_bindings(program);
+    let mut bindings = shared::top_level_object_bindings(program);
+    crate::playwright::playwright_config::exclude_written(program, &mut bindings);
     let object = if exported == "default" {
         shared::default_export_object(program, &bindings)
             .or_else(|| named_export_object(program, exported, &bindings))
@@ -159,6 +160,9 @@ fn exported_project_options(
         }
         if let Some(import) = imported_reexport(program, exported) {
             return imported_project_options(&import, path, parent);
+        }
+        if shadows_star(program, exported) {
+            return Ok(None);
         }
         for statement in &program.body {
             let oxc_ast::ast::Statement::ExportAllDeclaration(export) = statement else {
