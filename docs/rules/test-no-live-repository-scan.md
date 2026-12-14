@@ -49,6 +49,40 @@ bounded:
   Dynamic patterns and pattern arrays produce an unresolved-root
   advisory when their boundedness cannot be established.
 
+A temporary directory can still lead back to the checkout. For example,
+after `symlinkSync(process.cwd(), join(root, "checkout"), "dir")`, a recursive
+`fast-glob` scan of `root` can enumerate the repository. The rule tracks
+Node symlink writes to the same temporary allocation. Separate calls to
+a helper that creates a directory each time have distinct roots. A helper
+that returns a captured directory keeps its existing links, and links made
+inside a factory remain visible to the caller. A separate clean
+directory and a recursive wildcard scan with `followSymbolicLinks: false`
+stay eligible. A fixed prefix such as `checkout/*.json` opens the link
+directly. A Node lookup of `checkout` alone returns the entry without
+enumerating it. Basename matching can turn `*.json` into a recursive scan
+with `baseNameMatch` in fast-glob or `matchBase` in glob. An explicit
+`./*.json` keeps its directory scope in glob. Fast-glob and globby can
+still descend below the fixed base of a wildcard pattern with
+`baseNameMatch` enabled. Globby also searches for `gitignore` or
+`ignoreFiles` inputs separately and can follow links during that search
+even when the result scan disables symlink following. Globby 14 and
+16.2 differ on depth and link following during discovery. When only one
+would enter the link, the rule reports an unresolved scan. A separate
+live pattern still produces a finding. Both `live/**` and `./live/**`
+can prune a directory. Globby expands `live/` for result scans by default,
+while its ignore-file search receives the original exclusion. Tinyglobby can read a matching
+directory even when `expandDirectories: false` prevents returning its
+children. Its crawl root can itself be a symlink. Array patterns share
+one crawl root. The depth limit applies from the working directory, and
+ignored or hidden child directories can be skipped before descent.
+An absolute temporary path needs a known working directory before a
+depth limit can rule out traversal. A wildcard exclusion does not prove
+that a hidden parent was skipped when dot matching is disabled.
+
+Node's callback form `fs.glob("fixtures/*.json", callback)` has no options
+when the second argument is a known function. A callback does not make
+`fs.glob("src/*.json", callback)` safe or change how `globSync` handles options.
+
 A glob must enter a configured fixture directory before its first wildcard
 to qualify for the fixture exemption. For example, `crates/**/fixtures/*.json`
 walks the live tree. Use `crates/sample/fixtures/**/*.json` to limit the walk.

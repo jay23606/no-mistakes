@@ -8,6 +8,12 @@ use crate::codebase::rules::test_no_live_repository_scan::enumerators::{
 };
 use crate::codebase::ts_source::module_facts::arguments::{ArgumentValue, PathAnchor, PathOrigin};
 
+pub(in super::super) struct ForwardedGlob<'a> {
+    pub(in super::super) pattern: PathOrigin,
+    pub(in super::super) value: &'a ArgumentValue,
+    pub(in super::super) paired: Option<&'a ResolvedCallSite>,
+}
+
 impl Owners<'_> {
     pub(super) fn glob_owned(
         &self,
@@ -40,25 +46,25 @@ impl Owners<'_> {
         let Some(cwd) = cwd.filter(|cwd| !cwd.inexact_components) else {
             return false;
         };
-        let owned_cwd = if cwd.anchor == PathAnchor::Temp {
-            !cwd.dynamic
-                && cwd.root_tails.is_empty()
-                && !cwd.segments.iter().any(|part| part == "..")
-        } else {
-            cwd.param.is_some_and(|index| {
-                (plain_parameter(cwd)
-                    || (!cwd.segments.is_empty()
-                        && cwd.known_join_suffix == cwd.segments.len()
-                        && cwd.root_tails.is_empty()
-                        && facts
-                            .get_ts_facts(&site.file)
-                            .and_then(path_provenance)
-                            .is_some_and(|paths| paths.literal_child_cwds.contains(&site.offset))))
-                    && self
-                        .param_cause(index, cwd, site, facts, fixture_dirs, true)
-                        .is_ok()
+        let owned_cwd = if cwd.param.is_none() {
+            cwd.atoms().iter().all(|root| {
+                root.anchor == PathAnchor::Temp
+                    && !root.dynamic
+                    && !root.inexact_components
+                    && root.root_tails.is_empty()
+                    && !root.segments.iter().any(|part| part == "..")
             })
+        } else {
+            plain_parameter(cwd)
+                || (!cwd.segments.is_empty()
+                    && cwd.known_join_suffix == cwd.segments.len()
+                    && cwd.root_tails.is_empty()
+                    && facts
+                        .get_ts_facts(&site.file)
+                        .and_then(path_provenance)
+                        .is_some_and(|paths| paths.literal_child_cwds.contains(&site.offset)))
         };
+        let same_owner = cwd.param_owner == pattern.param_owner;
         let node_glob = uses_node_glob_syntax(site);
         owned_cwd
             && callers.iter().all(|caller| {
@@ -66,8 +72,38 @@ impl Owners<'_> {
                     .get_ts_facts(&caller.file)
                     .and_then(|ts| call_argument_values(ts, caller.offset))
                     .and_then(|args| args.values.get(index));
-                matches!(value, Some(ArgumentValue::Scalar(serde_json::Value::String(pattern)))
-                    if bounded_glob_pattern(pattern, node_glob))
+                let Some(value @ ArgumentValue::Scalar(serde_json::Value::String(text))) = value
+                else {
+                    return false;
+                };
+                if !bounded_glob_pattern(text, node_glob) {
+                    return false;
+                }
+                let mut pattern = PathOrigin::literal(text);
+                if pattern.inexact_components {
+                    return false;
+                }
+                pattern.glob_cwd_len = Some(0);
+                let Some(cwd_index) = cwd.param else {
+                    return !self.links.escapes_pattern(
+                        &site.file,
+                        cwd,
+                        site,
+                        facts,
+                        Some((&pattern, value)),
+                    );
+                };
+                pattern.glob_cwd_len = Some(cwd.segments.len());
+                pattern.segments.splice(..0, cwd.segments.iter().cloned());
+                // A captured cwd is supplied by the outer callable. Only
+                // parameters of the same callable share an argument list.
+                let glob = ForwardedGlob {
+                    pattern,
+                    value,
+                    paired: same_owner.then_some(*caller),
+                };
+                self.param_cause(cwd_index, cwd, site, facts, fixture_dirs, Some(&glob))
+                    .is_ok()
             })
     }
 }

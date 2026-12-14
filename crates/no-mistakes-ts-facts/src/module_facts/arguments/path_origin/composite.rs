@@ -190,9 +190,9 @@ pub(super) fn temp_directory(call: &CallExpression<'_>) -> PathOrigin {
     } else {
         PathValueKind::Mutable
     };
-    PathOrigin::anchored(PathAnchor::Temp).with_value_kind(kind)
+    let mut path = PathOrigin::anchored(PathAnchor::Temp).with_value_kind(kind);
+    path.temp_sites.push(call.span.start);
+    path
 }
 
-pub(super) fn disposable_origin(call: &CallExpression<'_>) -> PathOrigin {
-    temp_directory(call)
-}
+pub(super) use temp_directory as disposable_origin;

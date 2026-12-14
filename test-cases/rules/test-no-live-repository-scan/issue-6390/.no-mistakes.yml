@@ -1,0 +1,13 @@
+rules:
+  - rule: test-no-live-repository-scan
+    scope: repository
+    options:
+      roots:
+        - file: scan.test.mjs
+        - file: aliases.test.ts
+        - file: common.test.cjs
+        - file: bounds.test.ts
+        - file: factories.test.ts
+      runtimeAssets:
+        - root: assets
+          reason: shipped data

@@ -3,8 +3,10 @@ use super::cause::{missing_caller, Cause, CauseKind};
 use super::parameters::Parameter;
 use super::Owners;
 use crate::codebase::dependencies::graph::{ResolvedCallSite, TsFactLookup};
-use crate::codebase::ts_source::module_facts::arguments::PathOrigin;
+use crate::codebase::ts_source::module_facts::arguments::{ArgumentValue, PathOrigin};
 use crate::fx::FxHashSet;
+
+use ownership::glob_pattern::ForwardedGlob;
 
 impl Owners<'_> {
     fn param_cause(
@@ -14,8 +16,9 @@ impl Owners<'_> {
         site: &ResolvedCallSite,
         facts: &dyn TsFactLookup,
         fixture_dirs: &[&str],
-        require_exact: bool,
+        glob: Option<&ForwardedGlob<'_>>,
     ) -> Result<(), Cause> {
+        let require_exact = glob.is_some();
         let source = self
             .parameter_source(origin, site)
             .ok_or_else(|| step::not_named(site, origin))?;
@@ -26,9 +29,10 @@ impl Owners<'_> {
             .iter()
             .take_while(|part| *part == "..")
             .count();
-        let relative_glob = !require_exact
+        let whole_pattern = !require_exact
             && origin.glob_cwd_len.is_none()
-            && super::parameters::plain_parameter(origin)
+            && super::parameters::plain_parameter(origin);
+        let relative_glob = whole_pattern
             && super::super::enumerators::uses_node_glob_syntax(site)
             && facts
                 .get_ts_facts(&site.file)
@@ -44,6 +48,9 @@ impl Owners<'_> {
             parents,
             origin.require_scalar,
         )];
+        // Pair the pattern and cwd only on the first edge. A recursive
+        // follow must revisit that parameter with all callers available.
+        let mut initial_call = glob.and_then(|g| g.paired);
         let mut seen = FxHashSet::default();
         let mut seeded = false;
         let mut forwarded = None;
@@ -51,7 +58,9 @@ impl Owners<'_> {
         while let Some((source, index, member, line, default, relative, parents, require_scalar)) =
             pending.pop()
         {
+            let paired = initial_call.take();
             if !seen.insert((
+                paired.is_some(),
                 source.clone(),
                 index,
                 member.clone(),
@@ -89,7 +98,10 @@ impl Owners<'_> {
                     .clone()
                     .unwrap_or_else(|| missing_caller(facts, &source, line)));
             };
-            for caller in callers.iter().copied() {
+            let calls = paired
+                .as_ref()
+                .map_or(callers.as_slice(), std::slice::from_ref);
+            for caller in calls.iter().copied() {
                 if relative_glob
                     && source == start
                     && member.is_none()
@@ -101,6 +113,21 @@ impl Owners<'_> {
                 let steps = self.caller_steps(
                     caller,
                     Parameter {
+                        linked: &|file, path| {
+                            // A whole pattern can name a link without opening it.
+                            let literal = glob.map(|g| (&g.pattern, g.value)).or_else(|| {
+                                (whole_pattern && !path.dynamic)
+                                    .then_some((path, &ArgumentValue::Unknown))
+                            });
+                            !relative
+                                && self.links.escapes_pattern(
+                                    file.unwrap_or(&site.file),
+                                    path,
+                                    site,
+                                    facts,
+                                    literal,
+                                )
+                        },
                         index,
                         member: member.as_deref(),
                         default: default.as_ref(),
@@ -109,7 +136,8 @@ impl Owners<'_> {
                         require_scalar,
                         glob: (!require_exact
                             && origin.glob_cwd_len.is_none()
-                            && super::super::enumerators::is_glob(site)).then_some(site),
+                            && super::super::enumerators::is_glob(site))
+                        .then_some(site),
                         require_exact,
                     },
                     facts,
@@ -167,32 +195,5 @@ mod tests;
 #[path = "parameter_ownership.rs"]
 mod ownership;
 
-fn fixture_pattern(
-    caller: &ResolvedCallSite,
-    index: usize,
-    facts: &dyn TsFactLookup,
-    fixture_dirs: &[&str],
-) -> bool {
-    let Some(path) = facts
-        .get_ts_facts(&caller.file)
-        .and_then(super::path_provenance)
-        .filter(|p| p.literal_path_args.contains(&(caller.offset, index, None)))
-        .and_then(|p| super::parameters::unproven_argument(p, caller.offset, index))
-    else {
-        return false;
-    };
-    // Check normalized components directly. A native Windows join inserts
-    // separators that are not escapes in the individual literal arguments.
-    !path.dynamic
-        && !path.ambiguous_segments
-        && !path.raw_parent_steps
-        && path
-            .segments
-            .iter()
-            .all(|part| !part.contains(':') && PathOrigin::is_simple_node_glob(part))
-        && path
-            .segments
-            .iter()
-            .take_while(|part| !part.contains(['*', '?']))
-            .any(|part| fixture_dirs.contains(&part.as_str()))
-}
+mod fixture;
+use fixture::fixture_pattern;
