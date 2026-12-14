@@ -95,7 +95,13 @@ fn collect_projects(
             workspace: false,
             policy_name: Some(configured_project.name.clone()),
             runner_project_arg: Some(project_facts.root_namespace.clone()),
-            scope: project_scope(root, &project_path),
+            // Exact compile memberships are authoritative even when two
+            // project directories nest. Only glob policies use precedence.
+            scope: if configured_project.include.is_empty() {
+                None
+            } else {
+                project_scope(root, &project_path)
+            },
             include: project_includes(root, &facts, &configured_project, &project_path),
             exclude: prefix_globs(root, root, &configured_project.exclude),
             declared_deadlines: Default::default(),
@@ -122,21 +128,15 @@ fn project_includes(
     if !project.include.is_empty() {
         return prefix_globs(root, root, &project.include);
     }
-    let mut files = facts
-        .files
-        .values()
-        .filter(|file| file.project.as_ref() == Some(project_path))
-        .filter(|file| file.has_xunit_tests)
-        .map(|file| {
-            crate::codebase::test_discovery::literal_path_glob(
-                &crate::codebase::ts_source::relative_slash_path(root, &file.path),
-            )
+    // Classification labels selected files. Every compile member can be
+    // changed directly, including linked helpers outside the project tree.
+    facts
+        .files_by_project
+        .get(project_path)
+        .into_iter()
+        .flatten()
+        .map(|path| {
+            super::literal_path_glob(&crate::codebase::ts_source::relative_slash_path(root, path))
         })
-        .collect::<Vec<_>>();
-    if files.is_empty() {
-        let project_dir = project_path.parent().unwrap_or(root);
-        let rel = crate::codebase::ts_source::relative_slash_path(root, project_dir);
-        files.push(format!("{rel}/**/*.cs"));
-    }
-    files
+        .collect()
 }

@@ -78,6 +78,7 @@ pub(crate) fn generate_impact_plan_with_prepared(
             let entry = selected_map
                 .entry(normalized.clone())
                 .or_insert_with(|| SelectedTest {
+                    kind: None,
                     test_file: rel_test,
                     confidence: Confidence::High,
                     targets: Vec::new(),
@@ -93,7 +94,9 @@ pub(crate) fn generate_impact_plan_with_prepared(
             if !entry.reasons.contains(&reason) {
                 entry.reasons.push(reason);
             }
-            continue;
+            if !test_filter.is_native_member(root, &normalized) {
+                continue;
+            }
         }
 
         for start_node in start_nodes {
@@ -156,6 +159,7 @@ pub(crate) fn generate_impact_plan_with_prepared(
                 let entry = selected_map
                     .entry(test_path)
                     .or_insert_with(|| SelectedTest {
+                        kind: None,
                         test_file: rel_test,
                         confidence: path_conf,
                         targets: Vec::new(),

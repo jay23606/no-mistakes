@@ -2,6 +2,8 @@ mod manifest;
 mod resolved;
 pub(crate) mod scanner;
 mod source;
+mod target_membership;
+use target_membership::target_index;
 
 use crate::invocation::check_timeout;
 use no_mistakes_invocation::RepoPath;
@@ -34,17 +36,23 @@ pub(crate) struct SwiftTargetFacts {
     pub is_test: bool,
     pub dependencies: Vec<String>,
     pub product_packages: BTreeMap<String, String>,
+    pub guessed_root: bool,
     pub roots: Vec<PathBuf>,
+    pub sources: Option<Vec<PathBuf>>,
+    pub exclude: Vec<PathBuf>,
+    pub members: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SwiftFileFacts {
     pub path: PathBuf,
     pub target: Option<String>,
+    pub is_support: bool,
     pub imports: Vec<String>,
     pub declarations: Vec<String>,
     pub declaration_lines: Vec<u32>,
     pub references: Vec<String>,
+    pub helper_calls: Vec<String>,
     pub endpoint_paths: Vec<String>,
 }
 
@@ -71,12 +79,24 @@ pub(crate) fn collect_swift_facts_with_sources(
     packages: &[String],
     sources: Option<&crate::codebase::ts_source::SourceStore>,
 ) -> SwiftFactMap {
+    collect_projected_swift_facts(root, all_files, packages, sources, |_, _, _| {})
+}
+
+pub(crate) type SwiftOwners = HashMap<PathBuf, (String, bool)>;
+
+pub(crate) fn collect_projected_swift_facts(
+    root: &Path,
+    all_files: &[PathBuf],
+    packages: &[String],
+    sources: Option<&crate::codebase::ts_source::SourceStore>,
+    project: impl FnOnce(&mut [SwiftPackageFacts], &[PathBuf], &mut SwiftOwners),
+) -> SwiftFactMap {
     #[cfg(any(test, feature = "test-instrumentation"))]
     test_support::record_fact_collection(root);
     if packages.is_empty() {
         return SwiftFactMap::default();
     }
-    let package_facts: Vec<SwiftPackageFacts> = packages
+    let mut package_facts: Vec<SwiftPackageFacts> = packages
         .iter()
         .take_while(|_| crate::invocation::check_timeout().is_ok())
         .filter_map(|package| parse_package(root, package, sources))
@@ -97,7 +117,8 @@ pub(crate) fn collect_swift_facts_with_sources(
         .cloned()
         .collect();
 
-    let target_by_file = target_index(&package_facts, &swift_files);
+    let mut target_by_file = target_index(&mut package_facts, &swift_files);
+    project(&mut package_facts, &swift_files, &mut target_by_file);
     let mut parsed: Vec<(PathBuf, Option<SwiftFileFacts>)> = swift_files
         .par_iter()
         .map(|path| {
@@ -164,32 +185,6 @@ fn parse_package(
         products: parse_manifest_products(&source),
         targets,
     })
-}
-
-fn target_index(
-    packages: &[SwiftPackageFacts],
-    swift_files: &[PathBuf],
-) -> HashMap<PathBuf, String> {
-    let mut index = HashMap::new();
-    for file in swift_files.iter().take_while(|_| check_timeout().is_ok()) {
-        let mut best: Option<(&String, usize)> = None;
-        for package in packages {
-            for (name, target) in &package.targets {
-                for root in &target.roots {
-                    if file.starts_with(root) {
-                        let depth = root.components().count();
-                        if best.is_none_or(|(_, best_depth)| depth > best_depth) {
-                            best = Some((name, depth));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some((name, _)) = best {
-            index.insert(file.clone(), name.clone());
-        }
-    }
-    index
 }
 
 #[cfg(any(test, feature = "test-instrumentation"))]

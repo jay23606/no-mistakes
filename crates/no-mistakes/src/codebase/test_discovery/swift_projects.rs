@@ -1,6 +1,9 @@
+use crate::codebase::ts_source::relative_slash_path;
+mod override_files;
 use crate::config::v2::schema::{NoMistakesConfig, TestProjectPolicy};
 use crate::integration_tests::project_config::prefix_globs;
 use crate::integration_tests::types::ConfigProject;
+pub(super) use override_files::{collect_plan_facts, traversal_projects};
 use std::path::{Path, PathBuf};
 
 pub(super) fn swift_projects_from_visible(
@@ -16,8 +19,7 @@ pub(super) fn swift_projects_from_visible(
         &config.filesystem.skip_directories,
         visible_paths,
     );
-    let facts =
-        crate::codebase::swift::collect_swift_facts(root, &all_files, &config.tests.swift.packages);
+    let facts = collect_plan_facts(root, &all_files, config, None);
     swift_projects_from_facts(root, config, &facts)
 }
 
@@ -26,42 +28,61 @@ pub(super) fn swift_projects_from_facts(
     config: &NoMistakesConfig,
     facts: &crate::codebase::swift::SwiftFactMap,
 ) -> Vec<ConfigProject> {
+    from_packages(root, config, facts, &facts.packages)
+}
+
+fn from_packages(
+    root: &Path,
+    config: &NoMistakesConfig,
+    facts: &crate::codebase::swift::SwiftFactMap,
+    packages: &[crate::codebase::swift::SwiftPackageFacts],
+) -> Vec<ConfigProject> {
     let mut projects = Vec::new();
     for package in &config.tests.swift.packages {
         let package_slash = crate::config::v2::schema::SwiftConfig::normalize_package_key(package);
         let package_root = crate::codebase::ts_resolver::normalize_path(
             &no_mistakes_invocation::RepoPath::resolve_os_path(root, &package_slash),
         );
-        let package_projects = facts
-            .packages
+        let package_projects = packages
             .iter()
             .find(|candidate| {
                 crate::codebase::ts_resolver::normalize_path(&candidate.package_root)
                     == package_root
             })
-            .map(|facts| {
-                facts
+            .map(|pkg| {
+                let complete = !pkg.targets.values().any(|t| t.is_test && t.guessed_root);
+                let entries = pkg
                     .targets
                     .values()
                     .filter(|target| target.is_test)
-                    .map(|target| ConfigProject {
-                        config: Some(package_slash.to_string()),
-                        workspace: false,
-                        policy_name: Some(target.name.clone()),
-                        runner_project_arg: Some(target.name.clone()),
-                        scope: Some(format!("{package_slash}/Tests")),
-                        include: prefix_globs(
-                            root,
-                            root,
-                            &[format!("{package_slash}/Tests/{}/**/*.swift", target.name)],
-                        ),
-                        exclude: Vec::new(),
-                        declared_deadlines: Default::default(),
-                        matcher_warnings: Vec::new(),
-                        vitest_concurrent: false,
-                        vitest_setup: Vec::new(),
+                    .map(|target| {
+                        let project = ConfigProject {
+                            config: Some(package_slash.to_string()),
+                            workspace: false,
+                            policy_name: Some(target.name.clone()),
+                            runner_project_arg: Some(target.name.clone()),
+                            scope: target
+                                .roots
+                                .first()
+                                .filter(|_| complete)
+                                .map(|dir| relative_slash_path(root, dir)),
+                            include: target
+                                .members
+                                .iter()
+                                .map(|file| {
+                                    super::literal_path_glob(&relative_slash_path(root, file))
+                                })
+                                .collect(),
+                            exclude: super::filters::swift_exclusions(root, target),
+                            declared_deadlines: Default::default(),
+                            matcher_warnings: Vec::new(),
+                            vitest_concurrent: false,
+                            vitest_setup: Vec::new(),
+                        };
+                        (target, project)
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                override_files::configure(root, config, facts, pkg, entries)
             })
             .unwrap_or_default();
         if package_projects.is_empty() {
@@ -97,21 +118,21 @@ fn apply_configured_projects(
         {
             let normalized_name =
                 crate::config::v2::schema::SwiftConfig::normalize_package_key(name);
-            projects.retain(|candidate| retains_candidate(candidate, name, &normalized_name));
+            if projects.iter().any(|candidate| {
+                candidate.config == project.config
+                    && candidate.runner_project_arg.as_deref() == Some(name)
+            }) {
+                continue;
+            }
+            projects.retain(|candidate| {
+                // Only replace package fallback, never a separate YAML alias.
+                candidate.runner_project_arg.is_some()
+                    || candidate.scope.is_none()
+                    || candidate.policy_name.as_deref() != Some(&normalized_name)
+            });
             projects.push(project);
         }
     }
-}
-
-fn retains_candidate(candidate: &ConfigProject, name: &str, normalized_name: &str) -> bool {
-    if candidate.scope.is_none() {
-        // Explicit YAML aliases are distinct keys even when their paths normalize alike.
-        return true;
-    }
-    if candidate.runner_project_arg.is_none() {
-        return candidate.policy_name.as_deref() != Some(normalized_name);
-    }
-    candidate.policy_name.as_deref() != Some(name)
 }
 
 fn configured_swift_project(
@@ -138,53 +159,5 @@ fn configured_swift_project(
     })
 }
 
-fn swift_package_for_policy(
-    project_name: &str,
-    policy: &TestProjectPolicy,
-    packages: &[String],
-) -> Option<String> {
-    let normalized_project =
-        crate::config::v2::schema::SwiftConfig::normalize_package_key(project_name);
-    let mut best: Option<String> = None;
-    for package in packages {
-        let package = crate::config::v2::schema::SwiftConfig::normalize_package_key(package);
-        if !package_matches_policy(&normalized_project, policy, &package) {
-            continue;
-        }
-        if best
-            .as_ref()
-            .is_none_or(|current| package.len() > current.len())
-        {
-            best = Some(package);
-        }
-    }
-    best.or_else(|| {
-        packages
-            .first()
-            .map(|package| crate::config::v2::schema::SwiftConfig::normalize_package_key(package))
-    })
-}
-
-/// `clients/core` must not own `clients/core-extra/...`. A longer declared
-/// package wins when several boundaries match.
-fn package_matches_policy(project_name: &str, policy: &TestProjectPolicy, package: &str) -> bool {
-    project_name == package
-        || policy
-            .include
-            .iter()
-            .any(|glob| glob_matches_package(glob, package))
-}
-
-fn glob_matches_package(glob: &str, package: &str) -> bool {
-    // `""` and `"/"` both trim to empty. `strip_prefix("")` returns the whole
-    // glob, and `Tests/**` does not start with `/`, so the root package has to
-    // match before that check. A `*` inside the package segment still misses.
-    if package.is_empty() {
-        return true;
-    }
-    match glob.strip_prefix(package) {
-        Some("") => true,
-        Some(rest) => rest.starts_with('/'),
-        None => false,
-    }
-}
+mod package;
+use package::swift_package_for_policy;

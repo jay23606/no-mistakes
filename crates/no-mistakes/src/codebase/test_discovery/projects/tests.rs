@@ -482,7 +482,8 @@ fn swift_projects_normalize_backslash_and_slash_package_paths_identically() {
         &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-cases/codebase-analysis/swift-test-plan/fixture"),
     );
-    let expected_include = ["swift-clients/core/Tests/ExampleCoreTests/**/*.swift".to_string()];
+    let expected_include =
+        ["swift-clients/core/Tests/ExampleCoreTests/APIClientTests.swift".to_string()];
     for declared in ["swift-clients/core", r"swift-clients\core"] {
         let mut cfg = NoMistakesConfig::default();
         cfg.tests.swift.packages = vec![declared.to_string()];
@@ -491,7 +492,7 @@ fn swift_projects_normalize_backslash_and_slash_package_paths_identically() {
         assert_eq!(projects[0].config.as_deref(), Some("swift-clients/core"));
         assert_eq!(
             projects[0].scope.as_deref(),
-            Some("swift-clients/core/Tests")
+            Some("swift-clients/core/Tests/ExampleCoreTests")
         );
         assert_eq!(projects[0].include.as_slice(), expected_include.as_slice());
     }

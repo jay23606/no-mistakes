@@ -47,6 +47,7 @@ pub(super) fn trace_changed_files(context: TraceChangedContext<'_>, state: Trace
             let entry = selected_map
                 .entry(changed.clone())
                 .or_insert_with(|| SelectedTest {
+                    kind: None,
                     test_file: rel_changed.clone(),
                     confidence: Confidence::High,
                     targets: Vec::new(),
@@ -62,10 +63,12 @@ pub(super) fn trace_changed_files(context: TraceChangedContext<'_>, state: Trace
             if !entry.reasons.contains(&reason) {
                 entry.reasons.push(reason);
             }
-            continue;
+            // Native compile members can also supply helpers to other tests.
+            if !test_filter.is_native_member(root, changed) {
+                continue;
+            }
         }
 
-        // Otherwise, run BFS path finder in reverse direction
         for start_node in changed_start_nodes(graph, changed, args.include_symbols) {
             let (reachable_tests, path_parents) =
                 bfs_path_find(graph, &start_node, test_filter, root);
@@ -124,6 +127,7 @@ pub(super) fn trace_changed_files(context: TraceChangedContext<'_>, state: Trace
                 let entry = selected_map
                     .entry(test_path)
                     .or_insert_with(|| SelectedTest {
+                        kind: None,
                         test_file: rel_test.clone(),
                         confidence: path_conf,
                         targets: Vec::new(),

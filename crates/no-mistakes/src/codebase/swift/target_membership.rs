@@ -1,0 +1,70 @@
+use super::{check_timeout, HashMap, PathBuf, SwiftPackageFacts, SwiftTargetFacts};
+use std::path::Path;
+
+impl SwiftTargetFacts {
+    fn membership(&self, file: &Path) -> Option<(bool, usize)> {
+        self.roots
+            .iter()
+            .filter_map(|root| {
+                let relative = file.strip_prefix(root).ok()?;
+                let matches = |path: &PathBuf| relative.starts_with(path);
+                if self.exclude.iter().any(matches) {
+                    return None;
+                }
+                let depth = root.components().count();
+                match &self.sources {
+                    Some(paths) => paths
+                        .iter()
+                        .filter(|path| matches(path))
+                        .map(|path| (true, depth + path.components().count()))
+                        .max(),
+                    None => Some((false, depth)),
+                }
+            })
+            .max()
+    }
+}
+
+// An explicit source match takes precedence over an inferred directory.
+// Discovery retains all equally plausible targets even though source analysis
+// needs one deterministic primary owner.
+pub(super) fn target_index(
+    packages: &mut [SwiftPackageFacts],
+    swift_files: &[PathBuf],
+) -> HashMap<PathBuf, (String, bool)> {
+    let mut index = HashMap::new();
+    for file in swift_files.iter().take_while(|_| check_timeout().is_ok()) {
+        let mut owners = Vec::new();
+        let mut best = None;
+        for target in packages
+            .iter_mut()
+            .flat_map(|package| package.targets.values_mut())
+        {
+            let Some(rank) = target.membership(file) else {
+                continue;
+            };
+            // Conventional guesses only own files left unclaimed by resolved targets.
+            let rank = (!target.guessed_root, rank);
+            if Some(rank) > best {
+                owners.clear();
+                best = Some(rank);
+            }
+            if Some(rank) == best {
+                owners.push(target);
+            }
+        }
+        if let Some(primary) = owners.first() {
+            index.insert(
+                file.clone(),
+                (
+                    primary.name.clone(),
+                    owners.iter().any(|owner| owner.is_test),
+                ),
+            );
+            for owner in owners {
+                owner.members.push(file.clone());
+            }
+        }
+    }
+    index
+}

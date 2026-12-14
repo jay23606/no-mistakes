@@ -1,0 +1,30 @@
+tests:
+  swift:
+    packages: ["dial", "echo", "bell"]
+    projects:
+      Smoke:
+        include: ["bell/Checks/Smoke*.swift"]
+      UnitChecks:
+        include: ["bell/Checks/*.swift"]
+      Day:
+        include: ["bell/**/*.swift"]
+      Local:
+        include: ["echo/Tests/Remote/**/*.swift", "echo/Tests/Spare/**/*.swift"]
+      Remote:
+        include: ["echo/Tests/Local/**/*.swift"]
+      Extra:
+        include: ["echo/Other/Tests/Extra/Active.swift"]
+        exclude: ["echo/Other/Tests/Extra/Skipped.swift"]
+      ClockChecks:
+        include: ["dial/Cases/**/*.swift"]
+        exclude: ["**/Regression.swift"]
+      Unit:
+        include: ["dial/Tests/**/*.swift"]
+        exclude: ["dial/Tests/Unit/Slow.swift"]
+testPlan:
+  swift:
+    environments:
+      prePush:
+        groups:
+          - type: direct
+          - type: dependencies

@@ -438,6 +438,82 @@ therefore select tests from every workspace that actually imports it, even when
 their path aliases conflict. Supplying `--tsconfig <FILE>` forces one config for
 the whole plan and is intended as a debugging or compatibility override.
 
+A native test target can contain helpers alongside runnable tests. JSON marks
+a selected helper with `kind: "support"` so a consumer can skip it when
+assembling class filters. The file still counts toward selection limits and
+retains its reasons and execution targets, including when changed directly.
+An explicit entrypoint keeps the native helper and follows its dependents,
+just like a changed file. This includes Swift tests calling a free helper
+function and C# tests using another part of a partial class. Bare Swift
+helper calls resolve within the test target. Declared dependencies retain
+their package edges. An unrelated sibling can reuse the same helper name.
+Both plain and framework-specific plans trace a direct native match to
+dependent files, such as the other half of a partial test class. Swift
+discovery uses the manifest target root, including the repository root,
+and honors literal `sources` and `exclude` lists.
+Excluded files under a test target stay excluded even under `Tests/`.
+When Swift computes a source list, discovery uses the target directory.
+Explicit source matches take precedence, and equally specific matches retain
+all candidate execution targets.
+When a test target path is computed, conventional test paths in that package
+remain eligible for fallback unless explicitly excluded.
+Resolved targets take precedence over guessed directories. A YAML override changes
+the file filters for the matching package and target. It keeps the SwiftPM
+selector and leaves same-named targets in other packages alone.
+Broad patterns apply only to that target’s members. When its root is computed,
+an explicit include can identify unassigned files or correct a guessed owner
+in the same package. Explicit exclusions also apply to unassigned files
+outside the include list.
+A package-wide include cannot move a file from a guessed sibling. A literal
+include prefix naming the guessed directory or a path beneath it can correct
+ownership. Direct selection and Swift package dependency tracing use the
+same corrected targets. Equally specific includes retain all plausible targets
+and their package dependencies. Codebase queries retain manifest ownership
+with or without a relationship filter. The `--test swift` result filter still
+uses configured test membership.
+
+Swift recognizes direct `XCTestCase` subclasses, Swift Testing `@Test` functions
+and `@Suite` types. An extension with a `test…` method that takes no arguments stays
+unmarked because its XCTest base can live in another file.
+The .NET check recognizes test methods with xUnit, NUnit
+or MSTest attributes such as `[Fact]`, `[Test]`, `[TestMethod]` and `[STATestMethod]`.
+Without explicit includes, .NET discovery keeps every compile member of
+the configured test project, including linked helpers. A direct edit to a
+shared helper selects each compiling test project even when their directories
+are nested. Adding a recognized
+test method never removes a sibling file from discovery. Explicit includes
+and exclusions still control the configured scope.
+When MSBuild is unavailable, static discovery applies compile item includes
+and removals in declaration order against visible files. XML escapes are
+decoded before splitting file lists, so a directory such as `R&D` stays
+intact. Each `Exclude` filters only its own `Include`.
+Static analysis follows visible literal imports, including the nearest
+`Directory.Build.props` and `Directory.Build.targets`. Property-only imports
+leave compile membership alone. An unresolved import or compile expression
+can add files even when default
+compile items are disabled. Static analysis keeps visible C# candidates under
+that project, excluding build directories. This can select extra files.
+An unconditional removal after an import still takes effect. A later
+include can restore the file. A removal in a build target, a conditional
+branch or a disabled import cannot prove that the file is absent. Successful
+MSBuild evaluation remains authoritative, including an empty compile list.
+Wildcards (`*`, `?` and `**`) ignore case on
+Windows. Brackets in filenames remain literal.
+Changes to a referenced project’s C# sources reach tests through direct and
+transitive project references, including when there is no symbol reference.
+
+For `[Fact]`, the planner looks up both `Fact` and `FactAttribute`. Each can
+resolve through a local or project-wide alias or namespace import. With
+the xUnit namespace imported, even `using Fact = System.String;` leaves the method eligible
+through the xUnit `FactAttribute`. A verbatim final identifier such as `[@Check]`
+uses only its exact spelling. Escapes on qualifiers such as `[@Suite.Fact]`
+leave both spellings available. A linked file stays eligible if any compiling
+project recognizes a test method.
+These are syntax checks. A helper named `MockTests.swift` can be marked even if it
+mentions `@Test` in a string. Indirect base classes and custom attributes
+may need separate handling. Missing or incomplete parses leave the field
+absent, so absence alone does not guarantee a runnable class.
+
 Dotnet and Swift plans require explicit config to build the native source graph
 that maps changed source files to test projects or targets. `tests.dotnet.projects`
 or `tests.dotnet.solutions`, and `tests.swift.packages`, are the source-graph

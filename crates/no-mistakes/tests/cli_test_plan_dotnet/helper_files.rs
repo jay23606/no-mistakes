@@ -37,8 +37,10 @@ fn partial_test_helper_selects_owning_csproj_without_bare_target() {
         .collect();
     assert_eq!(
         selected,
-        vec!["dotnet-clients/tests/Core.Tests/GreeterTests.cs"]
+        vec![changed, "dotnet-clients/tests/Core.Tests/GreeterTests.cs"]
     );
+    assert_eq!(plan["selected_tests"][0]["kind"], "support");
+    assert!(plan["selected_tests"][1].get("kind").is_none());
     assert_eq!(
         plan["selected_tests"][0]["targets"][0]["config"],
         "dotnet-clients/tests/Core.Tests/Core.Tests.csproj"
@@ -121,29 +123,9 @@ fn static_helper_and_unreferenced_helper_never_emit_bare_dotnet_command() {
         "dotnet test dotnet-clients/tests/Core.Tests/Core.Tests.csproj --no-restore"
     );
 
-    for unreferenced_file in [
+    for file in [
         "dotnet-clients/tests/Core.Tests/UnusedHelper.cs",
         "dotnet-clients/tests/Core.Tests/IndexerHelper.cs",
-    ] {
-        let unreferenced = run(&[
-            "tests",
-            "plan",
-            "dotnet",
-            "--root",
-            root.to_str().unwrap(),
-            "--changed-file",
-            unreferenced_file,
-            "--format",
-            "commands",
-        ]);
-        assert!(unreferenced.status.success(), "{unreferenced_file}");
-        assert!(
-            stdout(&unreferenced).trim().is_empty(),
-            "{unreferenced_file}"
-        );
-    }
-
-    for file in [
         "dotnet-clients/tests/Core.Tests/CombinedTraitTests.cs",
         "dotnet-clients/tests/Core.Tests/QualifiedAttributeTests.cs",
         "dotnet-clients/tests/Core.Tests/SuffixedAttributeTests.cs",
@@ -168,4 +150,273 @@ fn static_helper_and_unreferenced_helper_never_emit_bare_dotnet_command() {
             "{file}"
         );
     }
+}
+
+#[test]
+fn method_attribute_aliases_keep_local_and_global_tests_eligible() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/test-plan/native-support-methods");
+    let output = run(&[
+        "tests",
+        "plan",
+        "dotnet",
+        "--root",
+        root.to_str().unwrap(),
+        "--changed-file",
+        "checks/Aliased.cs",
+        "--changed-file",
+        "checks/Global.cs",
+        "--changed-file",
+        "checks/Helper.cs",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let selected = plan["selected_tests"].as_array().unwrap();
+    assert_eq!(selected.len(), 3);
+    for file in ["checks/Aliased.cs", "checks/Global.cs", "checks/Helper.cs"] {
+        let test = selected
+            .iter()
+            .find(|item| item["test_file"] == file)
+            .unwrap();
+        if file == "checks/Helper.cs" {
+            assert_eq!(test["kind"], "support");
+        } else {
+            assert!(test.get("kind").is_none(), "{test}");
+        }
+    }
+}
+
+#[test]
+fn verbatim_attribute_components_keep_tests_eligible_and_discoverable() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test-plan/verbatim-attributes");
+    let files = [
+        "checks/Bare.cs",
+        "checks/Other.cs",
+        "checks/Member.cs",
+        "checks/Prefix.cs",
+        "checks/Qualified.cs",
+        "checks/Local.cs",
+        "checks/Shared.cs",
+        "checks/Helper.cs",
+        "checks/Plain.cs",
+    ];
+    let mut args = vec![
+        "tests",
+        "plan",
+        "dotnet",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+    ];
+    for path in files {
+        args.extend(["--changed-file", path]);
+    }
+    let selected = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let plan: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        plan["selected_tests"].as_array().unwrap().clone()
+    };
+    let included = selected(&args);
+    assert_eq!(included.len(), files.len());
+    for file in files {
+        let entry = included
+            .iter()
+            .find(|item| item["test_file"] == file)
+            .unwrap();
+        if file == "checks/Helper.cs" {
+            assert_eq!(entry["kind"], "support");
+        } else {
+            assert!(entry.get("kind").is_none(), "{entry}");
+        }
+    }
+
+    // Implicit discovery also retains every compiled helper.
+    args.extend(["--config", "discovery.yml"]);
+    let discovered = selected(&args);
+    for file in [
+        "checks/Bare.cs",
+        "checks/Member.cs",
+        "checks/Prefix.cs",
+        "checks/Qualified.cs",
+    ] {
+        assert!(
+            discovered.iter().any(|item| item["test_file"] == file),
+            "{file}: {discovered:?}"
+        );
+    }
+}
+
+#[test]
+fn non_test_aliases_do_not_narrow_discovery_to_helpers() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test-plan/shadowed-attributes");
+    let args = [
+        "tests",
+        "plan",
+        "dotnet",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--changed-file",
+    ];
+    for (path, support) in [
+        ("checks/Parser.cs", false),
+        ("checks/Helper.cs", true),
+        ("checks/Global.cs", true),
+    ] {
+        let mut request = args.to_vec();
+        request.push(path);
+        let output = run(&request);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let plan: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        let selected = &plan["selected_tests"][0];
+        assert_eq!(selected["test_file"], path, "{plan}");
+        assert_eq!(selected["kind"].as_str(), support.then_some("support"));
+    }
+}
+
+#[test]
+fn linked_test_and_implicit_attribute_lookup_stay_eligible() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test-plan/linked-attributes");
+    let output = run(&[
+        "tests",
+        "plan",
+        "dotnet",
+        "--root",
+        root.to_str().unwrap(),
+        "--changed-file",
+        "first/Shared.cs",
+        "--changed-file",
+        "first/Local.cs",
+        "--changed-file",
+        "last/Global.cs",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let tests = plan["selected_tests"].as_array().unwrap();
+    for path in ["first/Shared.cs", "first/Local.cs", "last/Global.cs"] {
+        let test = tests.iter().find(|test| test["test_file"] == path).unwrap();
+        assert!(test.get("kind").is_none(), "{test}");
+    }
+}
+
+#[test]
+fn mixed_framework_discovery_and_project_edges_share_attribute_lookup() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test-plan/mixed-attributes");
+    let expected = [
+        "local/Alias.cs",
+        "local/Both.cs",
+        "local/LocalLookup.cs",
+        "local/Sibling.cs",
+        "shared/Escaped.cs",
+        "shared/GlobalAlias.cs",
+        "shared/GlobalLookup.cs",
+        "shared/Qualified.cs",
+    ];
+    for changes in [&["library/Clock.cs"][..], &expected[..]] {
+        let mut args = vec![
+            "tests",
+            "plan",
+            "dotnet",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+        ];
+        for path in changes {
+            args.extend(["--changed-file", path]);
+        }
+        let output = run(&args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let plan: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        let selected = plan["selected_tests"].as_array().unwrap();
+        assert_eq!(selected.len(), expected.len(), "{plan}");
+        for path in expected {
+            assert!(
+                selected
+                    .iter()
+                    .any(|test| test["test_file"] == path && test.get("kind").is_none()),
+                "{path}: {plan}"
+            );
+        }
+    }
+}
+
+#[test]
+fn transitive_project_impact_and_linked_test_membership_preserve_selection() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test-plan/project-membership");
+    let plan = |path: &str, fallback: &str| {
+        let output = run(&[
+            "tests",
+            "plan",
+            "dotnet",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--changed-file",
+            path,
+            "--global-config-fallback",
+            fallback,
+        ]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_str::<serde_json::Value>(&stdout(&output)).unwrap()
+    };
+    for fallback in ["true", "false"] {
+        let report = plan("core/Core.cs", fallback);
+        assert_eq!(report["fallback_triggered"], false);
+        let selected = report["selected_tests"].as_array().unwrap();
+        assert_eq!(selected.len(), 2, "{report}");
+        for path in ["unit/Unit.cs", "integration/Integration.cs"] {
+            assert!(
+                selected.iter().any(|entry| entry["test_file"] == path),
+                "{report}"
+            );
+        }
+    }
+    let report = plan("first/Helper.cs", "false");
+    let selected = report["selected_tests"].as_array().unwrap();
+    assert_eq!(selected.len(), 1, "{report}");
+    assert_eq!(selected[0]["test_file"], "first/Helper.cs");
+    assert_eq!(selected[0]["kind"], "support");
+
+    let report = plan("first/ParentOnly.cs", "false");
+    let targets = report["selected_tests"][0]["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 1, "{report}");
+    assert_eq!(targets[0]["config"], "Parent.csproj");
 }
