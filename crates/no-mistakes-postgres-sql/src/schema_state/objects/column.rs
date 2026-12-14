@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaColumn {
+    /// Statement that bound this type, independent of later column changes.
+    #[serde(skip)]
+    pub statement_step: Option<usize>,
     pub name: String,
     pub data_type: String,
     /// The display spelling alone cannot distinguish a row type named text.

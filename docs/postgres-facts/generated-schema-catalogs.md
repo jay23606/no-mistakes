@@ -17,6 +17,31 @@ For migration-backed shape and naming rules, an unmatched migration scope
 produces a warning. A configured catalog can still supply the schema in that
 case.
 
+A single `CREATE TABLE` or `ALTER TABLE` resolves an unqualified type name
+in the same search path, even when its declaration is outside the migration
+set. For example, `owner_id member_key` and `payer_id member_key` can both
+refer to `audit.member_key`. A catalog that assigns one to `public.member_key`
+and the other to `audit.member_key` contradicts the statement. Both columns
+receive a `dataType` conflict at their own source lines. Neither observation
+establishes which schema was intended.
+
+The same lookup binds a scalar and its array element type. This includes
+array names such as `_member_key` reported as `member_key[]` and enums that
+an earlier schema on the search path could shadow. A single observed
+role-schema type is still possible. A later `ALTER COLUMN ... TYPE` has its
+own lookup context, even if the spelling stays the same. A direct view
+projection preserves the original lookup when `CREATE TABLE ... LIKE`
+copies the projected columns, including through aliases.
+
+For built-in arrays, `integer[]` has the exact catalog name `_int4`. A
+collision name such as `__int4` can belong to an application array. A schema
+after `pg_catalog` cannot supply `_int4`. Only the incompatible observation
+gets a conflict in these cases, so skipping it preserves the valid column.
+Snapshots omit the server version. A newer name like `_xid8` can
+still resolve to an application array on an older supported server. An explicit
+`pg_catalog._xid8` column in the same statement establishes that this array exists
+and rules out a later application schema.
+
 Migration replay gives confirmed PostgreSQL built-in array aliases the same
 column type as their bracket spelling. For example, `pg_catalog._uuid`
 supplies `uuid[]` to array checks and catalog reconciliation. Table shapes

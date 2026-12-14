@@ -29,6 +29,7 @@ pub(super) fn set_type(
             column.catalog_array.clone_from(&catalog_array);
             column.enum_type.clone_from(&binding.enum_type);
             column.domain_type.clone_from(&domain_type);
+            column.statement_step = state.type_lookup_step;
             column.type_uncertainty.clone_from(&uncertainty);
         }
     }

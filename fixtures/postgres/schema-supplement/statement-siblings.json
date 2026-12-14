@@ -1,0 +1,189 @@
+{
+  "formatVersion": 2,
+  "coverage": "complete",
+  "enums": {"item_phase": {"values": ["early", "late"]}},
+  "schema": "public",
+  "tables": {
+    "builtin_change": {
+      "columns": {
+        "first_id": {"dataType": "integer[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit._int4", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "builtin_match": {
+      "columns": {
+        "first_id": {"dataType": "integer[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "integer[]", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "builtin_flags": {
+      "columns": {
+        "first_id": {"dataType": "boolean[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit._bool", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "collision": {
+      "columns": {
+        "first_id": {"dataType": "integer[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit._int4[]", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "suffixed": {
+      "columns": {
+        "first_id": {"dataType": "boolean[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit._bool_1", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "late_owner": {
+      "columns": {
+        "first_id": {"dataType": "integer[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit._int4", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "late_flag": {
+      "columns": {
+        "first_id": {"dataType": "boolean[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.bool[]", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "legacy": {
+      "columns": {
+        "value_1": {"dataType": "audit.int4multirange[]", "nullable": true, "ordinalPosition": 1},
+        "value_2": {"dataType": "audit.int8multirange[]", "nullable": true, "ordinalPosition": 2},
+        "value_3": {"dataType": "audit.datemultirange[]", "nullable": true, "ordinalPosition": 3},
+        "value_4": {"dataType": "audit.nummultirange[]", "nullable": true, "ordinalPosition": 4},
+        "value_5": {"dataType": "audit.tsmultirange[]", "nullable": true, "ordinalPosition": 5},
+        "value_6": {"dataType": "audit.tstzmultirange[]", "nullable": true, "ordinalPosition": 6},
+        "value_7": {"dataType": "audit.pg_snapshot[]", "nullable": true, "ordinalPosition": 7},
+        "value_8": {"dataType": "audit.regcollation[]", "nullable": true, "ordinalPosition": 8},
+        "value_9": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 9},
+        "value_10": {"dataType": "audit.pg_attribute[]", "nullable": true, "ordinalPosition": 10},
+        "value_11": {"dataType": "audit.pg_class[]", "nullable": true, "ordinalPosition": 11},
+        "value_12": {"dataType": "audit.pg_proc[]", "nullable": true, "ordinalPosition": 12},
+        "value_13": {"dataType": "audit.pg_type[]", "nullable": true, "ordinalPosition": 13}
+      }
+    },
+    "witness": {
+      "columns": {
+        "first_id": {"dataType": "xid8[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "xid8[]", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "brackets": {
+      "columns": {
+        "first_id": {"dataType": "pg_snapshot[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.pg_snapshot[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "pg_snapshot[]", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "quoted": {
+      "columns": {
+        "first_id": {"dataType": "regcollation[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.regcollation[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "regcollation[]", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "scalar_proof": {
+      "columns": {
+        "first_id": {"dataType": "xid8[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "xid8", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "upgraded": {
+      "columns": {
+        "first_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "xid8", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "changed_proof": {
+      "columns": {
+        "first_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "xid8", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "together": {
+      "columns": {
+        "first_id": {"dataType": "xid8[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.xid8[]", "nullable": true, "ordinalPosition": 2},
+        "proof": {"dataType": "xid8", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "view_copy": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "view_chain": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 2},
+        "revision": {"dataType": "integer", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "view_split": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "generated": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key[]", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key[]", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "phases": {
+      "columns": {
+        "first_id": {"dataType": "public.item_phase", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_phase", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "added": {
+      "columns": {
+        "seed": {"dataType": "integer", "nullable": true, "ordinalPosition": 1},
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 2},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 3}
+      }
+    },
+    "retyped": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "aliases": {
+      "columns": {
+        "owner_ids": {"dataType": "public.item_key[]", "nullable": true, "ordinalPosition": 1},
+        "payer_ids": {"dataType": "audit._item_key", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "seeds": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1}
+      }
+    },
+    "copied": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "distinct_names": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.\"Item_Key\"", "nullable": true, "ordinalPosition": 2}
+      }
+    },
+    "renamed": {
+      "columns": {
+        "first_id": {"dataType": "public.item_key", "nullable": true, "ordinalPosition": 1},
+        "second_id": {"dataType": "audit.item_key", "nullable": true, "ordinalPosition": 2}
+      }
+    }
+  }
+}

@@ -66,6 +66,7 @@ pub(super) fn build_column(
             catalog_text: binding.catalog_text(state, &col.data_type),
             catalog_array: catalog_array.map(str::to_owned),
             domain_type: binding.domain_name(&col.data_type),
+            statement_step: state.type_lookup_step,
             type_uncertainty: binding.uncertainty(&col_prov),
             enum_type: binding.enum_type,
             nullable: col.nullable,
