@@ -27,6 +27,8 @@ pub struct TestProject {
 #[derive(Default)]
 pub(super) struct ParsedOptions {
     pub(super) uncertain_config_line: Option<u32>,
+    pub(super) directory_error: Option<String>,
+    pub(super) directory_accessor: Option<PathBuf>,
     pub(super) name: Option<String>,
     pub(super) test_dir: Option<String>,
     pub(super) directory_unknown: bool,
@@ -78,5 +80,43 @@ impl PlaywrightConfig {
         warnings.sort();
         warnings.dedup();
         warnings
+    }
+}
+
+impl ParsedOptions {
+    pub(super) fn needs_directory_recovery(
+        &self,
+        graph: bool,
+        unknown: impl FnOnce() -> bool,
+    ) -> bool {
+        // Runner resolution understands constants. A getter, however, is a
+        // definite override even when the root directory cannot be read.
+        (graph && self.directory_error.is_some()) || (self.inherits_directory() && unknown())
+    }
+
+    fn inherits_directory(&self) -> bool {
+        self.test_dir.is_none()
+            && self.directory_accessor.is_none()
+            && self.directory_error.is_none()
+    }
+
+    pub(super) fn validate_directory(&self, root: &Self) -> anyhow::Result<()> {
+        let source = if self.inherits_directory() {
+            root
+        } else {
+            self
+        };
+        if let Some(error) = &source.directory_error {
+            let project = source
+                .name
+                .as_ref()
+                .map(|name| format!(" (project {name})"))
+                .unwrap_or_default();
+            anyhow::bail!("{error}{project}");
+        }
+        super::validate_directory_accessor(
+            source.directory_accessor.as_deref(),
+            source.name.as_deref(),
+        )
     }
 }

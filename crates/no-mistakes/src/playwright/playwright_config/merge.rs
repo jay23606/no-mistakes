@@ -25,9 +25,10 @@ pub(super) fn merge_project(
     config_dir: &Path,
     root: &ParsedOptions,
     project: Option<ParsedOptions>,
-) -> TestProject {
+) -> anyhow::Result<TestProject> {
     let project = project.unwrap_or_default();
 
+    project.validate_directory(root)?;
     let mut test_match = project
         .test_match
         .or_else(|| root.test_match.clone())
@@ -37,7 +38,7 @@ pub(super) fn merge_project(
         });
     let mut test_ignore = root.test_ignore.clone().unwrap_or_default();
     test_ignore.extend(project.test_ignore.unwrap_or_default());
-    TestProject {
+    Ok(TestProject {
         name: project.name.or_else(|| root.name.clone()),
         config_dir: config_dir.to_path_buf(),
         test_dir: project
@@ -59,7 +60,7 @@ pub(super) fn merge_project(
         test_id_attribute: project
             .test_id_attribute
             .or_else(|| root.test_id_attribute.clone()),
-    }
+    })
 }
 
 pub(super) fn parse_options<'a>(
@@ -82,18 +83,11 @@ pub(super) fn parse_options<'a>(
         let mut seen = std::collections::BTreeSet::new();
         expression_config_object(value, bindings, &mut seen)
     });
-    if matches!(lookup(object, bindings, "testDir"), Property::Accessor(_)) {
-        let project =
-            property_expression(object, "name").and_then(|value| optional_string(value, source));
-        anyhow::bail!(
-            "{}: unsupported method or accessor for testDir{}",
-            path.display(),
-            project
-                .map(|name| format!(" (project {name})"))
-                .unwrap_or_default()
-        );
-    }
-
+    let directory_accessor = matches!(lookup(object, bindings, "testDir"), Property::Accessor(_))
+        .then(|| path.to_owned());
+    let directory = property_expression(object, "testDir")
+        .map(|value| required_string(value, source, "testDir"))
+        .transpose();
     let patterns = |key: &'static str| match lookup(object, bindings, key) {
         Property::Value(p, _) => Some(crate::playwright::test_patterns::Patterns::parse(
             &p.value,
@@ -109,23 +103,13 @@ pub(super) fn parse_options<'a>(
     };
     Ok(ParsedOptions {
         uncertain_config_line: None,
+        directory_accessor,
         name: property_expression(object, "name").and_then(|value| optional_string(value, source)),
-        test_dir: property_expression(object, "testDir")
-            .map(|value| {
-                required_string(value, source, "testDir").map_err(|error| {
-                    let project = property_expression(object, "name")
-                        .and_then(|value| optional_string(value, source));
-                    anyhow::anyhow!(
-                        "{}: {}{}",
-                        path.display(),
-                        error,
-                        project
-                            .map(|name| format!(" (project {name})"))
-                            .unwrap_or_default()
-                    )
-                })
-            })
-            .transpose()?,
+        directory_error: directory
+            .as_ref()
+            .err()
+            .map(|e| format!("{}: {e}", path.display())),
+        test_dir: directory.ok().flatten(),
         directory_unknown: false,
         test_match: patterns("testMatch"),
         test_ignore: patterns("testIgnore"),

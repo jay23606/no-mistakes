@@ -307,6 +307,17 @@ Playwright matcher fallbacks,
 default `warn` policy, downstream consumers that read `fallback_triggered`
 (such as [`impacted-checks`](impacted-checks.md) and `tests comment`) reflect
 that fallback state. `--format explain` shows the same diagnostic in the plan.
+Playwright plans reject an effective `testDir` getter, setter, or method even
+in an environment that runs all tests. That environment still needs a known
+directory to assign tests to each project. Vitest filename fallback still
+reserves specs in sibling Playwright projects with known directories.
+When every project supplies its own directory, an unused root getter
+does not block the plan. A default project still needs the root directory.
+
+An unresolved project `testDir` such as `getDirectory()` also causes exit 2.
+Spreading unknown options after a dynamic project or inherited root directory
+does not clear this error. Supply a literal directory after the spread.
+
 Playwright matcher warnings apply to the projects that own the selected tests,
 including when several projects in one config are unnamed.
 When a nested config matches only through a fallback matcher, the plan keeps

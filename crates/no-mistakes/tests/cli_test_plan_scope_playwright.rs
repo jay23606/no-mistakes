@@ -327,3 +327,84 @@ fn playwright_initializer_mutation_keeps_known_projects_and_warns() {
     assert!(String::from_utf8_lossy(&strict.stderr)
         .contains("Cannot determine all Playwright projects"));
 }
+
+#[test]
+fn playwright_run_all_rejects_an_effective_directory_getter() {
+    let root = common::fixture("playwright-runner-directory");
+    let output = run(&[
+        "tests",
+        "plan",
+        "playwright",
+        "--environment",
+        "all",
+        "--changed-file",
+        "tests/login.spec.ts",
+        "--root",
+        root.to_str().unwrap(),
+        "--json",
+    ]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        error.contains("unsupported method or accessor for testDir (project mobile)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn vitest_fallback_reserves_playwright_siblings_of_directory_getters() {
+    let root = common::fixture("playwright-sibling-reservation");
+    let plan = run_plan(&[
+        "tests",
+        "plan",
+        "vitest",
+        "--root",
+        root.to_str().unwrap(),
+        "--changed-file",
+        "browser/orders.spec.ts",
+        "--changed-file",
+        "unit/prices.spec.ts",
+        "--json",
+    ]);
+    assert_eq!(
+        plan["selected_tests"].as_array().unwrap().len(),
+        1,
+        "{plan}"
+    );
+    assert_eq!(
+        plan["selected_tests"][0]["test_file"],
+        "unit/prices.spec.ts"
+    );
+}
+
+#[test]
+fn playwright_explicit_directories_skip_the_root_getter() {
+    let root = common::fixture("playwright-inherited-directory");
+    let path = root.to_str().unwrap();
+    let plan = run_plan(&[
+        "tests",
+        "plan",
+        "playwright",
+        "--root",
+        path,
+        "--environment",
+        "all",
+        "--changed-file",
+        "browser/orders.spec.ts",
+        "--json",
+    ]);
+    let report = run_plan(&["playwright", "tests", "--root", path, "--json"]);
+    for (items, key) in [
+        (&plan["selected_tests"], "test_file"),
+        (&report["tests"], "file"),
+    ] {
+        let files: Vec<_> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item[key].as_str().unwrap())
+            .collect();
+        assert_eq!(files, ["browser/orders.spec.ts", "mobile/pay.spec.ts"]);
+    }
+}

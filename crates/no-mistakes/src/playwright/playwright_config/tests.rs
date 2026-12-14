@@ -117,6 +117,30 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
             Some(&graph),
         )
     };
+    for (file, dir) in [
+        ("restored-helper.config.cjs", "mobile"),
+        ("logged-directory.config.ts", "browser"),
+        ("constant-directory.config.ts", "mobile"),
+        ("wrapped-directory.config.ts", "browser"),
+        ("helper-directory.config.ts", "mobile"),
+    ] {
+        assert_eq!(load(file).unwrap().projects[0].test_dir, dir, "{file}");
+    }
+    for file in [
+        "mutated-project-directory.config.ts",
+        "shadowed-directory.config.ts",
+        "shadowed-arrow.config.ts",
+        "replaced-helper.config.cjs",
+    ] {
+        assert!(load(file).is_err(), "{file}");
+    }
+    for file in [
+        "reassigned-directory.config.ts",
+        "redeclared-directory.config.js",
+    ] {
+        let error = load(file).err().expect(file);
+        assert!(error.to_string().contains("testDir"), "{file}: {error}");
+    }
     assert!(load("override.config.ts")
         .err()
         .unwrap()
@@ -189,6 +213,7 @@ fn graph_distinguishes_empty_spreads_from_partial_imports() {
         ("imported-restored.config.ts", "restored"),
         ("spread-profile.config.ts", "restored"),
         ("namespace-profile.config.ts", "namespace"),
+        ("getter-replaced-projects.config.ts", "browser"),
         ("logical-workers.config.ts", "browser"),
         ("conditional-bracket.config.ts", "browser"),
         ("bound-wrapper.config.ts", "desktop"),

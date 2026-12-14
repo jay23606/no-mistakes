@@ -230,3 +230,57 @@ fn playwright_config_parser_covers_project_defaults() {
     }
     assert!(!policy_names.contains("root-spread-missing"));
 }
+
+#[test]
+fn playwright_directories_reject_only_effective_accessors() {
+    let root = fixture("directory-accessors");
+    let parse = |file: &str| {
+        let path = root.join(file);
+        let source = std::fs::read_to_string(&path).unwrap();
+        parse_playwright_fixture(&source, &path, &root)
+    };
+    for file in [
+        "root.ts",
+        "project.ts",
+        "spread.ts",
+        "empty.ts",
+        "inherited.ts",
+        "opaque.ts",
+        "nested-opaque.ts",
+    ] {
+        let error = parse(file).err().expect(file).to_string();
+        assert!(
+            error.contains("unsupported method or accessor for testDir"),
+            "{error}"
+        );
+        assert_eq!(
+            error.contains("(project mobile)"),
+            matches!(file, "project.ts" | "spread.ts")
+        );
+    }
+    for file in ["reassigned.ts", "reassigned-root.ts"] {
+        assert!(parse(file)
+            .err()
+            .expect(file)
+            .to_string()
+            .contains("testDir"));
+    }
+    let error = parse("dynamic.ts")
+        .err()
+        .expect("inherited dynamic testDir");
+    assert!(error.to_string().contains("testDir"), "{error}");
+    let overridden = parse("dynamic-overridden.ts")
+        .unwrap()
+        .into_projects(&root, "dynamic-overridden.ts");
+    assert_eq!(overridden[0].scope.as_deref(), Some("mobile"));
+    let projects = parse("restored.ts")
+        .unwrap()
+        .into_projects(&root, "restored.ts");
+    assert_eq!(
+        projects
+            .iter()
+            .map(|p| p.scope.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["root", "mobile", "desktop"]
+    );
+}

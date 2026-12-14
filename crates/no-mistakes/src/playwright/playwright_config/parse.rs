@@ -59,15 +59,8 @@ fn parse_program_partial(
         projects: Vec::new(),
     };
     let Some((root_object, merged)) = default_export_object(program, &bindings) else {
-        if let Some(line) = super::imported_default_line(program, &bindings, source) {
-            let error = UnresolvedProjects(path.to_owned(), line, Cause::Import);
-            return Ok((empty(), vec![(None, error.into())]));
-        }
-        let mut config = empty();
-        config
-            .projects
-            .push(merge_project(config_dir, &ParsedOptions::default(), None));
-        return Ok((config, Vec::new()));
+        let line = super::imported_default_line(program, &bindings, source);
+        return recovery::missing_export(path, config_dir, line);
     };
     let unresolved =
         |cause| UnresolvedProjects(path.to_owned(), projects_line(root_object, source), cause);
@@ -82,13 +75,11 @@ fn parse_program_partial(
         config.name = super::partial_identity::stable_name(program, source);
         return Ok((config, vec![(None, unresolved(cause).into())]));
     }
-    let mut root_options = match parse_options(root_object, source, path, &bindings) {
-        Err(_) if opaque_name => {
-            return Ok((empty(), vec![(None, unresolved(Cause::Directory).into())]))
-        }
-        result => result?,
-    };
+    let mut root_options = parse_options(root_object, source, path, &bindings)?;
     if opaque_name {
+        if root_options.directory_error.is_some() || root_options.directory_accessor.is_some() {
+            return Ok((empty(), vec![(None, unresolved(Cause::Directory).into())]));
+        }
         root_options.name = None;
         root_options.uncertain_config_line = Some(projects_line(root_object, source));
     }
@@ -97,13 +88,9 @@ fn parse_program_partial(
         .zip(root_options.name.as_deref())
         .is_some_and(|(want, name)| want != name)
     {
-        return Ok((
-            PlaywrightConfig {
-                name: root_options.name,
-                projects: Vec::new(),
-            },
-            Vec::new(),
-        ));
+        let mut config = empty();
+        config.name = root_options.name;
+        return Ok((config, Vec::new()));
     }
     let mut project_objects = project_objects(root_object, &bindings, graph.is_some());
     if graph.is_some() && super::ast_nav::may_override_selection(root_object) {
@@ -125,15 +112,15 @@ fn parse_program_partial(
         return Ok((
             PlaywrightConfig {
                 name: root_options.name.clone(),
-                projects: vec![merge_project(config_dir, &root_options, None)],
+                projects: vec![merge_project(config_dir, &root_options, None)?],
             },
             Vec::new(),
         ));
     }
+
+    recovery::validate_shared(&root_options, &project_objects, &bindings)?;
     let mut projects = Vec::new();
     let mut failures = ProjectFailures::new();
-    // A resolved list can still inherit an obscured directory, including
-    // when the list is empty and Playwright creates a default project.
     root_options.directory_unknown = root_unknown
         && matches!(
             super::ast_nav::lookup(root_object, &bindings, "projects"),
@@ -141,32 +128,30 @@ fn parse_program_partial(
         );
     for project_object in project_objects {
         let Some(project_object) = project_object else {
-            if !failures
-                .iter()
-                .any(|(_, error)| error.is::<UnresolvedProjects>())
-            {
-                let cause = if default_dir_unknown {
-                    Cause::Directory
-                } else {
-                    Cause::List
-                };
-                failures.push((None, unresolved(cause).into()));
-            }
+            recovery::record_missing(&mut failures, || {
+                unresolved(Cause::missing_project(default_dir_unknown))
+            });
             continue;
         };
         match parse_options(project_object, source, path, &bindings) {
             Ok(options)
-                if options.test_dir.is_none() && (root_unknown || unknown_dir(project_object)) =>
+                if options.needs_directory_recovery(graph.is_some(), || {
+                    root_unknown || unknown_dir(project_object)
+                }) =>
             {
                 failures.push((options.name, unresolved(Cause::Directory).into()));
             }
-            Ok(options) => projects.push(merge_project(config_dir, &root_options, Some(options))),
-            Err(_) if opaque_name => failures.push((None, unresolved(Cause::Directory).into())),
-            Err(error) => {
-                let name = super::ast_nav::property_expression(project_object, "name")
-                    .and_then(|value| super::literals::optional_string(value, source));
-                failures.push((name, error));
+            Ok(options) => {
+                let name = options.name.clone();
+                match merge_project(config_dir, &root_options, Some(options)) {
+                    Ok(project) => projects.push(project),
+                    Err(_) if opaque_name => {
+                        failures.push((None, unresolved(Cause::Directory).into()))
+                    }
+                    Err(error) => failures.push((name, error)),
+                }
             }
+            Err(error) => failures.push((None, error)),
         }
     }
     if let Some((graph, _)) =
@@ -187,7 +172,7 @@ fn parse_program_partial(
             &mut failures,
             recovered,
             complete,
-        );
+        )?;
     }
     Ok((
         PlaywrightConfig {

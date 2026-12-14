@@ -28,6 +28,8 @@ mod calls {
         )
     }
 }
+mod bindings;
+use bindings::stable_bindings;
 mod exports;
 mod function_returns;
 mod imports;
@@ -36,7 +38,7 @@ mod objects;
 mod root_options;
 mod root_spreads;
 
-use crate::integration_tests::test_config::shared_project_arrays::top_level_function_bodies;
+use crate::integration_tests::test_config::shared_project_arrays::parameterless_functions as top_level_function_bodies;
 use function_returns::body_return_options;
 use imports::{import_bindings, ImportBinding};
 pub(super) use root_options::{root_options, root_options_inner};
@@ -70,7 +72,13 @@ fn project_options_inner(
     let mut ctx = Ctx {
         is_test_object: false,
         source,
-        bindings: shared::top_level_object_bindings(program),
+        bindings: stable_bindings(
+            program,
+            object
+                .properties
+                .iter()
+                .any(|p| matches!(p, oxc_ast::ast::ObjectPropertyKind::SpreadProperty(_))),
+        ),
         functions: top_level_function_bodies(program),
         imports: import_bindings(program),
         resolver,
@@ -80,13 +88,6 @@ fn project_options_inner(
         object_seen: &mut object_seen,
         reassigned: BTreeSet::new(),
     };
-    if object
-        .properties
-        .iter()
-        .any(|p| matches!(p, oxc_ast::ast::ObjectPropertyKind::SpreadProperty(_)))
-    {
-        crate::playwright::playwright_config::exclude_written(program, &mut ctx.bindings);
-    }
     root_spreads::project_options(object, &mut ctx)
 }
 

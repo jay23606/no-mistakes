@@ -66,6 +66,7 @@ pub(super) fn merge_property(
         Some("name") => options.name = shared::optional_string(value, ctx.source),
         Some("testDir") => {
             // A later spread or declaration can replace an unreadable directory.
+            options.directory_accessor = None;
             options.directory_unknown = false;
             let directory = shared::required_string(value, ctx.source, "testDir");
             options.directory_error = directory.as_ref().err().map(ToString::to_string);
@@ -95,7 +96,7 @@ pub(super) fn merge_property(
 }
 
 pub(super) fn obscure_selection(options: &mut Options, ctx: &Ctx<'_, '_>, span: oxc_span::Span) {
-    options.directory_error = None;
+    // An opaque spread cannot prove that an earlier invalid directory was replaced.
     options.directory_unknown = true;
     options.test_match = Some(Patterns::opaque_spread(
         span,
@@ -125,12 +126,16 @@ pub(super) fn merge_options(base: &mut Options, next: Options) {
     if next.name.is_some() {
         base.name = next.name;
     }
-    if next.test_dir.is_some() || next.directory_error.is_some() || next.directory_unknown {
-        base.directory_unknown = next.directory_unknown;
+    if next.test_dir.is_some()
+        || next.directory_accessor.is_some()
+        || next.directory_error.is_some()
+    {
+        base.directory_accessor = next.directory_accessor;
         base.directory_error = next.directory_error;
-        if !next.directory_unknown || next.test_dir.is_some() {
-            base.test_dir = next.test_dir;
-        }
+        base.test_dir = next.test_dir;
+        base.directory_unknown = next.directory_unknown;
+    } else {
+        base.directory_unknown |= next.directory_unknown;
     }
     if next.test_match.is_some() {
         base.test_match = next.test_match;
