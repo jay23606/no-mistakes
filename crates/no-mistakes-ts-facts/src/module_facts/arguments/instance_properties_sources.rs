@@ -1,3 +1,4 @@
+use super::super::absent::DelayFlag;
 use super::super::{ArgumentValue, Projector};
 use super::ast::{InstancePropertyEvidence, InstancePropertyValue};
 use super::{scope, InstanceWalk};
@@ -6,6 +7,8 @@ use oxc_ast::AstKind;
 use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use serde_json::Value;
+
+type DelayEntry = (String, Option<InstancePropertyValue>);
 
 impl<'a> Projector<'a, '_> {
     pub(super) fn fold_assign_chain(
@@ -83,7 +86,10 @@ impl<'a> Projector<'a, '_> {
                 continue;
             };
             for (key, value) in entries {
-                ev.record_write(key, value);
+                match value {
+                    Some(value) => ev.record_write(key, value),
+                    None => ev.invalidate_key(Some(&key)),
+                }
             }
         }
     }
@@ -91,7 +97,7 @@ impl<'a> Projector<'a, '_> {
     fn closed_object_delay_entries(
         &mut self,
         object: &'a ObjectExpression<'a>,
-    ) -> Option<Vec<(String, InstancePropertyValue)>> {
+    ) -> Option<Vec<DelayEntry>> {
         let mut entries = Vec::with_capacity(object.properties.len());
         for property in &object.properties {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
@@ -101,10 +107,7 @@ impl<'a> Projector<'a, '_> {
                 .then(|| crate::ast::property_key_name(&property.key))
                 .flatten()
                 .filter(|k| k != "__proto__" && k.len() <= 128)?;
-            entries.push((
-                key.into_owned(),
-                self.classify_delay_value(&property.value)?,
-            ));
+            entries.push((key.into_owned(), self.classify_delay_value(&property.value)));
         }
         Some(entries)
     }
@@ -113,20 +116,11 @@ impl<'a> Projector<'a, '_> {
         &mut self,
         expr: &Expression<'a>,
     ) -> Option<InstancePropertyValue> {
-        if self.remaining == 0 {
-            return None;
-        }
-        if self.is_absent_or_non_finite(expr, 0) {
-            return Some(InstancePropertyValue::AbsentOrNonFinite);
-        }
-        if self.remaining == 0 {
-            return None;
-        }
-        if self.is_known_non_numeric(expr, 0) {
-            return Some(InstancePropertyValue::Invalid);
-        }
-        if self.remaining == 0 {
-            return None;
+        match self.delay_flag(expr, 0) {
+            DelayFlag::Absent => return Some(InstancePropertyValue::AbsentOrNonFinite),
+            DelayFlag::NonNumeric => return Some(InstancePropertyValue::Invalid),
+            DelayFlag::Incomplete => return None,
+            DelayFlag::Other | DelayFlag::NeedsNumber => {}
         }
         match self.value(expr, 0) {
             ArgumentValue::Scalar(Value::Number(num))

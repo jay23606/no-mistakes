@@ -88,10 +88,11 @@ pub(super) fn collect(
             }
             _ => continue,
         };
+        const CALL_BUDGET: usize = 256;
         let mut projector = Projector {
             semantic,
             call_offset: offset,
-            remaining: 256,
+            remaining: CALL_BUDGET,
             exported: &exported,
             immutable: &mut immutable,
             temp_factories: &temp_factories,
@@ -115,7 +116,17 @@ pub(super) fn collect(
                 }
             })
             .collect();
-        let (absent, non_numeric) = projector.collect_delay_slot_flags(arguments, spread_from);
+        // A large unrelated literal must not prevent classification of a
+        // runtime delay. Bound the flag pass separately and charge its work
+        // against the remaining budget for subsequent projections.
+        let remaining = projector.remaining;
+        projector.remaining = CALL_BUDGET;
+        let (absent, non_numeric, incomplete) =
+            projector.collect_delay_slot_flags(arguments, spread_from, &values);
+        projector.remaining = remaining.saturating_sub(CALL_BUDGET - projector.remaining);
+        if !incomplete.is_empty() {
+            provenance.incomplete_delay_args.insert(offset, incomplete);
+        }
         if !absent.is_empty() {
             provenance.absent_or_non_finite_args.insert(offset, absent);
         }
@@ -142,6 +153,7 @@ pub(super) fn collect(
         provenance.call_guards.clear();
         provenance.absent_or_non_finite_args.clear();
         provenance.non_numeric_args.clear();
+        provenance.incomplete_delay_args.clear();
         provenance.instance_properties.clear();
         provenance.call_derived_constructs.clear();
         for call in result.values_mut() {
