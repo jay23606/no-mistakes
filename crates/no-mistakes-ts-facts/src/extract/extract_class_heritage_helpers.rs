@@ -10,6 +10,16 @@ fn record_class_base_construction(
     class_id: CallableId,
     class: &Class<'_>,
 ) {
+    record_class_base_construction_inner(collector, class_name, class_id, class, true);
+}
+
+fn record_class_base_construction_inner(
+    collector: &mut ImportCollector,
+    class_name: &str,
+    class_id: CallableId,
+    class: &Class<'_>,
+    record_namespace: bool,
+) {
     let Some(expression) = class.heritage_expression() else {
         return;
     };
@@ -29,7 +39,9 @@ fn record_class_base_construction(
     collector
         .class_declaration_lines
         .push((class_id, import_line_at(&collector.line_starts, class.span.start as usize)));
-    record_class_namespace_facts(collector, class_id, class);
+    if record_namespace {
+        record_class_namespace_facts(collector, class_id, class);
+    }
     collector.function_calls.push(FunctionCall {
         caller: Some(class_name.to_string()),
         caller_id: Some(class_id),
@@ -72,4 +84,51 @@ fn record_class_base_symbol_reference(
         static_arg: None,
         static_cwd: None,
     });
+}
+
+fn record_inline_anonymous_subclass_new(
+    collector: &mut ImportCollector,
+    new: &NewExpression<'_>,
+) -> bool {
+    let Expression::ClassExpression(class) = new.callee.get_inner_expression() else {
+        return false;
+    };
+    if class.id.is_some() || class.heritage_expression().and_then(simple_callee_name).is_none() {
+        return false;
+    }
+    collector.function_calls.push(FunctionCall {
+        caller: collector.current_function(),
+        caller_id: collector.current_function_id(),
+        syntactic_caller: collector.current_syntactic_caller(),
+        static_cwd: None,
+        callee: format!("<class@{}>", class.span.start),
+        line: import_line_at(&collector.line_starts, new.span.start as usize),
+        offset: new.span.start,
+        is_callback: false,
+        invocation: InvocationKind::Construct,
+        target_identity: CallTargetIdentity::RepositoryFunction,
+        callee_binding_scope: Some(collector.current_lexical_scope_id()),
+        static_arg: new.arguments.first().and_then(static_path_argument),
+    });
+    true
+}
+
+fn visit_anonymous_subclass_expression<'a>(
+    collector: &mut ImportCollector,
+    class: &Class<'a>,
+) -> bool {
+    if class.heritage_expression().and_then(simple_callee_name).is_none() {
+        return false;
+    }
+    let name = format!("<class@{}>", class.span.start);
+    let scope = collector.callable_scope_name(&name);
+    let class_id = CallableId(class.span.start);
+    collector.record_callable_binding_id(&name, class_id);
+    collector.callable_scope_ids.insert((class_id, scope.clone()));
+    let decorated_members = record_class_member_calls(collector, Some(&scope), class_id, class);
+    record_class_base_construction_inner(collector, &scope, class_id, class, false);
+    collector.callable_scopes.insert(scope.clone());
+    collector.class_scopes.insert(scope);
+    walk_class_with_scoped_methods(collector, &name, class_id, class, decorated_members);
+    true
 }

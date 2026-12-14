@@ -55,3 +55,123 @@ fn forbidden_calls_instance_getters_check_json_snapshot() {
         &[],
     );
 }
+
+#[test]
+fn mixed_language_receivers_check_json_snapshot() {
+    use super::check_json_snapshot::{assert_saved_fixture_report, rules_path};
+    let root = rules_path(
+        "queue-no-enqueue-in-transaction",
+        "fixture",
+        "mixed-language-receivers",
+    );
+    let reports = assert_saved_fixture_report(
+        "mixed_language_receivers",
+        &[
+            ("queue", root.clone(), root.join(".no-mistakes.yml")),
+            (
+                "forbidden_finding",
+                root.clone(),
+                root.join("forbidden-finding.yml"),
+            ),
+            (
+                "forbidden_transitive",
+                root.clone(),
+                root.join("forbidden-transitive.yml"),
+            ),
+        ],
+        &[],
+        &[],
+    );
+    let queue_lines: Vec<_> = reports["queue"]["report"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["import"] == "this.items")
+        .map(|finding| finding["line"].as_u64().unwrap())
+        .collect();
+    let mut queue_lines = queue_lines;
+    queue_lines.sort_unstable();
+    assert_eq!(
+        queue_lines,
+        vec![6, 20, 28, 42, 49, 56, 77, 84, 91, 98, 105, 112, 126, 164],
+        "expected JS-overridden, exported-JS, delegated-accessor, and protected receivers only"
+    );
+    let mut finding_lines: Vec<_> = reports["forbidden_finding"]["report"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["import"] == "this.items")
+        .map(|finding| finding["line"].as_u64().unwrap())
+        .collect();
+    finding_lines.sort_unstable();
+    assert_eq!(
+        finding_lines,
+        vec![6, 20, 28, 42, 49, 56, 77, 84, 91, 98, 105, 112, 126, 140, 164]
+    );
+    let mut transitive: Vec<_> = reports["forbidden_transitive"]["report"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["file"].as_str().unwrap().to_owned(),
+                finding["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    transitive.sort();
+    assert_eq!(
+        transitive,
+        vec![
+            ("src/js-cjs.cjs".to_owned(), 7),
+            ("src/js-sub.mjs".to_owned(), 28),
+            ("src/js-sub.mjs".to_owned(), 36),
+            ("src/js-sub.mjs".to_owned(), 55),
+            ("src/js-sub.mjs".to_owned(), 63),
+            ("src/js-sub.mjs".to_owned(), 90),
+            ("src/js-sub.mjs".to_owned(), 102),
+            ("src/js-sub.mjs".to_owned(), 110),
+            ("src/js-sub.mjs".to_owned(), 130),
+            ("src/js-sub.mjs".to_owned(), 147),
+            ("src/js-sub.mjs".to_owned(), 161),
+            ("src/js-sub.mjs".to_owned(), 194),
+            ("src/ts-sub.ts".to_owned(), 9),
+        ]
+    );
+}
+
+#[test]
+fn forbidden_calls_super_class_aliases_check_json_snapshot() {
+    use super::check_json_snapshot::assert_saved_fixture_report;
+    let fixture = git_tracked_rule::materialize_rule("forbidden-calls", "super-class-aliases");
+    let root = fixture.path().to_path_buf();
+    let reports = assert_saved_fixture_report(
+        "forbidden_calls_super_class_aliases",
+        &[("transitive", root.clone(), root.join(".no-mistakes.yml"))],
+        &[],
+        &[],
+    );
+    let mut hits: Vec<_> = reports["transitive"]["report"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["file"].as_str().unwrap().to_owned(),
+                finding["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    hits.sort();
+    assert_eq!(
+        hits,
+        vec![
+            ("src/inline-subclass.mjs".to_owned(), 5),
+            ("src/inline-subclass.mjs".to_owned(), 19),
+            ("src/same-name.ts".to_owned(), 1),
+            ("src/single-hop.ts".to_owned(), 1),
+            ("src/static-alias.ts".to_owned(), 1),
+            ("src/two-hop.ts".to_owned(), 1),
+        ]
+    );
+}
