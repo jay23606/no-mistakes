@@ -2,11 +2,12 @@ use super::{Token, TokenWithSpan};
 use std::collections::BTreeSet;
 
 mod blocks;
-use blocks::{branch_header_end, has_closing_label, Block};
+use blocks::{branch_header_end, starts_sql, Block};
 mod rollback;
 mod transfers;
 pub(super) use rollback::mark_rollbackable;
 pub(in crate::migration) use rollback::RollbackableBlocks;
+use transfers::SkipTarget;
 
 pub(in crate::migration) use blocks::has_exception_handler;
 
@@ -22,7 +23,8 @@ pub(in crate::migration) struct Scope {
     pending_label: Option<String>,
     next_statement: usize,
     unmodeled_jump: bool,
-    commit_at: Option<usize>,
+    txn_at: Option<usize>,
+    closed_commit_loop: bool,
     rollbackable_blocks: Vec<(usize, usize)>,
     // Unconditional RETURN makes the remaining body unreachable; conditional RETURN makes it conditional.
     execution_stopped: bool,
@@ -32,7 +34,7 @@ pub(in crate::migration) struct Scope {
     // Block depth of an unconditional RAISE EXCEPTION; the rest of that block is
     // unreachable until its EXCEPTION handler (or the block end) is reached.
     raised_at: Option<usize>,
-    skipped_until: Option<usize>,
+    skipped_until: Option<SkipTarget>,
     jump_targets: BTreeSet<usize>,
 }
 
@@ -41,6 +43,13 @@ pub(in crate::migration) enum ExecutionState {
     Definite,
     Conditional,
     Unreachable,
+}
+
+pub(super) struct StepState {
+    pub(super) pending_loop: bool,
+    pub(super) was_raised: bool,
+    pub(super) branch_stopped: bool,
+    pub(super) was_skipped: bool,
 }
 
 impl Scope {
@@ -67,13 +76,16 @@ impl Scope {
     ) -> ExecutionState {
         let statement = self.next_statement;
         self.next_statement += 1;
-        self.commit_at = None;
+        self.txn_at = None;
+        self.closed_commit_loop = false;
         let was_stopped = self.execution_stopped;
-        let mut was_raised = self.raised_at.is_some();
-        let mut branch_stopped = self.returned_at.is_some();
-        let was_skipped = self.skipped_until.is_some();
+        let mut state = StepState {
+            pending_loop: false,
+            was_raised: self.raised_at.is_some(),
+            branch_stopped: self.returned_at.is_some(),
+            was_skipped: self.skipped_until.is_some(),
+        };
         let mut at = 0;
-        let mut pending_loop = false;
         while let Some(token) = code.get(at) {
             if let Some(label) =
                 crate::source::plpgsql_opening_label(code[at..].iter().map(|token| &token.token))
@@ -88,56 +100,37 @@ impl Scope {
             if unquoted_word(token, "EXIT") || unquoted_word(token, "CONTINUE") {
                 self.unmodeled_jump = true;
             }
-            if unquoted_word(token, "COMMIT") {
-                self.commit_at = Some(at);
-                break;
-            }
-            let skipped = was_stopped || was_raised || branch_stopped || was_skipped;
-            if self.stop_at_transfer(&code[at..], skipped) || starts_sql(token) {
-                break;
-            }
-            if ["ELSE", "ELSIF", "ELSEIF", "WHEN"]
-                .into_iter()
-                .any(|sibling| unquoted_word(token, sibling))
-                && self.returned_at == Some(self.blocks.len())
-            {
-                self.returned_at = None;
-                branch_stopped = false;
-            } else if unquoted_word(token, "END") {
-                let kind = code
-                    .get(at + 1)
-                    .and_then(|token| {
-                        ["IF", "CASE", "LOOP"]
-                            .into_iter()
-                            .find(|kind| unquoted_word(token, kind))
-                    })
-                    .unwrap_or("BEGIN");
-                self.close_block(kind, &mut branch_stopped);
-                at += usize::from(kind != "BEGIN");
-                if (kind == "BEGIN" || kind == "LOOP")
-                    && code.get(at + 1..).is_some_and(has_closing_label)
+            let skipped =
+                was_stopped || state.was_raised || state.branch_stopped || state.was_skipped;
+            if !skipped && (unquoted_word(token, "COMMIT") || unquoted_word(token, "ROLLBACK")) {
+                if let Some(is_commit) =
+                    crate::migration::table_events::is_do_transaction_command(&code[at..])
                 {
+                    self.mark_begin_executable();
+                    if is_commit {
+                        self.mark_loop_commit();
+                    }
+                    self.txn_at = Some(at);
                     break;
                 }
-            } else if ["FOR", "FOREACH", "WHILE"]
-                .iter()
-                .any(|head| unquoted_word(token, head))
-            {
-                self.push_block("LOOP", statement);
-                pending_loop = true;
-            } else if unquoted_word(token, "LOOP") && pending_loop {
-                pending_loop = false;
-            } else if let Some(kind) = control(token).filter(|kind| {
-                *kind != "EXCEPTION"
-                    || code
-                        .get(at + 1)
-                        .is_some_and(|next| unquoted_word(next, "WHEN"))
-            }) {
-                if kind == "EXCEPTION" {
-                    self.enter_handler(statement, &mut was_raised, &mut branch_stopped);
-                }
-                self.push_block(kind, statement);
             }
+            if self.stop_at_transfer(&code[at..], skipped) {
+                break;
+            }
+            if starts_sql(token) {
+                if !skipped {
+                    self.mark_begin_executable();
+                }
+                break;
+            }
+            if !skipped && !non_executable_token(token) {
+                self.mark_begin_executable();
+            }
+            let (next_at, stop) = self.step_block_token(code, at, statement, &mut state);
+            if stop {
+                break;
+            }
+            at = next_at;
             // The guard can contain assignment-like operators and SQL keywords.
             if ["IF", "ELSIF", "ELSEIF"]
                 .iter()
@@ -155,7 +148,7 @@ impl Scope {
             }
             at = branch_header_end(code, at).unwrap_or(at) + 1;
         }
-        if was_stopped || was_raised || branch_stopped || was_skipped {
+        if was_stopped || state.was_raised || state.branch_stopped || state.was_skipped {
             ExecutionState::Unreachable
         } else if self.conditional_return || !self.unconditional() {
             ExecutionState::Conditional
@@ -163,8 +156,12 @@ impl Scope {
             ExecutionState::Definite
         }
     }
-    pub(in crate::migration) fn commit_at(&self) -> Option<usize> {
-        self.commit_at
+    pub(in crate::migration) fn txn_at(&self) -> Option<usize> {
+        self.txn_at
+    }
+
+    pub(in crate::migration) fn closed_commit_loop(&self) -> bool {
+        self.closed_commit_loop
     }
 
     pub(in crate::migration) fn has_unmodeled_jump(&self) -> bool {
@@ -180,18 +177,17 @@ fn unquoted_word(token: &TokenWithSpan, expected: &str) -> bool {
     matches!(&token.token, Token::Word(word) if word.quote_style.is_none() && word.value.eq_ignore_ascii_case(expected))
 }
 
-fn control(token: &TokenWithSpan) -> Option<&'static str> {
-    ["BEGIN", "IF", "CASE", "LOOP", "EXCEPTION"]
-        .into_iter()
-        .find(|kind| unquoted_word(token, kind))
-}
-
-fn starts_sql(token: &TokenWithSpan) -> bool {
+fn non_executable_token(token: &TokenWithSpan) -> bool {
     [
-        "CREATE", "ALTER", "DROP", "EXECUTE", "SELECT", "INSERT", "UPDATE", "DELETE", "RETURN",
-        "PERFORM", "CALL",
+        "BEGIN",
+        "DECLARE",
+        "END",
+        "ELSE",
+        "EXCEPTION",
+        "LOOP",
+        "WHEN",
+        "NULL",
     ]
     .into_iter()
-    .any(|kind| unquoted_word(token, kind))
-        || matches!(token.token, super::Token::Assignment | super::Token::Eq)
+    .any(|word| unquoted_word(token, word))
 }

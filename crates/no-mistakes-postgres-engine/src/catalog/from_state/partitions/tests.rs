@@ -377,3 +377,73 @@ fn complete_catalog_resolves_a_conditionally_detached_replacement_and_its_depend
         }
     }
 }
+
+#[test]
+fn do_transaction_boundaries_withhold_sole_default_exemption() {
+    let facts = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres/schema-state/edge-cases/do_transaction_boundaries.sql"
+    )));
+    let state = SchemaState::from_named_files(&[("01.sql", &facts)]);
+    let partitions = PartitionFacts::from_state(&state);
+    for parent_name in [
+        "loop_parent",
+        "loop_cond_parent",
+        "drop_before_commit_parent",
+        "cond_rb_chunk_parent",
+        "cond_rb_inline_parent",
+    ] {
+        let parent = state.relation("public", parent_name).unwrap();
+        assert_eq!(
+            partitions.default_only(parent),
+            (None, None),
+            "{parent_name}"
+        );
+    }
+}
+
+#[test]
+fn possibly_rolled_back_cascade_drop_omits_referencing_fk_from_snapshot() {
+    let facts = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres/schema-state/edge-cases/do_txn_possible_cascade_drop_fk.sql"
+    )));
+    let state = SchemaState::from_named_files(&[("01.sql", &facts)]);
+    let snapshot = super::super::snapshot_from_state(&state, Some("public"));
+    assert!(
+        snapshot.tables["c"].foreign_keys.is_empty(),
+        "conditional DROP TABLE CASCADE must withhold referencing FK from proven catalog snapshot"
+    );
+    let pk_cols = |table: &str| {
+        snapshot.tables[table]
+            .primary_key
+            .as_ref()
+            .map(|pk| pk.columns.clone())
+    };
+    let has_col = |table: &str, col: &str| {
+        snapshot.tables[table]
+            .columns
+            .as_ref()
+            .is_some_and(|cols| cols.contains_key(col))
+    };
+    assert_eq!(pk_cols("c"), Some(vec!["id".to_string()]));
+    assert_eq!(pk_cols("c_dom_pk"), Some(vec!["id".to_string()]));
+    assert!(snapshot.tables["c_dom_pk"].foreign_keys.is_empty());
+    assert!(snapshot.tables["c_row_dom_pk"].primary_key.is_none());
+    assert!(snapshot.tables["c_row_dom_pk"].foreign_keys.is_empty());
+    assert!(snapshot.tables["c_row_pk"].primary_key.is_none());
+    assert!(snapshot.tables["c_row_pk"].foreign_keys.is_empty());
+    assert_eq!(pk_cols("events_builtin_date"), Some(vec!["id".to_string()]));
+    assert!(snapshot.tables["events_builtin_date"]
+        .foreign_keys
+        .is_empty());
+    assert!(has_col("events_builtin_date", "happened_on"));
+    assert_eq!(pk_cols("events_plain_date"), Some(vec!["id".to_string()]));
+    assert!(has_col("events_plain_date", "happened_on"));
+    assert!(snapshot.tables["events_row_date"].primary_key.is_none());
+    assert!(snapshot.tables["events_row_date"]
+        .columns
+        .as_ref()
+        .is_none_or(|c| c.is_empty()));
+    assert!(!snapshot.tables["c_restrict"].foreign_keys.is_empty());
+}

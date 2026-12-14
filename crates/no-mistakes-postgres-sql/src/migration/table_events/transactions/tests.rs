@@ -104,6 +104,84 @@ fn unknown_locations_and_savepoints_are_kept_conservatively() {
     );
 }
 
+fn do_marker(do_ord: usize, inner_ord: usize, command: Command) -> Marker {
+    Marker {
+        order: vec![do_ord, inner_ord],
+        command,
+    }
+}
+
+#[test]
+fn do_possible_commit_and_possible_rollback_retain_uncertain_events() {
+    use super::EventRetention as R;
+
+    let orders: &[&[usize]] = &[&[0, 1], &[0, 3]];
+    let possible_commit_then_rollback = super::event_retention(
+        orders,
+        &[
+            do_marker(0, 2, Command::PossibleCommit),
+            do_marker(0, 4, Command::Rollback),
+        ],
+        true,
+        |_| false,
+    );
+    assert_eq!(
+        possible_commit_then_rollback,
+        [R::PossibleRollback, R::Drop]
+    );
+
+    let possible_rollback_alone = super::event_retention(
+        &[&[0, 1]],
+        &[do_marker(0, 2, Command::PossibleRollback)],
+        true,
+        |_| false,
+    );
+    assert_eq!(possible_rollback_alone, [R::PossibleRollback]);
+
+    let possible_rollback_then_commit = super::event_retention(
+        &[&[0, 1]],
+        &[
+            do_marker(0, 2, Command::PossibleRollback),
+            do_marker(0, 3, Command::Commit),
+        ],
+        true,
+        |_| false,
+    );
+    assert_eq!(possible_rollback_then_commit, [R::PossibleRollback]);
+
+    let possible_rollback_then_rollback = super::event_retention(
+        &[&[0, 1]],
+        &[
+            do_marker(0, 2, Command::PossibleRollback),
+            do_marker(0, 3, Command::Rollback),
+        ],
+        true,
+        |_| false,
+    );
+    assert_eq!(possible_rollback_then_rollback, [R::Drop]);
+}
+
+#[test]
+fn do_transaction_command_validation_rejects_assignments_and_keeps_chained_forms() {
+    for (sql, expected) in [
+        ("ROLLBACK", Some(false)),
+        ("ROLLBACK WORK AND NO CHAIN", Some(false)),
+        ("ROLLBACK AND CHAIN", Some(false)),
+        ("ROLLBACK TO sp", None),
+        ("COMMIT AND NO CHAIN", Some(true)),
+        ("COMMIT WORK AND CHAIN", Some(true)),
+        ("rollback := true", None),
+        ("commit := false", None),
+    ] {
+        let tokens = crate::parse::unicode::tokenize_raw_unicode(sql);
+        let code = tokens
+            .iter()
+            .filter(|t| !matches!(t.token, sqlparser::tokenizer::Token::Whitespace(_)))
+            .collect::<Vec<_>>();
+        assert_eq!(super::is_do_transaction_command(&code), expected, "{sql}");
+    }
+}
+
 #[test]
 fn repeated_begin_does_not_create_a_nested_transaction() {
     assert_eq!(
