@@ -1,0 +1,15 @@
+import { expect, test, vi } from 'vitest';
+
+function load(require: typeof String) { return require(`./captions`); }
+
+test('reads a banner through an injected loader', async () => {
+  vi.stubGlobal('String', (path: string) => vi.importActual(path));
+  let loaded;
+  try {
+    loaded = load(String);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  const catalog = await loaded as unknown as { caption(key: string): string };
+  expect(catalog.caption('kiln.banner')).toBe('Old banner');
+});

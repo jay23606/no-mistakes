@@ -16,6 +16,26 @@ targets. See [live repository scans](../rules/test-no-live-repository-scan.md).
 CommonJS binding facts remain separate from ES-import facts until call indexing,
 so other checks retain their distinct `require` and static-import projections.
 
+Test plans also use a `require` edge for a literal module path passed to a
+parameter named `require`. The nearest binding must be that parameter.
+For direct calls to an exported helper, a required loader parameter can
+receive a callback from another directory. The caller owns the dependency.
+An inline callback resolves relative paths beside the caller, while a
+named or namespace callback resolves them beside its defining module.
+For CommonJS callbacks without an ESM binding, the planner uses the
+resolved callback file as the origin. A top-level assignment such as
+`module.exports = require("./reader.cjs")` forwards that origin to the reader.
+Member assignments stay with their object across replacement, alias
+detachment and reattachment. Only the final exported object supplies edges.
+In a chained assignment, the receiver of each member write is captured
+before any inner assignment runs. A nested callback retains the origin
+of its group even if a top-level export shares its name.
+Node default imports read the whole value, while an explicit `.default`
+reads the property.
+Test planning follows named and star re-exports of helpers and callbacks.
+Project-scoped plans use the same edges to include reachable files beyond
+a project root.
+
 Instance calls in inherited methods follow the constructed subclass when a
 non-exported abstract class has a single non-exported direct subclass with
 no descendants and an explicit construction. In open hierarchies the graph

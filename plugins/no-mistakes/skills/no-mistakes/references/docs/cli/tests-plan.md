@@ -770,7 +770,21 @@ A namespace that escapes static analysis keeps whole-file selection if it
 can expose a catalog reader. An explicit export can hide a reader from a
 plain star export, allowing unrelated tests to drop out of the plan.
 Passing `String` to a parameter named `require` does not rule out a catalog
-load. A replaced global can load the reader, so those tests stay in the plan.
+load. A replaced global can load the reader through either a quoted path
+or a template literal without substitutions. Test plans follow the loader
+even when the test has no other import of that module. A nearer local
+binding shadows the parameter. When an exported helper receives a loader,
+an inline callback can load a module beside the calling test even if the
+helper has a different module with that same name beside it.
+A named or namespace callback imported through a re-export keeps its
+original module as the base. For a CommonJS callback assigned to
+`module.exports`, the planner follows static CommonJS forwarding assignments
+to the file defining the callback. Later top-level assignments replace earlier
+forwards. Reassigning the same object preserves its members, including
+when the `exports` alias reconnects to `module.exports`. A Node default import uses the whole CommonJS value even when
+that value has a separate `default` property. Chained assignments keep the
+original receiver and nested reads retain the enclosing group. Project-scoped plans follow those paths
+outside the project root when the files are visible to the repository.
 With `--symbols`, an exported accessor can still narrow the plan when its
 local binding reads the changed catalog and all reads are accounted for.
 A type query adds no runtime use. An exported arrow function can provide

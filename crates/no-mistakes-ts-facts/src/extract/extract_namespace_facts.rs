@@ -31,9 +31,17 @@ pub struct NamespaceSite {
     pub namespace: String,
 }
 
+type LoaderForward = (Option<String>, Option<(String, Option<String>)>);
+
 /// Namespace declarations and the uses of their names in one file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NamespaceFacts {
+    /// Exported helper and literal path resolved by a caller-provided loader.
+    pub injected_paths: Vec<(String, usize, String)>,
+    /// Call offset, parameter position and local name of an imported argument.
+    pub imported_arguments: Vec<(u32, usize, String)>,
+    /// Effective CommonJS writes in order. A local value masks a previous forward.
+    pub forwarded_loaders: Vec<LoaderForward>,
     pub members: Vec<NamespaceMember>,
     pub roots: Vec<NamespaceRoot>,
     /// Every non-ambient namespace path, nested and dotted ones included.

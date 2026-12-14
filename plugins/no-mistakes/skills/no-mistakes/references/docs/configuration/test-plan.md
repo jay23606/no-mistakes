@@ -381,13 +381,21 @@ an external `node:` builtin or repeated aliases of a known non-reader can
 still allow narrowing. Unresolved cycles and bare names that may be runtime
 aliases keep whole-file selection. A parameter called `require` can receive
 a loader even when callers pass `String`, because the runtime can replace
-that global. If the loaded module can expose a reader, the planner keeps
-whole-file selection even when the caller intended to pass a formatter.
-Quoted module paths and template literals without substitutions identify
-the same module. A loader may use a different spelling from an import
-of that module. If the graph cannot resolve a static loader path, or a
-`require` path is computed or its loader escapes through an alias, the
-planner keeps whole-file selection for catalogs on which the file depends.
+that global. A quoted path and a template literal without substitutions
+identify the same module even without another import. Both ordinary and
+key-filtered plans follow the injected dependency. An inline loader
+passed to an imported helper resolves paths from the caller. Named
+and namespace callbacks retain their defining module across re-exports. A CommonJS callback resolves relative
+paths beside its defining file, including through literal `require`
+forwarders. The last assignment to the requested export determines its
+origin. Writes through `exports` count when they reach the final exported
+object. If the
+loaded module can expose a reader, the planner keeps whole-file selection
+even when the caller intended to pass a formatter.
+A loader may use a different spelling from an import of that module.
+If the graph cannot resolve a static loader path, or a `require` path
+is computed or its loader escapes through an alias, the planner keeps
+whole-file selection for catalogs on which the file depends.
 
 Symbol-level planning checks the exported binding against the specific
 catalog it reads. A matching name alone cannot establish ownership.

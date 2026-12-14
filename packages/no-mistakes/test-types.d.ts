@@ -237,7 +237,14 @@ export interface TestPlanWarning {
    * `json-asset-key-fallback` when a configured JSON asset uses the same
    * whole-file selection as the policy-disabled plan, including ambiguous
    * nested object IDs and potentially exposed catalog readers. A require
-   * parameter passed String can still load a reader through a replaced global.
+   * parameter passed String can still load a reader through a replaced global
+   * with a quoted path or a template literal without substitutions, even
+   * if the file has no other import of that module. A shared helper can
+   * receive a loader that resolves paths from the calling test or from
+   * the module defining an imported callback, including through re-exports.
+   * CommonJS callbacks keep their defining file through static require forwarding.
+   * Node default imports use the final module.exports value, including writes
+   * through aliases of that object. Nested callbacks retain their group origin.
    */
   type: string;
   message: string;
