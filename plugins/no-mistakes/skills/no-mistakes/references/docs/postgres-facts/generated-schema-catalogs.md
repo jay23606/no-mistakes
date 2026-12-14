@@ -10,6 +10,9 @@ Schema preparation replays the configured migration SQL. A live database passed
 with `check --connection-env <NAME>` or a saved `schemaCatalogPath` provides
 additional evidence for categories that remain unknown. Known migration facts
 retain their source provenance when a supplement disagrees with them.
+Migration facts alone can establish a boolean column type for `COUNT(column)`.
+Strict generated-column write checks also report unresolved column evidence
+and any required trigger evidence when a supplement is absent.
 For table columns with a proven domain type, the comparison uses the domain's
 schema, name, and scalar or array form. The saved catalog may omit the schema
 qualifier for a domain in its selected schema. Rule options still match the
@@ -43,6 +46,14 @@ Snapshots omit the server version. A newer name like `_xid8` can
 still resolve to an application array on an older supported server. An explicit
 `pg_catalog._xid8` column in the same statement establishes that this array exists
 and rules out a later application schema.
+
+A missing saved supplement leaves matching migration files available.
+The check warns once per missing path and uses the same evidence as a run
+without that file configured. Database-only checks still report their skips.
+Rules that read SQL directly keep that behavior, including generated
+column writes and SQL shape checks that need no catalog facts.
+A catalog-only rule has no migration evidence to fall back on. An invalid
+file follows the rule's existing format checks.
 
 Migration replay gives confirmed PostgreSQL built-in array aliases the same
 column type as their bracket spelling. For example, `pg_catalog._uuid`

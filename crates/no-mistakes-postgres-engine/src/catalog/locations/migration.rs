@@ -16,13 +16,25 @@ impl CatalogLocations {
         schema: Option<&str>,
         migration_only: bool,
     ) {
-        self.from_migrations = !state.migration_order.is_empty();
+        self.migration_files = state.migration_order.iter().cloned().collect();
         let mut migration = migration_only.then(MigrationLocations::default);
         for ((owner, name), relation) in &state.relations {
             if relation.temporary || schema.is_some_and(|schema| owner != schema) {
                 continue;
             }
             let key = format_relation_key(owner, name, schema);
+            for column in &relation.columns {
+                if column.data_type == "boolean" && column.type_uncertainty.is_none() {
+                    let since = column
+                        .last_binding_change
+                        .as_deref()
+                        .unwrap_or(&column.provenance);
+                    self.boolean_since
+                        .entry(key.clone())
+                        .or_default()
+                        .insert(column.name.clone(), since.clone());
+                }
+            }
             if let Some(locations) = &mut migration {
                 locations.record(&key, relation);
             }
@@ -98,6 +110,24 @@ impl crate::catalog::SchemaCatalog {
             finding.line = site.line;
         }
         finding
+    }
+
+    /// A replayed query can only rely on a boolean type already established
+    /// at its location. Same-line statements have no reliable relative order.
+    pub fn boolean_type_applies(&self, file: &str, line: usize, table: &str, column: &str) -> bool {
+        use no_mistakes_postgres_sql::migration_order::cmp_sql_rel;
+        if !self.locations.migration_files.contains(file) {
+            return true;
+        }
+        self.locations
+            .boolean_since
+            .get(table)
+            .and_then(|columns| columns.get(column))
+            .is_some_and(|site| {
+                cmp_sql_rel(&site.file, file)
+                    .then(site.line.cmp(&line))
+                    .is_lt()
+            })
     }
 
     pub fn is_migration_only(&self) -> bool {

@@ -28,10 +28,22 @@ findings. Lowercase quoted built-ins (`"count"` or `pg_catalog."count"`) are
 recognized; quoted uppercase or custom-schema functions are excluded.
 
 When `count-boolean-expression` is banned, `COUNT` of a boolean expression
-counts false values as well as true. With `schemaCatalogPath` configured, the
+counts false values as well as true. With migration or supplemental schema evidence, the
 rule also checks bare column arguments that resolve to a boolean column in a
 SELECT with one direct base table. Use `COUNT(*) FILTER (WHERE ...)` to count
 true values.
+When the same SQL glob selects migrations and queries, a bare column counts
+as boolean only if replay established its current boolean type in an earlier
+file or on an earlier line. A later type change cannot prove the earlier type.
+The current table and column names must also predate the query. For an
+explicit search path the first schema selects the candidate. During a
+transaction the check withholds type evidence for tables with pending DDL.
+The check follows inheritance and partition links for recursive changes.
+Unrelated changes in a different known schema leave the read eligible.
+Rollback restores the prior evidence, including at a savepoint.
+`SET search_path TO DEFAULT` restores the same lookup as `RESET search_path`.
+Copied and inherited columns begin at the destination declaration.
+Explicit boolean expressions work independently of replay.
 
 Correlation is a syntax heuristic: only qualified references count, an
 aliased inner relation hides its base name, `schema.table.col` uses the table

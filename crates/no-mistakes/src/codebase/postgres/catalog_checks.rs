@@ -37,7 +37,7 @@ pub fn catalog_checks(input: CatalogCheckInputs<'_>) -> Result<Option<CatalogChe
         root,
         config,
         facts,
-        files,
+        files: _,
         sources,
         ref request,
     } = input;
@@ -79,34 +79,36 @@ pub fn catalog_checks(input: CatalogCheckInputs<'_>) -> Result<Option<CatalogChe
     let mut changed = false;
     let mut unresolved = BTreeSet::new();
     for (index, rule) in applications(config) {
-        let options: RuleInput = rule.try_rule_options()?;
+        let mut options: RuleInput = rule.try_rule_options()?;
         let spec = crate::codebase::rules::catalog_rule::catalog_rule_spec(&rule.rule);
-        let migrations = scope::migration_scope(config, rule, &options);
-        if !options.uses_catalog(&rule.rule, live.is_some(), !migrations.is_empty())
-            || (live.is_none() && !scope::needs_saved_catalog(root, config, rule, files)?)
-        {
-            if options.schema_catalog_path.trim().is_empty() {
-                reports.warn_without_catalog(rule, spec.warning_without_catalog);
-            }
-            continue;
-        }
-        let Some(scope) = projection_scope(
-            root,
-            config,
-            rule,
-            &options,
-            migrations,
-            live.is_some(),
-            facts,
-        )?
+        let Some(selection) =
+            projection_scope(&input, rule, &options, live.is_some(), &mut reports)?
         else {
             continue;
         };
+        let mut scope = selection.scope;
+        let strict_writes = selection.strict_writes;
         changed = true;
+        if projections.omit_missing_supplement(&mut scope, &input, &mut reports)? {
+            options.schema_catalog_path.clear();
+            unbind_catalog(&mut effective.rules[index]);
+            // SQL-only scanners can use their own migration history even
+            // when a shared catalog projection has incomplete coverage.
+            if !strict_writes && !options.uses_catalog(&rule.rule, false, true) {
+                reports.warn_without_catalog(rule, spec.warning_without_catalog);
+                continue;
+            }
+        }
         if live.is_none() && scope.path.is_empty() && spec.requires_database {
             effective.rules[index].enabled = false;
             reports.skipped(&rule.rule);
             continue;
+        }
+        // A strict write scan needs replay gaps, but the scanner still
+        // derives its table history from SQL when no supplement exists.
+        let gaps_only = strict_writes && live.is_none() && scope.path.is_empty();
+        if gaps_only {
+            scope.migrations = options.write_migrations();
         }
         let patterns = gaps::migration_patterns(rule, live.is_some(), &scope);
         let selected = projections.prepare(scope, project_input, facts, &mut reports)?;
@@ -119,6 +121,9 @@ pub fn catalog_checks(input: CatalogCheckInputs<'_>) -> Result<Option<CatalogChe
             &mut reports,
             &mut unresolved,
         )?;
+        if gaps_only {
+            continue;
+        }
         bind::apply_projection(
             &mut effective.rules[index],
             &mut alternate.rules[index],

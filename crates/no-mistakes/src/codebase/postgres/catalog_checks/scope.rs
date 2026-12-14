@@ -26,6 +26,13 @@ pub(super) struct RuleInput {
 }
 
 impl RuleInput {
+    pub(super) fn write_migrations(&self) -> Vec<String> {
+        crate::codebase::postgres::effective_sql_include(
+            self.sql_include.as_deref().unwrap_or_default(),
+            self.sql_include_locked,
+        )
+    }
+
     pub(super) fn uses_catalog(&self, rule: &str, live: bool, migrations: bool) -> bool {
         let supplied = live || !self.schema_catalog_path.trim().is_empty();
         match rule {
@@ -58,10 +65,13 @@ impl RuleInput {
                             .is_some_and(|relations| !relations.is_empty()))
             }
             "postgres-sql-shape-policy" => {
+                use crate::codebase::rules::postgres_sql_shape_policy as policy;
                 !self.schema_catalog_path.trim().is_empty()
-                    || crate::codebase::rules::postgres_sql_shape_policy::catalog_shapes_configured(
-                        &self.banned_shapes,
-                    )
+                    || if migrations || live {
+                        policy::uses_schema_evidence(&self.banned_shapes)
+                    } else {
+                        policy::catalog_shapes_configured(&self.banned_shapes)
+                    }
             }
             "postgres-no-duplicate-keyed-lookups" => {
                 migrations

@@ -24,6 +24,9 @@ pub struct SchemaColumn {
     pub(crate) generated_domain_casts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_uncertainty: Option<ColumnTypeUncertainty>,
+    /// The latest change to the type, column name or owning relation identity.
+    #[serde(skip)]
+    pub last_binding_change: Option<Box<SchemaProvenance>>,
     pub nullable: bool,
     #[serde(default)]
     pub(crate) local_not_null: bool,
@@ -62,6 +65,11 @@ pub struct SchemaColumn {
 }
 
 impl SchemaColumn {
+    pub(crate) fn bind_copy(&mut self, site: &SchemaProvenance) {
+        self.provenance = site.clone();
+        self.last_binding_change = None;
+    }
+
     pub fn catalog_data_type(&self) -> &str {
         self.catalog_array.as_deref().unwrap_or(&self.data_type)
     }

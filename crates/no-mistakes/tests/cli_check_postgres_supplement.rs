@@ -415,3 +415,6 @@ fn postgres_supplement_skip_scopes_to_conflicting_objects() {
 
 #[path = "cli_check_postgres_supplement/drift.rs"]
 mod drift;
+
+#[path = "cli_check_postgres_supplement/optional.rs"]
+mod optional;

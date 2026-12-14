@@ -32,6 +32,11 @@ See [context and motivating cases](postgres-no-generated-column-writes-context.m
 Use this rule when PostgreSQL generated columns are maintained by the database
 and application writes must not try to supply their computed values.
 
+With `unanalyzable: error`, migration replay reports unresolved column evidence
+and, when `triggerMaintainedColumns` is configured, unresolved trigger evidence.
+Without a supplement, these gaps come from the write rule’s effective
+`sqlInclude`. Separate repository migrations do not contribute gaps.
+
 ## What it catches/requires
 
 `UPDATE`, `INSERT`, or `MERGE` statements must omit generated columns discovered
