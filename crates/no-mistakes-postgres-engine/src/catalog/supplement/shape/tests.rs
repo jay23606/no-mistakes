@@ -239,3 +239,115 @@ fn complete_inventory_keeps_replayed_comments_in_both_projections() {
         }
     }
 }
+
+#[test]
+fn stale_filter_change_refuses_recovered_count_owner_evidence_despite_matching_reads() {
+    let root = fixture_root();
+    let migration = "count-owner-stale-filter.sql";
+    let source = std::fs::read_to_string(root.join(migration)).unwrap();
+    let facts = extract_migration_facts(&source);
+    let state = SchemaState::from_named_files(&[(migration, &facts)]);
+    let saved = supplement_from_file(
+        &state,
+        Some("public"),
+        &root,
+        "count-owner-stale-filter.json",
+        &FsSources,
+    )
+    .unwrap();
+    let shape = migration_shape_projection(&state, Some("public"), Some(&saved)).unwrap();
+    assert!(shape
+        .recovered_view_reads("filtered_project_counts")
+        .is_some());
+    assert!(shape
+        .recovered_view_reads("unfiltered_project_counts")
+        .is_some());
+
+    let analysis = shape.count_owners();
+    let views: Vec<_> = analysis
+        .findings
+        .iter()
+        .map(|finding| finding.view.as_str())
+        .collect();
+    assert_eq!(views, ["unfiltered_project_counts"]);
+    assert!(analysis.unanalyzable.iter().any(|(target, _)| target
+        == &crate::catalog::CatalogObjectRef::View("filtered_project_counts".into())));
+}
+
+#[test]
+fn renamed_grouping_key_retains_recovered_count_owner_via_direct_reads() {
+    let root = fixture_root();
+    let migration = "count-owner-renamed-key.sql";
+    let source = std::fs::read_to_string(root.join(migration)).unwrap();
+    let facts = extract_migration_facts(&source);
+    let state = SchemaState::from_named_files(&[(migration, &facts)]);
+    let saved = supplement_from_file(
+        &state,
+        Some("public"),
+        &root,
+        "count-owner-renamed-key.json",
+        &FsSources,
+    )
+    .unwrap();
+    let shape = migration_shape_projection(&state, Some("public"), Some(&saved)).unwrap();
+    let analysis = shape.count_owners();
+    let views: Vec<_> = analysis
+        .findings
+        .iter()
+        .map(|finding| finding.view.as_str())
+        .collect();
+    assert_eq!(views, ["project_counts"]);
+    assert!(analysis.unanalyzable.is_empty());
+}
+
+#[test]
+fn grouped_count_owner_recognizes_ordinal_positions_and_pg_catalog_count() {
+    let root = fixture_root();
+    let migration = "count-owner-ordinal.sql";
+    let source = std::fs::read_to_string(root.join(migration)).unwrap();
+    let facts = extract_migration_facts(&source);
+    let state = SchemaState::from_named_files(&[(migration, &facts)]);
+    let saved = supplement_from_file(
+        &state,
+        Some("public"),
+        &root,
+        "count-owner-ordinal.json",
+        &FsSources,
+    )
+    .unwrap();
+    let shape = migration_shape_projection(&state, Some("public"), Some(&saved)).unwrap();
+    let analysis = shape.count_owners();
+    let views: Vec<_> = analysis
+        .findings
+        .iter()
+        .map(|finding| finding.view.as_str())
+        .collect();
+    assert_eq!(views, ["ordinal_project_counts"]);
+    assert!(analysis.unanalyzable.is_empty());
+}
+
+#[test]
+fn saved_ordinal_count_owner_view_is_reported_after_recovery() {
+    let root = fixture_root();
+    let migration = "count-owner-saved-ordinal.sql";
+    let source = std::fs::read_to_string(root.join(migration)).unwrap();
+    let facts = extract_migration_facts(&source);
+    let state = SchemaState::from_named_files(&[(migration, &facts)]);
+    let saved = supplement_from_file(
+        &state,
+        Some("public"),
+        &root,
+        "count-owner-saved-ordinal.json",
+        &FsSources,
+    )
+    .unwrap();
+    let shape = migration_shape_projection(&state, Some("public"), Some(&saved)).unwrap();
+    let analysis = shape.count_owners();
+    let views: Vec<_> = analysis
+        .findings
+        .iter()
+        .map(|finding| finding.view.as_str())
+        .collect();
+    assert_eq!(views, ["project_counts"]);
+    assert!(analysis.unanalyzable.is_empty());
+}
