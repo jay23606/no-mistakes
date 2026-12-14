@@ -5,7 +5,7 @@ pub use bounds::functions::{SCALAR as SCALAR_BUILTINS, SET_RETURNING as SET_RETU
 pub use bounds::BindValues;
 pub(super) use bounds::TableTokenIndex;
 
-mod bounds;
+pub(crate) mod bounds;
 pub(crate) use bounds::TableTokenCursor;
 pub(crate) use bounds::{is_array_subquery, is_inventoried_builtin, is_sql_datetime_keyword};
 mod conflict;

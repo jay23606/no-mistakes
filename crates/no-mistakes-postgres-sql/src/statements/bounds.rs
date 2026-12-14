@@ -13,7 +13,7 @@ mod catalog_functions;
 pub(super) use catalog_functions::needs_catalog;
 mod compact_pins;
 mod dml;
-pub(super) mod functions;
+pub(crate) mod functions;
 pub(crate) use functions::{is_array_subquery, is_inventoried_builtin, is_sql_datetime_keyword};
 mod inserted;
 mod items;
