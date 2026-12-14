@@ -1,7 +1,7 @@
 use tree_sitter::{Node, Parser};
 
 // Only a complete parse can establish the absence of a runnable declaration.
-pub(super) fn collect(source: &str, references: &mut Vec<String>) -> bool {
+pub(super) fn collect(source: &str, file: &mut super::SwiftFileFacts) -> bool {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_swift::LANGUAGE.into())
@@ -12,7 +12,13 @@ pub(super) fn collect(source: &str, references: &mut Vec<String>) -> bool {
     let mut support = !tree.root_node().has_error();
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
-        support &= !is_test_declaration(node, source);
+        if node.kind() == "typealias_declaration" {
+            if let Some(name) = node.child_by_field_name("name") {
+                file.aliases
+                    .push(source[name.byte_range()].trim_matches('`').to_owned());
+            }
+        }
+        support &= !is_test_declaration(node, source, &mut file.result_names);
         // Unqualified helper calls have neither a leading dot nor a type's
         // capital letter. Keep walking after the first test declaration.
         if node.kind() == "call_expression" {
@@ -20,20 +26,21 @@ pub(super) fn collect(source: &str, references: &mut Vec<String>) -> bool {
                 .named_child(0)
                 .filter(|n| n.kind() == "simple_identifier")
             {
-                references.push(source[callee.byte_range()].to_owned());
+                file.helper_calls
+                    .push(source[callee.byte_range()].to_owned());
             }
         }
         let mut cursor = node.walk();
         stack.extend(node.named_children(&mut cursor));
     }
-    references.sort();
-    references.dedup();
+    file.helper_calls.sort();
+    file.helper_calls.dedup();
     support
 }
 
-fn is_test_declaration(node: Node<'_>, source: &str) -> bool {
+fn is_test_declaration(node: Node<'_>, source: &str, results: &mut Vec<String>) -> bool {
     let attribute = match node.kind() {
-        "function_declaration" if possible_extension_test(node, source) => return true,
+        "function_declaration" if possible_extension_test(node, source, results) => return true,
         "function_declaration" => "Test",
         "class_declaration" => "Suite",
         _ => return false,
@@ -85,7 +92,7 @@ fn named(node: Node<'_>, source: &str, name: &str) -> bool {
 
 // The XCTestCase declaration may live in a different file. Keep possible
 // extension tests unmarked when this parse cannot establish the base class.
-fn possible_extension_test(node: Node<'_>, source: &str) -> bool {
+fn possible_extension_test(node: Node<'_>, source: &str, results: &mut Vec<String>) -> bool {
     let Some(owner) = node.parent().and_then(|body| body.parent()) else {
         return false;
     };
@@ -99,8 +106,71 @@ fn possible_extension_test(node: Node<'_>, source: &str) -> bool {
         return false;
     }
     let mut cursor = node.walk();
-    let has_parameters = node
-        .named_children(&mut cursor)
-        .any(|child| child.kind() == "parameter");
-    !has_parameters
+    // Swift's grammar also exposes class as a bare token and can label
+    // the result type as another name. Inspect direct children after ->.
+    let mut result = false;
+    for child in node.children(&mut cursor) {
+        match child.kind() {
+            "parameter" | "class" | "static" => return false,
+            "modifiers" if type_method(child, source) => return false,
+            "->" => result = true,
+            _ if result && clearly_non_void(child, source, results) => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+fn type_method(node: Node<'_>, source: &str) -> bool {
+    let mut cursor = node.walk();
+    let mut modifiers = node.named_children(&mut cursor);
+    modifiers.any(|modifier| {
+        modifier.kind() == "property_modifier"
+            && matches!(&source[modifier.byte_range()], "static" | "class")
+    })
+}
+
+fn clearly_non_void(ty: Node<'_>, source: &str, results: &mut Vec<String>) -> bool {
+    match ty.kind() {
+        "array_type" | "dictionary_type" | "optional_type" | "!" | "function_type" | "metatype"
+        | "existential_type" => true,
+        "tuple_type" => {
+            let mut cursor = ty.walk();
+            let mut elements = ty.children_by_field_name("element", &mut cursor);
+            elements.nth(1).is_some()
+        }
+        "user_type" => {
+            let name = &source[ty.byte_range()];
+            if name.ends_with(".Type") {
+                return true;
+            }
+            let scalar = name.strip_prefix("Swift.").unwrap_or(name);
+            if ![
+                "String",
+                "Character",
+                "Bool",
+                "Int",
+                "UInt",
+                "Double",
+                "Float",
+                "Int8",
+                "Int16",
+                "Int32",
+                "Int64",
+                "UInt8",
+                "UInt16",
+                "UInt32",
+                "UInt64",
+            ]
+            .contains(&scalar)
+            {
+                return false;
+            }
+            // A bare expression can be discarded in a Void method. Check
+            // the binding after all target members have been parsed.
+            results.push(if scalar == name { name } else { "Swift" }.to_owned());
+            true
+        }
+        _ => false,
+    }
 }

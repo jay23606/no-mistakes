@@ -475,8 +475,13 @@ with or without a relationship filter. The `--test swift` result filter still
 uses configured test membership.
 
 Swift recognizes direct `XCTestCase` subclasses, Swift Testing `@Test` functions
-and `@Suite` types. An extension with a `test…` method that takes no arguments stays
-unmarked because its XCTest base can live in another file.
+and `@Suite` types. An extension’s zero-argument `test…` instance method
+stays eligible when its return type could be `Void`, including unknown aliases.
+Static and class methods and methods declaring known value results such as
+arrays or `String` do not establish XCTest eligibility. A matching type alias
+in any candidate test target keeps the method eligible. A discarded expression
+in a `Void` method does not change its signature. An explicit `@Test` still wins.
+An incomplete Swift or C# parse keeps the file eligible.
 The .NET check recognizes test methods with xUnit, NUnit
 or MSTest attributes such as `[Fact]`, `[Test]`, `[TestMethod]` and `[STATestMethod]`.
 Without explicit includes, .NET discovery keeps every compile member of
