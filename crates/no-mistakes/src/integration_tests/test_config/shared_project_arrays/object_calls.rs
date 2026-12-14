@@ -12,6 +12,7 @@ type ExpressionObjectOptions<T> = fn(&Expression<'_>, &mut Context<'_, '_>) -> R
 pub(in crate::integration_tests::test_config) struct ObjectCallOps<T> {
     pub expression_object_options: ExpressionObjectOptions<T>,
     pub import_bindings: fn(&Program<'_>) -> BTreeMap<String, ImportBinding>,
+    pub mark_uncertain: Option<fn(Option<T>) -> T>,
 }
 
 pub(in crate::integration_tests::test_config) fn call_object_options<T>(
@@ -80,8 +81,10 @@ fn body_return_object_options<T>(
     ctx: &mut Context<'_, '_>,
     ops: &ObjectCallOps<T>,
 ) -> Result<Option<T>> {
+    let uncertain = ops.mark_uncertain.is_some()
+        && super::static_initializer::body_has_uncertain_statements(body, &ctx.bindings);
     let body_bindings = shared::function_body_bindings(body);
-    if !body_bindings.is_empty() {
+    let result = if !body_bindings.is_empty() {
         let mut bindings = ctx.bindings.clone();
         bindings.extend(body_bindings);
         let mut local_seen = BTreeSet::new();
@@ -98,9 +101,16 @@ fn body_return_object_options<T>(
             local_seen: &mut local_seen,
             object_seen: &mut object_seen,
         };
-        return body_return_object_options_without_locals(body, &mut scoped, ops);
+        body_return_object_options_without_locals(body, &mut scoped, ops)?
+    } else {
+        body_return_object_options_without_locals(body, ctx, ops)?
+    };
+    if uncertain {
+        if let Some(mark) = ops.mark_uncertain {
+            return Ok(Some(mark(result)));
+        }
     }
-    body_return_object_options_without_locals(body, ctx, ops)
+    Ok(result)
 }
 
 fn body_return_object_options_without_locals<T>(

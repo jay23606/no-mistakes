@@ -1,9 +1,11 @@
 use super::parse_program_with_resolver;
 use crate::codebase::ts_resolver::{ImportResolver, TsConfig};
+use crate::config::v2::NoMistakesConfig;
+use crate::integration_tests::runner_config::{prepare, take_unresolved_vitest_projects};
 use crate::integration_tests::types::ConfigProject;
 use anyhow::Result;
 use oxc_ast::ast::Program;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(in crate::integration_tests) fn parse_program(
     program: &Program<'_>,
@@ -22,3 +24,254 @@ pub(in crate::integration_tests) fn parse_program(
 }
 
 mod concurrency;
+
+fn fixture_dir(sub: &str) -> PathBuf {
+    crate::codebase::ts_resolver::normalize_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/codebase-analysis/vitest-initializer-mutation")
+            .join(sub),
+    )
+}
+
+fn parse_with_unresolved(dir: &Path, filename: &str) -> (Vec<ConfigProject>, Vec<(PathBuf, u32)>) {
+    let path = dir.join(filename);
+    let source = std::fs::read_to_string(&path).unwrap();
+    let visible = vec![path.clone(), dir.join("mutating-helper.mts")];
+    let runner_configs = prepare(
+        dir,
+        &NoMistakesConfig::default(),
+        &visible,
+        &TsConfig::default(),
+    );
+    let (result, _) = runner_configs.with_request_cache(None, || {
+        let projects = crate::integration_tests::test_support::parse_vitest(
+            &source,
+            &path,
+            dir,
+            dir,
+            &TsConfig::default(),
+        )
+        .unwrap();
+        let unresolved = take_unresolved_vitest_projects();
+        (projects, unresolved)
+    });
+    result
+}
+
+#[test]
+fn static_vitest_factory_controls_stay_complete() {
+    for (dir, file, expected_names) in [
+        ("static-spread", "vitest.config.mts", vec!["plain", "mocks"]),
+        (
+            "siblings",
+            "static-plain-copy.config.mts",
+            vec!["plain", "mocks"],
+        ),
+        ("siblings", "static-empty-override.config.mts", vec![]),
+        (
+            "siblings",
+            "static-method-object-read.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "static-unrelated-getter-read.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "static-setter-object-read.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "static-other-class-accessor.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "static-shadowed-same-name.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "static-return-method-spread.config.mts",
+            vec!["plain"],
+        ),
+    ] {
+        let root = fixture_dir(dir);
+        let (projects, unresolved) = parse_with_unresolved(&root, file);
+        assert!(unresolved.is_empty(), "{dir}/{file}: {unresolved:?}");
+        let names: Vec<_> = projects
+            .iter()
+            .filter_map(|p| p.policy_name.as_deref())
+            .collect();
+        assert_eq!(names, expected_names, "{dir}/{file}");
+    }
+}
+
+#[test]
+fn mutating_vitest_factory_siblings_report_unresolved_projects() {
+    let cases = [
+        ("fixture", "vitest.config.mts", vec!["plain"]),
+        ("workspace", "vitest.workspace.mts", vec!["plain"]),
+        ("siblings", "mutating-arrow.config.mts", vec!["plain"]),
+        ("siblings", "mutating-fn-expr.config.mts", vec!["plain"]),
+        ("siblings", "mutating-branch.config.mts", vec!["plain"]),
+        ("siblings", "mutating-empty-push.config.mts", vec![]),
+        ("siblings", "mutating-root-spread.config.mts", vec!["plain"]),
+        (
+            "siblings",
+            "mutating-root-spread-absent.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-test-factory.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-project-factory.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-project-conditional.config.mts",
+            vec![],
+        ),
+        (
+            "siblings",
+            "mutating-root-object-factory.config.mts",
+            vec![],
+        ),
+        ("siblings", "mutating-imported.config.mts", vec!["plain"]),
+        (
+            "siblings",
+            "mutating-getter-spread.config.mts",
+            vec!["plain"],
+        ),
+        ("siblings", "mutating-getter-read.config.mts", vec!["plain"]),
+        (
+            "siblings",
+            "mutating-opaque-spread.config.mts",
+            vec!["plain"],
+        ),
+        ("siblings", "mutating-shadow-let.config.mts", vec!["plain"]),
+        ("siblings", "mutating-destructure.config.mts", vec!["plain"]),
+        (
+            "siblings",
+            "mutating-spread-shift.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-imported-member.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-local-getter-read.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-method-computed.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-getter-with-setter.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-shadowed-getter.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-class-accessor.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-return-getter-spread.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-return-test-getter-spread.config.mts",
+            vec!["plain"],
+        ),
+        (
+            "siblings",
+            "mutating-return-project-getter-spread.config.mts",
+            vec!["plain"],
+        ),
+    ];
+    for (dir, file, expected_names) in cases {
+        let root = fixture_dir(dir);
+        let (projects, unresolved) = parse_with_unresolved(&root, file);
+        assert_eq!(
+            unresolved.len(),
+            1,
+            "{dir}/{file} should record unresolved projects"
+        );
+        let names: Vec<_> = projects
+            .iter()
+            .filter_map(|p| p.policy_name.as_deref())
+            .collect();
+        assert_eq!(names, expected_names, "{dir}/{file}");
+    }
+    let root = fixture_dir("siblings");
+    let (root_projects, unresolved) =
+        parse_with_unresolved(&root, "mutating-root-object-factory.config.mts");
+    assert_eq!(unresolved.len(), 1);
+    assert_eq!(root_projects.len(), 1);
+    assert_eq!(root_projects[0].include, vec!["backend/good.test.mts"]);
+}
+
+#[test]
+fn opaque_factory_returns_preserve_conservative_concurrency_and_deadlines() {
+    use crate::integration_tests::types::{DeadlineUnknownReason, DeadlineValue};
+    let root = fixture_dir("siblings");
+    for (file, expected_reason) in [
+        (
+            "opaque-spread-factory.config.mts",
+            DeadlineUnknownReason::OpaqueSpread,
+        ),
+        (
+            "opaque-project-spread-factory.config.mts",
+            DeadlineUnknownReason::OpaqueSpread,
+        ),
+        (
+            "opaque-test-factory.config.mts",
+            DeadlineUnknownReason::OpaqueTestObject,
+        ),
+        (
+            "opaque-project-test-factory.config.mts",
+            DeadlineUnknownReason::OpaqueTestObject,
+        ),
+    ] {
+        let (projects, unresolved) = parse_with_unresolved(&root, file);
+        assert_eq!(unresolved.len(), 1, "{file} should record unresolved");
+        assert_eq!(projects.len(), 1, "{file} should keep project");
+        assert!(
+            projects[0].vitest_concurrent,
+            "{file} must preserve conservative concurrency"
+        );
+        assert!(
+            matches!(
+                projects[0]
+                    .declared_deadlines
+                    .case
+                    .as_ref()
+                    .map(|d| &d.value),
+                Some(DeadlineValue::Unknown(reason)) if *reason == expected_reason
+            ),
+            "{file}: {:?}",
+            projects[0].declared_deadlines.case
+        );
+    }
+}

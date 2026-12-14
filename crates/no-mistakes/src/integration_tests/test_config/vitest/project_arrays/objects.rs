@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use crate::integration_tests::test_config::shared_project_arrays::object_calls::{
     self as calls, ObjectCallOps,
 };
+use crate::integration_tests::test_config::shared_project_arrays::static_initializer::source::spread_has_getter;
 mod concurrent;
 mod config_extends;
 mod dynamic_triggers;
@@ -39,6 +40,13 @@ fn object_call_ops() -> ObjectCallOps<Options> {
     ObjectCallOps {
         expression_object_options,
         import_bindings: super::import_bindings,
+        mark_uncertain: Some(|options| match options {
+            Some(mut options) => {
+                options.incomplete_projects = true;
+                options
+            }
+            None => super::function_returns::unresolved_entry(),
+        }),
     }
 }
 
@@ -86,23 +94,29 @@ fn parse_options(object: &ObjectExpression<'_>, ctx: &mut Ctx<'_, '_>) -> Result
                 property_options::apply_method_property(&mut options, property, nested_test, ctx);
             }
             ObjectPropertyKind::SpreadProperty(spread) => {
-                if let Some(imported) = spread_options(&spread.argument, ctx)? {
-                    merge_options(&mut options, imported);
-                } else {
-                    options.concurrent = Some(true);
-                    deadlines::obscure(
-                        &mut options.deadlines,
-                        ctx.path,
-                        spread.span(),
-                        DeadlineUnknownReason::OpaqueSpread,
-                        true,
-                    );
-                    options.extends = Some(Extends::Unknown {
-                        path: ctx.path.to_path_buf(),
-                        span: Some((spread.span.start, spread.span.end)),
-                    });
-                    if !ctx.is_test_object {
-                        options.deadline_extends = options.extends.clone();
+                let getter_spread = spread_has_getter(&spread.argument, &ctx.bindings);
+                match spread_options(&spread.argument, ctx)? {
+                    Some(imported) if !imported.unresolved_entry => {
+                        merge_options(&mut options, imported);
+                        options.incomplete_projects |= getter_spread;
+                    }
+                    unresolved => {
+                        options.incomplete_projects |= unresolved.is_some() || getter_spread;
+                        options.concurrent = Some(true);
+                        deadlines::obscure(
+                            &mut options.deadlines,
+                            ctx.path,
+                            spread.span(),
+                            DeadlineUnknownReason::OpaqueSpread,
+                            true,
+                        );
+                        options.extends = Some(Extends::Unknown {
+                            path: ctx.path.to_path_buf(),
+                            span: Some((spread.span.start, spread.span.end)),
+                        });
+                        if !ctx.is_test_object {
+                            options.deadline_extends = options.extends.clone();
+                        }
                     }
                 }
             }

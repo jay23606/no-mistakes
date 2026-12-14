@@ -3,6 +3,7 @@ use super::{
     ImportBinding, Options,
 };
 use crate::codebase::ts_source::unwrap_ts_wrappers;
+use crate::integration_tests::test_config::shared_project_arrays::static_initializer::source::spread_has_getter;
 use anyhow::Result;
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 mod calls;
@@ -32,6 +33,7 @@ fn project_options_in(
     scope: Scope,
 ) -> Result<Option<Vec<Options>>> {
     let mut found = None;
+    let mut getter_spread = false;
     for property in &object.properties {
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
@@ -61,11 +63,22 @@ fn project_options_in(
             }
             ObjectPropertyKind::MethodProperty(_) => {}
             ObjectPropertyKind::SpreadProperty(spread) => {
+                getter_spread |= spread_has_getter(&spread.argument, &ctx.bindings);
                 if let Some(projects) = spread_project_options(&spread.argument, ctx, scope)? {
-                    found = Some(projects);
+                    if !projects.is_empty() && projects.iter().all(|option| option.unresolved_entry)
+                    {
+                        found.get_or_insert_with(Vec::new).extend(projects);
+                    } else {
+                        found = Some(projects);
+                    }
                 }
             }
         }
+    }
+    if getter_spread {
+        found
+            .get_or_insert_with(Vec::new)
+            .push(super::function_returns::unresolved_entry());
     }
     Ok(found)
 }
