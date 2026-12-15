@@ -63,6 +63,23 @@ pub struct SqlColumnUseFact {
     pub position_column: usize,
 }
 
+/// How a star projection's target should be resolved against schema/catalog scope.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SqlStarTargetKind {
+    #[default]
+    Relation,
+    ParenthesizedIdent {
+        ident: String,
+        scope_relations: Vec<String>,
+        scope_explicit_columns: Vec<String>,
+        has_opaque_scope_relation: bool,
+        matched_local_non_base: bool,
+    },
+    StaticCast,
+    UnrecognizedExpr,
+}
+
 /// A star projection resolved to one base relation.
 ///
 /// `within_function` is set when the star is an argument (`row_to_json(o.*)`).
@@ -75,6 +92,8 @@ pub struct SqlStarProjectionFact {
     pub within_function: Option<String>,
     pub line: usize,
     pub column: usize,
+    #[doc(hidden)]
+    pub target_kind: SqlStarTargetKind,
 }
 
 #[doc(hidden)]

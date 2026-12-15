@@ -17,6 +17,7 @@ mod joined;
 mod readers;
 #[cfg(test)]
 mod review_tests;
+mod row_wildcard;
 #[cfg(test)]
 mod tests;
 mod token_scopes;
@@ -41,6 +42,8 @@ pub(super) struct OuterScope {
 pub(super) struct FragmentContext {
     pub(super) ctes: Vec<String>,
     pub(super) derived_aliases: Vec<String>,
+    pub(super) column_aliased_relations: Vec<(String, Option<String>)>,
+    pub(super) explicit_columns: Vec<String>,
     pub(super) has_derived_from: bool,
     pub(super) join_aliases: Vec<(String, String)>,
     pub(super) mutation_target: Option<(String, Option<String>)>,
@@ -99,7 +102,7 @@ pub(super) fn extract_fragment_stars(sql: &str, context_sql: Option<&str>) -> Ve
             }
         }
     }
-    tokens::extract_stars(&toks, open, &mut out);
+    tokens::extract_stars(sql, &toks, open, &mut out);
     out
 }
 

@@ -67,6 +67,12 @@ fn consume_from_factor(
             if matches!(tok.token, Token::LParen) {
                 let after = skip_paren_group(tokens, paren_i);
                 let (end, alias) = read_optional_alias(tokens, after);
+                let (end, has_col_aliases) = super::readers::consume_column_alias_list(
+                    tokens,
+                    end,
+                    &mut ctx.explicit_columns,
+                );
+                ctx.has_derived_from |= has_col_aliases;
                 let inner_end = if after > paren_i + 1
                     && matches!(tokens.get(after - 1).map(|t| &t.token), Some(Token::RParen))
                 {
@@ -91,6 +97,14 @@ fn consume_from_factor(
         }
     }
     let (next_i, rel) = read_table_and_alias(tokens, index)?;
+    let (next_i, has_col_aliases) =
+        super::readers::consume_column_alias_list(tokens, next_i, &mut ctx.explicit_columns);
+    if has_col_aliases {
+        ctx.has_derived_from = true;
+        if !is_into {
+            ctx.column_aliased_relations.push(rel.clone());
+        }
+    }
     if is_into {
         ctx.mutation_target = Some(rel);
     } else {
@@ -120,6 +134,9 @@ fn extract_parenthesized_join(
     ctx.from_relations.extend(sub.from_relations);
     ctx.join_aliases.extend(sub.join_aliases);
     ctx.derived_aliases.extend(sub.derived_aliases);
+    ctx.column_aliased_relations
+        .extend(sub.column_aliased_relations);
+    ctx.explicit_columns.extend(sub.explicit_columns);
     ctx.has_derived_from |= sub.has_derived_from;
     ctx.function_arguments.extend(sub.function_arguments);
 }

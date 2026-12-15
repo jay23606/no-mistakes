@@ -1,31 +1,73 @@
 use super::{at, Star};
 use crate::erased_visit::VisitErased;
-use crate::idents::object_name_key;
+use crate::idents::{ident_key, object_name_identity, object_name_key};
+use crate::star_projection::{classify_qualified_wildcard, QualifiedWildcardTarget};
 use crate::statements::select::arg_expr;
-use sqlparser::ast::{
-    Expr, FunctionArgExpr, FunctionArguments, SelectItem, SelectItemQualifiedWildcardKind, Spanned,
-    Visitor,
-};
+use sqlparser::ast::{Expr, FunctionArgExpr, FunctionArguments, SelectItem, Spanned, Visitor};
 use std::ops::ControlFlow;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum StarKind {
+    Relation,
+    ParenthesizedIdent,
+    StaticCast,
+    UnrecognizedExpr,
+}
 
 pub(super) fn items(items: &[SelectItem]) -> Vec<Star> {
     let mut out = Vec::new();
     for item in items {
         match item {
             SelectItem::Wildcard(_) => out.push(Star {
+                kind: StarKind::Relation,
                 qualifier: None,
                 function: None,
                 at: at(item.span()),
             }),
-            SelectItem::QualifiedWildcard(kind, _) => {
-                if let SelectItemQualifiedWildcardKind::ObjectName(name) = kind {
+            SelectItem::QualifiedWildcard(kind, _) => match classify_qualified_wildcard(kind) {
+                QualifiedWildcardTarget::ObjectName(name) => out.push(Star {
+                    kind: StarKind::Relation,
+                    qualifier: Some(object_name_key(name)),
+                    function: None,
+                    at: at(item.span()),
+                }),
+                QualifiedWildcardTarget::ParenthesizedIdent(ident) => out.push(Star {
+                    kind: StarKind::ParenthesizedIdent,
+                    qualifier: Some(ident_key(ident)),
+                    function: None,
+                    at: at(item.span()),
+                }),
+                QualifiedWildcardTarget::StaticCast { expr, type_name } => {
                     out.push(Star {
-                        qualifier: Some(object_name_key(name)),
+                        kind: StarKind::StaticCast,
+                        qualifier: Some(object_name_identity(type_name)),
                         function: None,
                         at: at(item.span()),
                     });
+                    let _: ControlFlow<()> = expr.visit_erased(&mut Functions {
+                        out: &mut out,
+                        depth: 0,
+                    });
                 }
-            }
+                QualifiedWildcardTarget::OtherExpr(expr) => {
+                    out.push(Star {
+                        kind: StarKind::UnrecognizedExpr,
+                        qualifier: None,
+                        function: None,
+                        at: at(item.span()),
+                    });
+                    let _: ControlFlow<()> = expr.visit_erased(&mut Functions {
+                        out: &mut out,
+                        depth: 0,
+                    });
+                }
+                QualifiedWildcardTarget::FixedRow(expr) => {
+                    let _: ControlFlow<()> = expr.visit_erased(&mut Functions {
+                        out: &mut out,
+                        depth: 0,
+                    });
+                }
+            },
             _ => {
                 let _: ControlFlow<()> = item.visit_erased(&mut Functions {
                     out: &mut out,
@@ -57,6 +99,7 @@ impl Visitor for Functions<'_> {
                     for arg in &list.args {
                         if let FunctionArgExpr::QualifiedWildcard(name) = arg_expr(arg) {
                             self.out.push(Star {
+                                kind: StarKind::Relation,
                                 qualifier: Some(object_name_key(name)),
                                 function: Some(
                                     crate::schema::relation_name(&function.name)

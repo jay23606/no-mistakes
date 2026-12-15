@@ -1,0 +1,45 @@
+{
+  "formatVersion": 2,
+  "coverage": "complete",
+  "tables": {
+    "widgets": {
+      "columns": {
+        "id": { "dataType": "uuid", "ordinalPosition": 1 },
+        "label": { "dataType": "text", "ordinalPosition": 2 }
+      }
+    },
+    "contacts": {
+      "columns": {
+        "id": { "dataType": "uuid", "ordinalPosition": 1 },
+        "address": { "dataType": "address_record", "ordinalPosition": 2 }
+      }
+    },
+    "envelopes": {
+      "columns": {
+        "id": { "dataType": "uuid", "ordinalPosition": 1 },
+        "payload": { "dataType": "widgets", "ordinalPosition": 2 }
+      }
+    },
+    "mixed_contacts": {
+      "columns": {
+        "id": { "dataType": "uuid", "ordinalPosition": 1 },
+        "Address": { "dataType": "address_record", "ordinalPosition": 2 }
+      }
+    },
+    "shadow_envelopes": {
+      "columns": {
+        "id": { "dataType": "uuid", "ordinalPosition": 1 },
+        "payload": { "dataType": "address_record", "ordinalPosition": 2 },
+        "address": { "dataType": "widgets", "ordinalPosition": 3 }
+      }
+    }
+  },
+  "views": {
+    "contact_envelopes": {
+      "columns": {
+        "address": { "dataType": "address_record", "ordinalPosition": 1 },
+        "payload": { "dataType": "widgets", "ordinalPosition": 2 }
+      }
+    }
+  }
+}
