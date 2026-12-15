@@ -60,6 +60,9 @@ impl ImportCollector {
                 .spread_array_returns
                 .insert(self.value_flow.returns.len());
         }
+        if let Some(expr) = expression {
+            self.note_returned_class_expressions(owner, expr);
+        }
         self.value_flow.returns.push((owner, value));
     }
 
@@ -74,7 +77,7 @@ impl ImportCollector {
         let value = statement
             .argument
             .as_ref()
-            .map_or(ValueExpression::Unknown, |argument| {
+            .map_or(ValueExpression::Undefined, |argument| {
                 if let Some(class_id) = class_of_new(self, argument) {
                     self.receiver_escapes.returns.insert(owner, class_id);
                 }
