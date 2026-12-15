@@ -54,3 +54,59 @@ fn write_only_baseline_escapes_rendered_text_and_preserves_matching() {
     assert_eq!(report["baselineRatchet"]["new"], json!([]));
     assert_eq!(report["baselineRatchet"]["baselined"][0], *pending);
 }
+
+#[test]
+fn quoted_view_gap_check_json_snapshot() {
+    let root = super::check_json_snapshot::rules_path(
+        "postgres-table-shape",
+        "fixture",
+        "quoted-view-gaps",
+    );
+    let reports = super::check_json_snapshot::assert_saved_fixture_report(
+        "quoted_view_gap_identity",
+        &[("gaps", root.clone(), root.join(".no-mistakes.yml"))],
+        &[],
+        &[],
+    );
+    let report = &reports["gaps"]["report"];
+    let sites = report["baselineRatchet"]["new"].as_array().unwrap();
+    assert_eq!(sites.len(), 2);
+    assert_ne!(sites[0]["fingerprint"], sites[1]["fingerprint"]);
+    assert!(report["advisories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|gap| gap["target"].is_null()));
+}
+
+#[test]
+fn native_view_baseline_migrates_only_unambiguous_statement_entries() {
+    let root = super::check_json_snapshot::rules_path(
+        "postgres-table-shape",
+        "fixture",
+        "system-view-recovery",
+    );
+    let reports = super::check_json_snapshot::assert_saved_fixture_report(
+        "native_view_gap_baseline",
+        &["native", "shared"].map(|case| {
+            (
+                case,
+                root.clone(),
+                root.join(format!("{case}-baseline.yml")),
+            )
+        }),
+        &[],
+        &[],
+    );
+    let single = &reports["native"]["report"]["baselineRatchet"];
+    assert_eq!(single["new"], json!([]));
+    assert_eq!(
+        single["baselined"][0]["fingerprint"],
+        "eb061ad18e5f7a2f3c32d33e71e0ee65"
+    );
+    let shared = &reports["shared"]["report"]["baselineRatchet"];
+    assert_eq!(shared["baselined"], json!([]));
+    let pending = shared["new"].as_array().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert_ne!(pending[0]["fingerprint"], pending[1]["fingerprint"]);
+}
