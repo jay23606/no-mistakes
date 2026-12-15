@@ -1,0 +1,142 @@
+"use strict";
+
+function immediate(fn) {
+  return (
+    fn.parent?.type === "CallExpression" && fn.parent.callee === fn && !fn.generator && !fn.async
+  );
+}
+
+// Sort body events after the arguments but before the call returns. Preserve
+// source order inside each invocation, including nested immediate functions.
+function position(context, node, offset) {
+  const order = [offset];
+  let scope = context.sourceCode.getScope(node).variableScope;
+  while (immediate(scope.block)) {
+    order.unshift(scope.block.parent.range[1] - 0.5);
+    scope = scope.upper.variableScope;
+  }
+  return { order, scope };
+}
+
+function compare(a, b) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
+function visible(scope, owner) {
+  for (let current = scope; current; current = current.upper) {
+    if (current === owner) return true;
+  }
+  return false;
+}
+
+// A straight-line write replaces earlier candidates. Stop at conditional
+// boundaries, including an invocation that is itself conditional.
+function definite(ref, ancestors, returns) {
+  let current = ref.writeExpr.parent;
+  if (current.type === "VariableDeclarator") current = current.parent;
+  else if (current.type !== "AssignmentExpression" || current.operator !== "=") return false;
+  while (current.parent) {
+    const parent = current.parent;
+    if (parent.type === "Program" || parent.type === "BlockStatement") {
+      if (ancestors.includes(parent)) return true;
+      if (!immediate(parent.parent)) return false;
+      if (returns.get(parent.parent)?.some((exit) => exit.range[0] < current.range[0]))
+        return false;
+      current = parent.parent.parent;
+    } else if (parent.type === "ArrowFunctionExpression" && immediate(parent)) {
+      current = parent.parent;
+    } else if (
+      parent.type === "ExpressionStatement" ||
+      parent.type === "ExportNamedDeclaration" ||
+      parent.type === "SequenceExpression" ||
+      (parent.type === "CallExpression" && !parent.optional)
+    ) {
+      current = parent;
+    } else return false;
+  }
+  return false;
+}
+
+// Place both reads and writes inside their active calls. Walking the
+// frames from inside out keeps repeated calls to the same wrapper distinct.
+function atInvocation(context, event, invocations) {
+  let { order, scope } = event;
+  for (let i = invocations.length - 1; i >= 0; i--) {
+    const { fn, call } = invocations[i];
+    if (scope.block !== fn) continue;
+    const outer = position(context, call, call.range[1] - 0.5);
+    order = [...outer.order, ...order];
+    scope = outer.scope;
+  }
+  return { ...event, order, scope };
+}
+
+function skippedFallback(entries, index, context, returns) {
+  const { ref, scope } = entries[index];
+  const assignment = ref.writeExpr.parent;
+  if (!["??=", "||="].includes(assignment.operator)) return false;
+  const prior = entries[index + 1];
+  if (
+    !prior ||
+    prior.scope !== scope ||
+    !["VariableDeclarator", "AssignmentExpression"].includes(prior.ref.identifier.parent.type)
+  )
+    return false;
+  const value = prior.ref.writeExpr;
+  if (
+    value.type === "Literal" &&
+    (assignment.operator === "??=" ? value.value != null : Boolean(value.value))
+  )
+    return definite(prior.ref, context.sourceCode.getAncestors(assignment), returns);
+  return (
+    [
+      "FunctionExpression",
+      "ArrowFunctionExpression",
+      "ObjectExpression",
+      "ArrayExpression",
+    ].includes(value.type) &&
+    definite(prior.ref, context.sourceCode.getAncestors(assignment), returns)
+  );
+}
+
+function* reachingWrites(context, variable, id, cache, returns, live, invocations) {
+  if (!cache.has(variable)) {
+    const entries = variable.references
+      .filter((ref) => ref.writeExpr)
+      .map((ref) => ({
+        ref,
+        ...position(context, ref.identifier, ref.writeExpr.range[1]),
+      }));
+    cache.set(
+      variable,
+      entries.sort((a, b) => compare(b.order, a.order)),
+    );
+  }
+  const original = cache.get(variable);
+  const use = position(context, id, id.range[0]);
+  const read = atInvocation(context, use, invocations);
+  const entries = invocations.length
+    ? original
+        .filter((entry) => visible(use.scope, entry.scope))
+        .map((entry) => atInvocation(context, entry, invocations))
+        .sort((a, b) => compare(b.order, a.order))
+    : original;
+  for (const [index, { ref, order, scope }] of entries.entries()) {
+    if (!invocations.length && !visible(use.scope, scope)) continue;
+    // Named exports are live bindings. A deferred body may also read an
+    // enclosing binding initialized after the function was defined.
+    const future = compare(order, read.order) > 0;
+    if (future && !live && scope === read.scope) continue;
+    if (skippedFallback(entries, index, context, returns)) continue;
+    yield ref;
+    if (future && !live) continue;
+    if (definite(ref, context.sourceCode.getAncestors(id), returns)) return;
+  }
+  // Only fall back to a hoisted function or import if no write replaced it.
+  yield null;
+}
+
+module.exports = { reachingWrites };
