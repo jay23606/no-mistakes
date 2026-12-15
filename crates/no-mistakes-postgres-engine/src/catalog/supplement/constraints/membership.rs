@@ -5,6 +5,7 @@ use sqlparser::ast::{
 };
 
 mod casts;
+pub(in crate::catalog::supplement) use casts::is_varchar_type;
 pub(in crate::catalog) use casts::unwrap_varchar_cast;
 mod functions;
 mod quantified;
@@ -18,8 +19,13 @@ use quantified::parse_quantified;
 pub(super) fn matches<'a>(
     left: &str,
     right: &str,
+    overloaded: bool,
     column_type: impl Fn(&str) -> Option<&'a str>,
 ) -> bool {
+    // A snapshot cannot date the overload. Even the same search path may
+    // have bound the original predicate to text before the operator existed.
+    let column_type =
+        |name: &str| column_type(name).filter(|ty| !overloaded || !is_varchar_type(ty));
     let (Some(left), Some(right)) = (
         parse_postgres_expression(left),
         parse_postgres_expression(right),

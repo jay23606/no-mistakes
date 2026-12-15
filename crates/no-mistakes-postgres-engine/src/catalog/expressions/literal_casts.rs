@@ -12,7 +12,8 @@ use std::ops::ControlFlow;
 
 pub(crate) fn normalize_predicate_expression<'a>(
     expression: &str,
-    column_type: &impl Fn(&str) -> Option<&'a str>,
+    column_type: &impl Fn(&str) -> Option<(&'a str, bool)>,
+    catalog_numeric_aliases: &std::collections::BTreeSet<String>,
 ) -> String {
     let separated = separate_trailing_sign_operators(expression);
     let Some(expression) = super::parse_postgres_expression(&separated) else {
@@ -30,8 +31,8 @@ pub(crate) fn normalize_predicate_expression<'a>(
             }
             _ => return ControlFlow::<()>::Continue(()),
         };
-        strip_literal_cast(left, right, column_type);
-        strip_literal_cast(right, left, column_type);
+        strip_literal_cast(left, right, column_type, catalog_numeric_aliases);
+        strip_literal_cast(right, left, column_type, catalog_numeric_aliases);
         ControlFlow::Continue(())
     });
     super::normalize_sql_display(&expression.to_string())
@@ -57,7 +58,8 @@ fn normalize_negated_distinct(node: &mut Expr) {
 fn strip_literal_cast<'a>(
     operand: &mut Expr,
     other: &mut Expr,
-    column_type: &impl Fn(&str) -> Option<&'a str>,
+    column_type: &impl Fn(&str) -> Option<(&'a str, bool)>,
+    catalog_numeric_aliases: &std::collections::BTreeSet<String>,
 ) {
     let Expr::Cast {
         kind: CastKind::Cast | CastKind::DoubleColon,
@@ -75,7 +77,10 @@ fn strip_literal_cast<'a>(
         return;
     }
     if matches!(data_type, DataType::Text) {
-        if let Some(column) = crate::catalog::supplement::unwrap_varchar_cast(other, column_type) {
+        if let Some(column) = crate::catalog::supplement::unwrap_varchar_cast(other, &|name| {
+            let (ty, overloaded) = column_type(name)?;
+            (!overloaded).then_some(ty)
+        }) {
             *other = column;
             *operand = std::mem::replace(expr.as_mut(), Expr::Value(Value::Null.into()));
             return;
@@ -86,14 +91,29 @@ fn strip_literal_cast<'a>(
     };
     let cast_type = data_type.to_string();
     if !cast_type.contains('(')
-        && column_type(&ident_key(column))
-            .is_some_and(|expected| cast_matches_column(data_type, &cast_type, expected))
+        && column_type(&ident_key(column)).is_some_and(|(expected, _)| {
+            cast_matches_column(data_type, &cast_type, expected, catalog_numeric_aliases)
+        })
     {
         *operand = std::mem::replace(expr.as_mut(), Expr::Value(Value::Null.into()));
     }
 }
 
-fn cast_matches_column(cast: &DataType, rendered: &str, column_type: &str) -> bool {
+fn cast_matches_column(
+    cast: &DataType,
+    rendered: &str,
+    column_type: &str,
+    catalog_numeric_aliases: &std::collections::BTreeSet<String>,
+) -> bool {
+    if matches!(
+        cast,
+        DataType::CharacterVarying(None) | DataType::Varchar(None)
+    ) {
+        return matches!(
+            parse_column_type(column_type),
+            Some(DataType::CharacterVarying(_) | DataType::Varchar(_))
+        );
+    }
     // bpchar is unbounded, whereas a bare CHARACTER cast truncates to one character.
     if rendered.eq_ignore_ascii_case("bpchar")
         && matches!(
@@ -102,6 +122,15 @@ fn cast_matches_column(cast: &DataType, rendered: &str, column_type: &str) -> bo
         )
     {
         return true;
+    }
+    // Only built-in numeric syntax has a canonical alias here. A quoted
+    // identifier or schema-qualified application type retains its identity.
+    if matches!(
+        cast,
+        DataType::Int8(_) | DataType::Int4(_) | DataType::Float8
+    ) {
+        return catalog_numeric_aliases.contains(&rendered.to_ascii_lowercase())
+            && format_function_type(cast) == column_type;
     }
     if matches!(cast, DataType::Numeric(_)) {
         return matches!(parse_column_type(column_type), Some(DataType::Numeric(_)));

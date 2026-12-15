@@ -11,7 +11,15 @@ pub(in crate::catalog::supplement) fn merge_table(
 ) {
     let column_type = |name: &str| {
         let observed = candidate.columns.as_ref()?.get(name)?;
-        matching_column_type(relation, name, &observed.data_type, observed_schema)
+        let projected = baseline.columns.as_ref()?.get(name)?;
+        matching_column_type(
+            relation,
+            name,
+            &observed.data_type,
+            observed_schema,
+            projected.type_uncertainty.is_none(),
+            candidate.visible_varchar_comparison,
+        )
     };
     super::merge(
         relation,
@@ -27,12 +35,17 @@ pub(in crate::catalog::supplement) fn matching_column_type<'a>(
     name: &str,
     observed_type: &'a str,
     observed_schema: Option<&str>,
-) -> Option<&'a str> {
+    reconciled: bool,
+    visible_varchar_comparison: bool,
+) -> Option<(&'a str, bool)> {
     if !relation.coverage.columns.is_proven() {
         return None;
     }
+    if visible_varchar_comparison && super::super::constraints::is_varchar_type(observed_type) {
+        return None;
+    }
     let migration = relation.columns.iter().find(|column| column.name == name)?;
-    if migration.type_uncertainty.is_some() {
+    if migration.type_uncertainty.is_some() && !reconciled {
         return None;
     }
     // Replay retains the declared spelling and resolved enum identity.
@@ -43,7 +56,7 @@ pub(in crate::catalog::supplement) fn matching_column_type<'a>(
         observed_schema,
     );
     if equivalent_type(&replayed_type, observed_type) {
-        return Some(observed_type);
+        return Some((observed_type, visible_varchar_comparison));
     }
     // Unscoped replay qualifies local enum columns, but the predicate still
     // uses the catalog's search path. Only undo that exact qualification.
@@ -55,4 +68,5 @@ pub(in crate::catalog::supplement) fn matching_column_type<'a>(
     observed_type
         .strip_prefix(&format!("{schema}."))
         .filter(|bare| *bare == replayed_type)
+        .map(|bare| (bare, visible_varchar_comparison))
 }

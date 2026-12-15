@@ -172,19 +172,6 @@ impl SchemaState {
         self.domains.get(&key).filter(|known| **known)?;
         self.domain_storage.get(&key).map(String::as_str)
     }
-
-    fn fresh_schema_excludes_type(&self, schema: &str, name: &str) -> bool {
-        // The type resolver already checks replayed domains, enums, and row types.
-        // Leave generated array names and potentially truncated identifiers uncertain.
-        self.fresh_type_schemas
-            .get(schema)
-            .is_some_and(|names| !names.contains(name))
-            && !name.starts_with('_')
-            && name.len() + char::MAX.len_utf8() <= 63
-            && !self
-                .possible_tables
-                .contains_key(&(schema.to_owned(), name.to_owned()))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

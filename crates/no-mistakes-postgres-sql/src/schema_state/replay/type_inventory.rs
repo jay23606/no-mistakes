@@ -1,9 +1,8 @@
 mod checks;
-pub(super) use checks::check_calls_routine;
-
 use crate::schema_state::{
     SchemaState, SqlSchemaAuxiliaryEvent as Auxiliary, SqlSchemaEventKind as Kind,
 };
+pub(super) use checks::check_calls_routine;
 
 impl SchemaState {
     // A schema explicitly placed before pg_catalog can override comparison operators.

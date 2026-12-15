@@ -98,6 +98,15 @@ pub(super) fn create_index(
     prepare_created_index(state, &key, &name, index.only, needs_explicit_validation);
     let domain_casts =
         super::columns::domain_casts(state, index_expressions(&index.ast), unknown_path);
+    let catalog_numeric_aliases = if index.predicate.is_some() && !unknown_path {
+        ["int4", "int8", "float8"]
+            .into_iter()
+            .filter(|alias| state.catalog_alias_is_visible(alias))
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Default::default()
+    };
     let rel = state.relations.get_mut(&key).expect("resolved index owner");
     let keys = index
         .keys
@@ -133,6 +142,7 @@ pub(super) fn create_index(
             keys,
             include_columns: index.include_columns.clone(),
             predicate: index.predicate.clone(),
+            catalog_numeric_aliases,
             definition: index.ast.to_string(),
             ast: Some(index.ast.clone()),
             domain_casts,

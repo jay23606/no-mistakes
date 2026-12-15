@@ -1,0 +1,16 @@
+CREATE EXTENSION citext WITH SCHEMA public;
+CREATE TABLE contacts (id bigint NOT NULL, email citext, score float8, count_value int4, status varchar, phase varchar(20));
+CREATE INDEX contact_email ON contacts (id) WHERE email <> 'x';
+CREATE INDEX contact_id ON contacts (id) WHERE id = '1'::int8;
+CREATE INDEX contact_score ON contacts (id) WHERE score = '1'::float8;
+CREATE INDEX contact_count ON contacts (id) WHERE count_value = '1'::int4;
+CREATE INDEX contact_status ON contacts (id) WHERE status = 'paid';
+CREATE MATERIALIZED VIEW emails AS SELECT id, email FROM contacts;
+CREATE INDEX saved_email ON emails (id) WHERE email <> 'x';
+ALTER TABLE contacts ADD CONSTRAINT paid CHECK (status = 'paid');
+CREATE INDEX same_status ON contacts (id) WHERE phase = 'paid';
+ALTER TABLE contacts ADD CONSTRAINT same_paid CHECK (phase = 'paid');
+SET search_path = pg_catalog;
+CREATE INDEX scoped_status ON public.contacts (id) WHERE phase = 'held';
+ALTER TABLE public.contacts ADD CONSTRAINT scoped_paid CHECK (phase = 'held');
+RESET search_path;
