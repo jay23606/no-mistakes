@@ -165,3 +165,5 @@ pub fn has_migration_scope(config: &NoMistakesConfig, rule: &RuleDef) -> bool {
     let input: RuleInput = rule.try_rule_options().unwrap_or_default();
     !migration_scope(config, rule, &input).is_empty()
 }
+
+pub(super) use projection::report_projected_storage;

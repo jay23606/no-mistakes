@@ -2,8 +2,10 @@ use super::{Compiled, RULE_ID};
 use no_mistakes_postgres_engine::{
     catalog_finding, CatalogColumn, CatalogObjectRef, CatalogTable, SchemaCatalog, SchemaProvenance,
 };
-use no_mistakes_postgres_sql::decoded_parts;
 use no_mistakes_rule_kernel::finding::{sort_findings, RuleFinding};
+
+mod gap;
+use gap::Gap;
 
 const ADVICE: &str = "keep one source of truth: make status a GENERATED ALWAYS AS (...) STORED column computed from the timestamps, or, if rows return to earlier states, record each attempt or change in a history table";
 
@@ -54,17 +56,20 @@ fn table_finding(
     catalog_finding(RULE_ID, &compiled.schema_catalog_path, object, &text)
 }
 
-pub fn first_unknown_type<'a>(
-    catalog: &'a SchemaCatalog,
+pub fn first_unknown_type(
+    catalog: &SchemaCatalog,
     compiled: &Compiled,
-) -> Option<&'a SchemaProvenance> {
+    selected: impl Fn(&str) -> bool,
+) -> Option<String> {
     catalog
         .logical_tables()
+        .filter(|table| selected(&table.name))
         .filter_map(|table| match table_evidence(catalog, compiled, table) {
             Some(TableEvidence::Unresolved(origin)) => Some(origin),
             _ => None,
         })
         .min()
+        .map(Gap::warning)
 }
 
 enum TableEvidence<'a> {
@@ -72,7 +77,7 @@ enum TableEvidence<'a> {
         status: &'a str,
         timestamps: Vec<&'a str>,
     },
-    Unresolved(&'a SchemaProvenance),
+    Unresolved(Gap<'a>),
 }
 
 fn table_evidence<'a>(
@@ -93,8 +98,11 @@ fn table_evidence<'a>(
                     .is_some_and(is_array)
         })
         .find(|column| {
-            if let Some(origin) = unknown_status_type(column) {
-                unresolved_status = unresolved_status.into_iter().chain([origin]).min();
+            if let Some(origin) = gap::unknown_status_type(column) {
+                unresolved_status = unresolved_status
+                    .into_iter()
+                    .chain([Gap::Status(origin)])
+                    .min();
                 return false;
             }
             true
@@ -109,7 +117,7 @@ fn table_evidence<'a>(
         if !is_lifecycle(column, &compiled.lifecycle_verbs) {
             continue;
         }
-        if let Some(origin) = catalog.unresolved_storage(&table.name, column) {
+        if let Some(origin) = Gap::storage(catalog, &table.name, column) {
             unknown.push(origin);
             continue;
         }
@@ -139,19 +147,6 @@ fn table_evidence<'a>(
     }
 }
 
-fn unknown_status_type(column: &CatalogColumn) -> Option<&SchemaProvenance> {
-    let uncertainty = column.type_uncertainty.as_ref()?;
-    // A shadowing type can be a generated array only under an underscore name.
-    if column.uncertain_type_owner()
-        && decoded_parts(&column.data_type)
-            .last()
-            .is_none_or(|name| !name.starts_with('_'))
-    {
-        return None;
-    }
-    Some(&uncertainty.origin)
-}
-
 fn is_lifecycle(column: &CatalogColumn, verbs: &[String]) -> bool {
     if column.generated.is_some() || is_array(&column.data_type) {
         return false;
@@ -164,7 +159,8 @@ fn is_lifecycle(column: &CatalogColumn, verbs: &[String]) -> bool {
 
 pub(super) fn is_scalar_timestamp(data_type: &str) -> bool {
     let data_type = data_type.trim().to_ascii_lowercase();
-    if is_array(&data_type) {
+    let data_type = data_type.strip_prefix("pg_catalog.").unwrap_or(&data_type);
+    if is_array(data_type) {
         return false;
     }
     let rest = if let Some(rest) = data_type.strip_prefix("timestamptz") {
