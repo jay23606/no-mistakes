@@ -113,3 +113,40 @@ fn drop_column_and_foreign_partition_sync_namespace_immediately() {
             .needs_explicit_validation
     );
 }
+
+#[test]
+fn replay_regression_partition_copies() {
+    let sql = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres/schema-state/edge-cases/namespace_partition_copies.sql"
+    ));
+    let facts = extract_migration_facts(sql);
+    let state = SchemaState::from_named_files(&[("copies.sql", &facts)]);
+    assert_namespace_index_consistent(&state);
+    let mut report = String::new();
+    for ((schema, name), relation) in &state.relations {
+        let indexes = relation
+            .indexes
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        report.push_str(&format!("{schema}.{name} [{indexes}]\n"));
+    }
+    insta::assert_snapshot!("partition_copies", report);
+}
+
+#[test]
+fn server_cascade_replacement_can_shadow_a_guarded_index_in_the_next_file() {
+    let first = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres/schema-state/edge-cases/namespace_server_01.sql"
+    )));
+    let second = extract_migration_facts(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/postgres/schema-state/edge-cases/namespace_server_02.sql"
+    )));
+    let state = SchemaState::from_named_files(&[("01.sql", &first), ("02.sql", &second)]);
+    assert!(!state.relation("public", "reports").unwrap().indexes["report_idx"].proven);
+    assert_namespace_index_consistent(&state);
+}
