@@ -3,6 +3,7 @@ use crate::codebase::ts_source::SourceStore;
 use crate::fx::{fx_map, FxHashMap, PathSet};
 use std::path::{Path, PathBuf};
 
+pub(crate) mod default_features;
 mod manifest_files;
 mod manifests;
 mod modules;
@@ -10,21 +11,33 @@ mod owners;
 use owners::find_owner;
 mod resolution;
 mod syntax;
+mod test_modules;
+pub use manifests::workspace_deps::{RustManifestTarget, RustPackageMeta, WorkspaceDepGraph};
 use manifests::Package;
 use modules::Modules;
 use resolution::Resolver;
+pub use test_modules::RustTestModuleTarget;
 
 #[derive(Default)]
-pub(crate) struct RustTestFacts {
+pub struct RustTestFacts {
     crates: FxHashMap<PathBuf, Package>,
     target_owners: FxHashMap<PathBuf, Option<PathBuf>>,
     explicit_tests: PathSet,
     test_only_modules: PathSet,
     test_helpers: PathSet,
     inline: FxHashMap<PathBuf, Vec<InlineTest>>,
-    pub(crate) failed: PathSet,
-    pub(crate) failed_manifests: PathSet,
+    pub failed: PathSet,
+    pub failed_manifests: PathSet,
     pub(crate) parsed_manifest_dirs: PathSet,
+    pub workspace_deps: WorkspaceDepGraph,
+    pub macro_def_files: PathSet,
+    pub macro_export_files: PathSet,
+    pub unresolved_fixture_readers: std::collections::BTreeSet<PathBuf>,
+    pub unjudgeable_include_files: PathSet,
+    pub unjudgeable_test_macro_files: PathSet,
+    pub computed_fixture_readers: FxHashMap<PathBuf, PathSet>,
+    pub harness_containers: PathSet,
+    pub test_module_targets: FxHashMap<PathBuf, Vec<RustTestModuleTarget>>,
 }
 
 pub(crate) struct InlineTest {
@@ -34,7 +47,7 @@ pub(crate) struct InlineTest {
 }
 
 impl RustTestFacts {
-    pub(crate) fn owner<'a>(&'a self, path: &'a Path) -> Option<&'a Path> {
+    pub fn owner<'a>(&'a self, path: &'a Path) -> Option<&'a Path> {
         find_owner(path, &self.target_owners, &self.crates)
     }
 
@@ -56,93 +69,71 @@ impl RustTestFacts {
 }
 
 pub(super) fn collect(
+    root: &Path,
     files: &[PathBuf],
     sources: &SourceStore,
     interner: &PathInterner,
+    plan_mode: bool,
 ) -> (RustTestFacts, Vec<Edge>) {
     let mut facts = RustTestFacts::default();
-    let mut roots = PathSet::default();
-    let (manifests, failed_manifests) = manifest_files::load(files, sources);
-    facts.failed_manifests = failed_manifests;
-    facts.parsed_manifest_dirs.extend(manifests.keys().cloned());
-    let inherited_editions: FxHashMap<_, _> = manifests
-        .iter()
-        .filter_map(|(directory, manifest)| {
-            let explicit = manifest.workspace_path(directory);
-            let workspace = if let Some(path) = explicit {
-                manifests.get(&path)
-            } else {
-                directory
-                    .ancestors()
-                    .filter_map(|path| manifests.get(path))
-                    .find(|manifest| manifest.is_workspace())
-            };
-            Some((
-                directory.clone(),
-                workspace?.workspace_edition()?.to_owned(),
-            ))
-        })
-        .collect();
-    let rust_inventory: PathSet = files
-        .iter()
-        .filter(|file| file.extension().is_some_and(|ext| ext == "rs"))
-        .cloned()
-        .collect();
-    let mut external_targets = Vec::new();
-    for (directory, manifest) in manifests {
-        manifest.record_explicit_targets(
-            &directory,
-            &mut facts.target_owners,
-            &mut external_targets,
-        );
-        let inherited = inherited_editions.get(&directory).map(String::as_str);
-        if let Some(package) = manifest.package(
-            &directory,
-            inherited,
-            &rust_inventory,
-            &mut roots,
-            &mut facts.explicit_tests,
-        ) {
-            facts.crates.insert(directory, package);
-        }
-    }
+    let mut prep = manifest_files::prepare(root, files, sources, plan_mode, &mut facts);
     let parsed = owners::owned_files(
-        files,
-        &rust_inventory,
-        &roots,
-        &external_targets,
-        &facts.crates,
+        owners::OwnershipInput {
+            files,
+            inventory: &prep.rust_inventory,
+            roots: &prep.roots,
+            external: &prep.external_targets,
+            packages: &prep.crates,
+        },
         &mut facts.target_owners,
         sources,
+        plan_mode,
     );
     let inventory: PathSet = parsed.iter().map(|(file, _, _)| (*file).clone()).collect();
     let mut test_roots = facts.explicit_tests.clone();
-    manifests::include_inferred_targets(&facts.crates, &parsed, &mut roots, &mut test_roots);
-    let modules = Modules::new(&parsed, &inventory, &roots);
+    manifests::include_inferred_targets(&prep.crates, &parsed, &mut prep.roots, &mut test_roots);
+    let modules = Modules::new(&parsed, &inventory, &prep.roots, plan_mode);
     if !test_roots.is_empty() {
         facts.test_helpers.extend(
             parsed
                 .iter()
                 .filter(|(file, _, _)| {
-                    !roots.contains(file.as_path()) && modules.only_test_roots(file, &test_roots)
+                    !prep.roots.contains(file.as_path())
+                        && modules.only_test_roots(file, &test_roots)
                 })
                 .map(|(file, _, _)| (*file).clone()),
         );
     }
-    let mut crate_names = fx_map();
-    for package in facts.crates.values() {
-        if let Some(library) = &package.library {
+    let mut crate_names: FxHashMap<&str, Vec<&Path>> = fx_map();
+    for pkg in prep.crates.values() {
+        if let Some(library) = &pkg.library {
             crate_names
-                .entry(package.library_name.as_str())
-                .or_insert_with(Vec::new)
+                .entry(pkg.library_name.as_str())
+                .or_default()
                 .push(library.as_path());
         }
     }
+    let workspace_deps = if plan_mode {
+        WorkspaceDepGraph::collect(&prep.raw, &prep.crates, &prep.rust_inventory)
+    } else {
+        WorkspaceDepGraph::default()
+    };
+    let dep_aliases_owned = if plan_mode {
+        test_modules::collect_dep_aliases(&workspace_deps, &prep.crates, modules.files)
+    } else {
+        Vec::new()
+    };
+    let dep_aliases: FxHashMap<(&Path, &str), &Path> = dep_aliases_owned
+        .iter()
+        .map(|(d, a, l)| ((d.as_path(), a.as_str()), *l))
+        .collect();
     let mut edges = Vec::new();
     let resolver = Resolver {
         modules: &modules,
-        packages: &facts.crates,
+        packages: &prep.crates,
         crate_names: &crate_names,
+        dep_aliases: &dep_aliases,
+        plan_mode,
     };
     for (file, _, parsed) in &parsed {
         let Some(parsed) = parsed else {
@@ -162,8 +153,8 @@ pub(super) fn collect(
                         name: test.name.clone(),
                         line: test.line,
                         uses_parent: test.paths.iter().any(|path| {
-                            resolver.resolve(path, file).is_some_and(|target| {
-                                target.file == file.as_path() && target.inline == test.parent
+                            resolver.resolve(path, file).is_some_and(|t| {
+                                t.file == file.as_path() && t.inline == test.parent
                             })
                         }),
                     })
@@ -173,7 +164,7 @@ pub(super) fn collect(
         for path in parsed
             .paths
             .iter()
-            .chain(parsed.inline.iter().flat_map(|test| &test.paths))
+            .chain(parsed.inline.iter().flat_map(|t| &t.paths))
         {
             if let Some(target) = resolver.resolve(path, file) {
                 if file.as_path() != target.file {
@@ -193,5 +184,17 @@ pub(super) fn collect(
             EdgeKind::RustMod,
         ));
     }
+    if plan_mode {
+        test_modules::populate(
+            &mut facts,
+            workspace_deps,
+            &prep.crates,
+            &modules,
+            (root, files),
+            &mut edges,
+            interner,
+        );
+    }
+    facts.crates = prep.crates;
     (facts, edges)
 }

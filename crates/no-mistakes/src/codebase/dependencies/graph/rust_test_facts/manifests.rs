@@ -1,6 +1,8 @@
 use crate::codebase::ts_resolver::normalize_path;
 use crate::fx::{fx_map, FxHashMap, PathSet};
 mod targets;
+mod targets_extract;
+pub(super) mod workspace_deps;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 pub(super) use targets::include_inferred_targets;
@@ -38,6 +40,7 @@ struct Named {
     autobenches: Option<bool>,
 }
 
+#[derive(Clone)]
 pub(super) struct Package {
     pub(super) library_name: String,
     pub(super) library: Option<PathBuf>,

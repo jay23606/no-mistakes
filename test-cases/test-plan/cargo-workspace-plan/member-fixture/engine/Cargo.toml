@@ -1,0 +1,29 @@
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["group"]
+group = ["included"]
+included = []
+special = []
+
+[[test]]
+name = "optional"
+required-features = ["special"]
+
+[[bin]]
+name = "tool"
+required-features = ["special"]
+
+[[test]]
+name = "ordinary"
+required-features = ["included"]
+
+[[bin]]
+name = "standard"
+required-features = ["group"]
+
+[dependencies]
+implicit = { path = "../test-cases/implicit" }
