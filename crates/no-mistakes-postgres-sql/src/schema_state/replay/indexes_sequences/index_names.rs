@@ -24,7 +24,11 @@ fn index_owners_in_schema<'a>(
     schema: &'a str,
     name: &'a str,
 ) -> impl Iterator<Item = &'a crate::schema_state::SchemaRelation> + 'a {
-    resolve::schema_relations(state, schema)
+    state
+        .index_owner_names(schema, name)
+        .into_iter()
+        .flat_map(|owners| owners.iter())
+        .filter_map(move |rel_name| state.relations.get(&(schema.to_owned(), rel_name.clone())))
         .filter(move |relation| relation.indexes.contains_key(name))
 }
 

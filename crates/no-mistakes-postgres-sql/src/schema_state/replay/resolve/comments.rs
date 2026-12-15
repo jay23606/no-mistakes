@@ -4,6 +4,9 @@ use crate::schema_state::{
     SchemaCoverageCategory, SchemaProvenance, SchemaState, SqlSchemaEventKind as Kind,
 };
 
+mod conditional;
+pub(in crate::schema_state::replay) use conditional::apply_conditional_view_comment;
+
 pub(in crate::schema_state::replay) fn apply_view_comment(
     state: &mut SchemaState,
     name: &super::SqlQualifiedName,
@@ -29,6 +32,8 @@ pub(in crate::schema_state::replay) fn apply_view_comment(
         view.comment.clone_from(comment);
         view.comment_provenance = Some(at.clone());
         view.coverage.table_comments = crate::schema_state::CategoryCoverage::Proven;
+        let key = (view.schema.clone(), view.name.clone());
+        conditional::retire_view_comment_gaps(state, &key);
     }
 }
 
@@ -150,6 +155,9 @@ pub(in crate::schema_state::replay) fn unknown_path_gap(
     reason: &str,
     provenance: &SchemaProvenance,
 ) {
+    if conditional::handle_unknown_path_auxiliary_comment(state, kind, reason, provenance) {
+        return;
+    }
     let (table, target) = match kind {
         Kind::CommentTable { table, .. } => (table, None),
         Kind::CommentColumn {
