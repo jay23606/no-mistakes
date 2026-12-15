@@ -199,3 +199,50 @@ fn query_reached_per_item_capped_routes_check_json_snapshot() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn query_reached_per_item_fallback_default_targets_check_json_snapshot() {
+    let dir = "query-reached-per-item/fallback-default-targets";
+    let reports = super::super::super::check_json_snapshot::assert_saved_fixture_report(
+        "query_reached_per_item_fallback_default_targets",
+        &[rule("fallback", dir, ".no-mistakes.yml")],
+        &[],
+        &["--include-suppressed"],
+    );
+    let report = &reports["fallback"]["report"];
+    let mut rules = report["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["file"].as_str().unwrap().to_owned(),
+                item["line"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    rules.sort();
+    assert_eq!(
+        rules,
+        vec![
+            ("fallback-client.mts".to_owned(), 5),
+            ("routes.mts".to_owned(), 15),
+            ("routes.mts".to_owned(), 47),
+            ("routes.mts".to_owned(), 77),
+            ("routes.mts".to_owned(), 94),
+            ("routes.mts".to_owned(), 101),
+            ("routes.mts".to_owned(), 126),
+            ("routes.mts".to_owned(), 134),
+            ("routes.mts".to_owned(), 152),
+            ("routes.mts".to_owned(), 166),
+        ]
+    );
+    let mut suppressed = report["suppressed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["line"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    suppressed.sort_unstable();
+    assert_eq!(suppressed, [24, 34, 60, 64, 93, 114, 130, 138, 180]);
+}
