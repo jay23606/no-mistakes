@@ -10,6 +10,38 @@ pub struct ConditionalRename {
 }
 
 impl SchemaView {
+    /// Effective creation-time path for unresolved unqualified sources.
+    pub fn unresolved_source_path(&self) -> Option<&[String]> {
+        self.unresolved_source_path.as_deref()
+    }
+
+    /// Creation-time candidates through the first definite binding, updated for proven moves.
+    pub fn unresolved_source_path_for(&self, name: &str) -> Option<&[String]> {
+        if let Some(path) = self.moved_source_paths.get(name) {
+            return Some(path);
+        }
+        let path = self.unresolved_source_path()?;
+        let limits = &self.unresolved_source_path_limits;
+        let end = limits.get(name).copied().unwrap_or(path.len());
+        path.get(..end)
+    }
+
+    // A definite move follows the original candidate, even when a possible
+    // earlier relation prevented binding. Do not widen any other source's path.
+    pub(crate) fn move_candidate(&mut self, source: &(String, String), schema: &str, step: usize) {
+        if self.candidate_steps.get(&source.1) != Some(&step) {
+            return;
+        }
+        // The first definite binding terminates the creation-time path.
+        if let Some(path) = self.unresolved_source_path_for(&source.1) {
+            let mut moved = path.to_vec();
+            if let Some(last) = moved.last_mut().filter(|entry| **entry == source.0) {
+                *last = schema.to_owned();
+                self.moved_source_paths.insert(source.1.clone(), moved);
+            }
+        }
+    }
+
     pub fn conditional_renames(&self) -> &BTreeSet<ConditionalRename> {
         &self.conditional_renames
     }

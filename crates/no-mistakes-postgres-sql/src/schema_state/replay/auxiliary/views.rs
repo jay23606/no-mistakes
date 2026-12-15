@@ -5,6 +5,7 @@ use crate::schema_state::{
     SchemaRelation, SchemaRelationKind, SchemaState, SchemaView, SqlQualifiedName,
     SqlSchemaCreateView,
 };
+use columns::view_kind;
 use std::collections::{BTreeMap, BTreeSet};
 mod aggregates;
 mod binding;
@@ -39,11 +40,11 @@ pub(in crate::schema_state::replay) fn create(
     let (bindings, unresolved_relations) = binding::resolve_sources(state, &create.relations);
     let unresolved_source_path =
         binding::unresolved_source_path(state, &unresolved_relations, known_path);
-    let unresolved_source_path_limits = unresolved_source_path
-        .as_deref()
-        .map_or_else(BTreeMap::new, |path| {
-            binding::unresolved_source_path_limits(state, &unresolved_relations, path)
-        });
+    let (unresolved_source_path_limits, candidate_steps) = binding::source_candidates(
+        state,
+        &unresolved_relations,
+        unresolved_source_path.as_deref().unwrap_or_default(),
+    );
     let temporary = create.temporary
         || create.name.schema.as_deref() == Some("pg_temp")
         || (!create.materialized
@@ -94,6 +95,8 @@ pub(in crate::schema_state::replay) fn create(
         || function_calls.has_unbound_call();
     let definition = definition.unwrap_or_else(|| create.query.to_string());
     let dependencies: BTreeSet<_> = bindings.into_iter().map(|(_, key)| key).collect();
+    let unshadowed_qualifiers =
+        columns::row_names(state, &create.query, &dependencies, dependencies_complete);
     let direct_columns = dependencies
         .first()
         .filter(|_| dependencies.len() == 1)
@@ -155,6 +158,7 @@ pub(in crate::schema_state::replay) fn create(
             provenance: at.clone(),
             view: Some(SchemaView {
                 creation_step,
+                candidate_steps,
                 wildcard_layout: unavailable_wildcard
                     .as_ref()
                     .and_then(|_| wildcard::recovery_layout(state, create, known_path)),
@@ -169,6 +173,8 @@ pub(in crate::schema_state::replay) fn create(
                 grouping_unproven: error == Some(definition::RelabelError::Grouping),
                 unsupported_grouping: error == Some(definition::RelabelError::Expression),
                 unavailable_wildcard,
+                moved_source_paths: BTreeMap::new(),
+                unshadowed_qualifiers,
                 dependencies,
                 conditional_renames: BTreeSet::new(),
                 unresolved_source_path,
@@ -191,10 +197,4 @@ pub(in crate::schema_state::replay) fn create(
             row_security_forced: false,
         },
     );
-}
-fn view_kind(materialized: bool) -> SchemaRelationKind {
-    match materialized {
-        true => SchemaRelationKind::MaterializedView,
-        false => SchemaRelationKind::View,
-    }
 }
