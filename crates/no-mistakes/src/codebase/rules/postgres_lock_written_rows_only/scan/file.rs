@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    relative_slash_path, CompiledOptions, Output, Path, SchemaCatalog, SourceStore, SqlFactContext,
+    Triggers,
+};
 
 pub(super) fn scan_file(
     root: &Path,
