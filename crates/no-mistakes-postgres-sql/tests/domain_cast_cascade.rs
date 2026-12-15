@@ -197,3 +197,127 @@ fn unsettled_conditional_ctas_preserves_type_inventory_opacity() {
         );
     }
 }
+
+#[test]
+fn deferred_cascade_keeps_unproven_checks_without_counting_them_as_proof() {
+    let sql = include_str!(
+        "../../../test-cases/rules/postgres-column-check-constraints/fixture/deferred-cascade/schema.sql"
+    );
+    let facts = extract_migration_facts(sql);
+    let state = SchemaState::from_named_files(&[("schema.sql", &facts)]);
+    for table in ["via_op_items", "via_cast_items"] {
+        let relation = state.relation("public", table).unwrap();
+        assert!(
+            relation.coverage.constraints.allows_only_removal(),
+            "{table}"
+        );
+        assert!(relation.coverage.primary_key_proven());
+        assert_eq!(relation.check_constraints.len(), 2);
+        for check in relation.check_constraints.values() {
+            assert_eq!(
+                check.is_proven(&relation.coverage),
+                check.definition.contains("other_count"),
+                "{table}"
+            );
+        }
+    }
+}
+
+#[test]
+fn untracked_cascades_limit_uncertainty_to_possible_dependents() {
+    let sql = include_str!(
+        "../../../test-cases/rules/postgres-materialized-view-shape/fixture/operator-cascade/schema.sql"
+    );
+    let facts = extract_migration_facts(sql);
+    let state = SchemaState::from_named_files(&[("schema.sql", &facts)]);
+    let ordinary = state.relation("public", "ordinary").unwrap();
+    assert!(!ordinary.coverage.indexes.is_proven());
+    let summary = state.relation("public", "summary").unwrap();
+    assert!(!summary.coverage.indexes.is_proven());
+    assert!(summary.indexes.contains_key("summary_partial"));
+    assert!(state
+        .relation("public", "control")
+        .unwrap()
+        .coverage
+        .indexes
+        .is_proven());
+
+    let sql = include_str!(
+        "../../../test-cases/rules/postgres-required-comments/fixture/array-cascade/schema.sql"
+    );
+    let facts = extract_migration_facts(sql);
+    let state = SchemaState::from_named_files(&[("schema.sql", &facts)]);
+    let items = state.relation("app", "items").unwrap();
+    assert!(!items.coverage.columns.is_proven());
+    assert_eq!(items.columns[0].name, "details");
+    assert!(state
+        .relation("app", "control")
+        .unwrap()
+        .coverage
+        .columns
+        .is_proven());
+}
+
+#[test]
+fn ordinary_operator_dependencies_share_cascade_uncertainty() {
+    let sql = include_str!(
+        "../../../fixtures/postgres/schema-state/edge-cases/ordinary_operator_dependents.sql"
+    );
+    let facts = extract_migration_facts(sql);
+    let state = SchemaState::from_named_files(&[("schema.sql", &facts)]);
+    let control = state.relation("public", "numeric_items").unwrap();
+    assert!(
+        control.coverage.all_proven(),
+        "{:?}",
+        state.opaque_statements
+    );
+    let checks = state.relation("public", "only_checks").unwrap();
+    assert!(checks.coverage.constraints.allows_only_removal());
+    assert!(checks.coverage.primary_key_proven());
+    let items = state.relation("public", "token_items").unwrap();
+    assert!(!items.coverage.columns.is_proven());
+    assert!(!items.coverage.primary_key_proven());
+    assert!(!items.coverage.rls.is_proven());
+    assert!(!items.coverage.triggers.is_proven());
+    assert!(items
+        .check_constraints
+        .values()
+        .any(|check| !check.is_proven(&items.coverage)));
+    assert!(!state
+        .relation("public", "token_parts")
+        .unwrap()
+        .coverage
+        .partitions
+        .is_proven());
+}
+
+#[test]
+fn arithmetic_uses_the_check_declaration_search_path() {
+    let facts = extract_migration_facts(include_str!(
+        "../../../fixtures/postgres/schema-state/edge-cases/operator_binding_path.sql"
+    ));
+    let state = SchemaState::from_named_files(&[("schema.sql", &facts)]);
+    for (table, expected) in [("builtin_math", true), ("shadow_math", false)] {
+        let relation = state.relation("public", table).unwrap();
+        let check = relation.check_constraints.values().next().unwrap();
+        assert_eq!(check.is_proven(&relation.coverage), expected, "{table}");
+    }
+}
+
+#[test]
+fn rebound_and_guarded_operators() {
+    let facts = extract_migration_facts(include_str!(
+        "../../../test-cases/rules/postgres-column-check-constraints/fixture/operator-rebind/schema.sql"
+    ));
+    let state = SchemaState::from_named_files(&[("schema.sql", &facts)]);
+    let proven = |table| {
+        let relation = state.relation("public", table).unwrap();
+        relation
+            .check_constraints
+            .values()
+            .next()
+            .unwrap()
+            .is_proven(&relation.coverage)
+    };
+    assert_eq!((proven("items"), proven("guarded")), (false, true));
+}

@@ -12,6 +12,8 @@ use arguments::DroppedObject;
 mod inspection;
 use inspection::Inspection;
 
+mod operators;
+
 #[derive(Default)]
 struct Dependencies {
     tables: Vec<RelationKey>,
@@ -63,9 +65,10 @@ pub(super) fn drop_named_types(
 pub(super) fn invalidate_untracked_function(
     state: &mut SchemaState,
     name: &SqlQualifiedName,
+    cascade: bool,
     at: &SchemaProvenance,
 ) {
-    drop_expressions(state, DroppedObject::UntrackedFunction(name), at);
+    drop_expressions(state, DroppedObject::UntrackedFunction(name, cascade), at);
 }
 
 pub(super) fn invalidate_untracked_type(
@@ -95,8 +98,8 @@ fn drop_expressions(state: &mut SchemaState, object: DroppedObject<'_>, at: &Sch
                 .collect(),
         };
         inspect.drop_local(key, relation, &mut dependencies);
-        for category in inspect.unknown {
-            relation.mark_unknown(category, reason, at);
+        for &category in &inspect.unknown {
+            mark_uncertain(relation, category, &inspect.unknown, reason, at);
             if category == Cat::Partitions {
                 uncertain_partitions.push(key.clone());
                 for affected in Cat::ALL {
@@ -129,6 +132,32 @@ fn drop_expressions(state: &mut SchemaState, object: DroppedObject<'_>, at: &Sch
                 name: key.1,
             };
             super::super::super::apply_table::drop_table(state, &target, true, true, at);
+        }
+    }
+}
+
+fn mark_uncertain(
+    relation: &mut crate::schema_state::SchemaRelation,
+    category: Cat,
+    unknown: &BTreeSet<Cat>,
+    reason: &str,
+    at: &SchemaProvenance,
+) {
+    // Generated column dependencies can invalidate more than the CHECKs.
+    let checks_only = category == Cat::Constraints
+        && !unknown.contains(&Cat::Columns)
+        && (relation.coverage.constraints.is_proven()
+            || relation.coverage.only_possible_check_drops());
+    if !checks_only {
+        relation.mark_unknown(category, reason, at);
+    } else {
+        relation
+            .coverage
+            .mark_non_primary_constraint_unknown(reason, at);
+        if let crate::schema_state::CategoryCoverage::Unknown { removal_only, .. } =
+            &mut relation.coverage.constraints
+        {
+            *removal_only = true;
         }
     }
 }

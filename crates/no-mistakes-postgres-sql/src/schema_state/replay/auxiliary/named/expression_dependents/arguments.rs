@@ -7,7 +7,6 @@ use crate::schema_state::{
     SqlQualifiedName,
 };
 use sqlparser::ast::{Expr, Function, Value};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod named_types;
@@ -25,7 +24,7 @@ pub(super) enum DroppedObject<'a> {
         possible: &'a BTreeSet<RelationKey>,
         role_domain: Option<&'a RoleDomain>,
     },
-    UntrackedFunction(&'a SqlQualifiedName),
+    UntrackedFunction(&'a SqlQualifiedName, bool),
     UntrackedType(&'a SqlQualifiedName),
 }
 
@@ -37,7 +36,7 @@ pub(super) enum Reference {
 impl DroppedObject<'_> {
     pub(super) fn reason(self) -> &'static str {
         match self {
-            Self::Function { .. } | Self::UntrackedFunction(_) => {
+            Self::Function { .. } | Self::UntrackedFunction(..) => {
                 "expression may reference a dropped function"
             }
             Self::NamedTypes { .. } | Self::UntrackedType(_) => {
@@ -73,7 +72,10 @@ impl DroppedObject<'_> {
                 matches_name(&cast.name, cast.schema.as_deref(), target)
                     .then_some(Reference::Unresolved)
             }
-            Self::UntrackedFunction(target) => {
+            Self::UntrackedFunction(_, true) if super::operators::overloadable(expression) => {
+                Some(Reference::Unresolved)
+            }
+            Self::UntrackedFunction(target, _) => {
                 if let Some(reference) = procedure_reference(expression, target, false) {
                     return Some(reference);
                 }
@@ -92,7 +94,7 @@ impl DroppedObject<'_> {
                     established.is_some_and(|established| {
                         cmp_sql_rel(&introduced.file, &established.file)
                             .then(introduced.line.cmp(&established.line))
-                            == Ordering::Less
+                            == std::cmp::Ordering::Less
                     })
                 });
                 let target = SqlQualifiedName {
