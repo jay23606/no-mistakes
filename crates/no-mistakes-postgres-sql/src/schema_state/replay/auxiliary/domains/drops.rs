@@ -136,3 +136,53 @@ fn possible_cascade_targets(
         .chain(targets.iter().cloned())
         .collect()
 }
+
+// DROP TYPE also accepts domains. Resolve the name before invalidating it,
+// so an earlier enum or row type shields later domains on the path.
+fn possible_type_drop(
+    state: &mut SchemaState,
+    name: &SqlQualifiedName,
+    known_path: bool,
+    cascade: bool,
+) -> BTreeSet<DomainKey> {
+    let targets = if let Some(schema) = &name.schema {
+        BTreeSet::from([(schema.clone(), name.name.clone())])
+    } else {
+        let path = super::candidates::reachable_schemas(state, &name.name);
+        if known_path && !path.iter().any(|schema| schema == "$user") {
+            path.into_iter()
+                .map(|schema| (schema, name.name.clone()))
+                .collect()
+        } else {
+            state
+                .domains
+                .keys()
+                .chain(state.enums.keys())
+                .filter(|key| key.1 == name.name)
+                .cloned()
+                .collect()
+        }
+    };
+    let affected = if cascade {
+        possible_cascade_targets(state, &targets)
+    } else {
+        targets.clone()
+    };
+    mark_uncertain_domains(state, affected);
+    targets
+}
+
+pub(in crate::schema_state::replay::auxiliary) fn mutation_targets(
+    state: &mut SchemaState,
+    name: &SqlQualifiedName,
+    known_path: bool,
+    drop_cascade: Option<bool>,
+) -> Option<BTreeSet<DomainKey>> {
+    match drop_cascade {
+        Some(cascade) => Some(possible_type_drop(state, name, known_path, cascade)),
+        None => known_path
+            .then(|| named::enum_key(state, name))
+            .flatten()
+            .map(|key| [key].into()),
+    }
+}

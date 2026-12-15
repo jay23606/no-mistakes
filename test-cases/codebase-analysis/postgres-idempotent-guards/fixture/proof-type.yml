@@ -1,0 +1,20 @@
+postgresCatalog:
+  schema: public
+  sqlInclude: [proof-type.sql]
+rules:
+  - rule: postgres-bounded-statements
+    scope: repository
+    options:
+      executorNames: []
+      sqlInclude: [proof-type-queries.sql]
+  - rule: postgres-key-column-types
+    scope: repository
+    options:
+      allowedTypes: [uuid]
+      allowEnumTypes: true
+  - rule: postgres-status-with-lifecycle-timestamps
+    scope: repository
+    options:
+      statusColumns: [status]
+      lifecycleVerbs: [started, completed]
+      minLifecycleColumns: 2

@@ -9,11 +9,11 @@ use super::alter::partition::prepare_created_index;
 use super::resolve;
 use crate::schema_state::events::{SqlQualifiedName, SqlSchemaCreateIndex};
 use crate::schema_state::model::{SchemaCoverageCategory, SchemaProvenance, SchemaRelationKind};
-use crate::schema_state::objects::{SchemaIndex, SchemaIndexKey, SchemaSequence};
+use crate::schema_state::objects::{SchemaIndex, SchemaIndexKey};
 use crate::schema_state::SchemaState;
 pub(super) use conditional_drop::conditional_drop_index;
 pub(super) use index_names::{feasible_index_owners, index_owner, opaque_index};
-pub(super) use sequence_names::has_uncertain_sequence_names;
+pub(super) use sequence_names::{create_sequence, has_uncertain_sequence_names};
 
 pub(super) fn create_index(
     state: &mut SchemaState,
@@ -59,6 +59,18 @@ pub(super) fn create_index(
     };
     let conditional = index.if_not_exists || index.catalog_guard.is_some();
     let name_bound = resolve::schema_name_taken(state, &key.0, &name);
+    let candidate = (key.0.clone(), name.clone());
+    if conditional && state.sequence_or_index_possible(&candidate) {
+        state.record_sequence_competitor(candidate, key.clone(), index);
+        resolve::record_query_catalog_gap(
+            state,
+            key,
+            &[SchemaCoverageCategory::Indexes],
+            "guarded index name may be occupied by a sequence or another index",
+            provenance,
+        );
+        return;
+    }
     if (index.name.is_none() || (conditional && !name_bound))
         && state.possibly_moved_relation_name(&key.0, &name)
     {
@@ -162,34 +174,4 @@ pub(super) fn index_expressions(
     ast.predicate
         .iter()
         .chain(ast.columns.iter().map(|key| &key.column.expr))
-}
-
-pub(super) fn create_sequence(
-    state: &mut SchemaState,
-    name: &SqlQualifiedName,
-    if_not_exists: bool,
-    temporary: bool,
-    owned_by: Option<Option<&[String]>>,
-    provenance: &SchemaProvenance,
-) {
-    let schema = if temporary {
-        "pg_temp".to_string()
-    } else {
-        resolve::creation_schema(state, name.schema.as_deref())
-    };
-    let resolved_change = owned_by
-        .flatten()
-        .and_then(|parts| ownership::resolve_owner(state, parts));
-    if if_not_exists && resolve::schema_name_taken(state, &schema, &name.name) {
-        return;
-    }
-    state.insert_replayed_sequence(SchemaSequence {
-        name_uncertain: false,
-        comment: None,
-        comment_provenance: None,
-        schema,
-        name: name.name.clone(),
-        owned_by: resolved_change,
-        provenance: provenance.clone(),
-    });
 }

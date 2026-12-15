@@ -2,7 +2,6 @@ use super::{domains, named, views, Event};
 use crate::schema_state::{
     SchemaFunctionKey, SchemaProvenance, SchemaState, SqlQualifiedName, SqlSchemaFunctionRef,
 };
-
 pub(in crate::schema_state::replay) fn invalidate_skipped_mutation(
     state: &mut SchemaState,
     event: &Event,
@@ -31,11 +30,8 @@ pub(in crate::schema_state::replay) fn invalidate_skipped_mutation(
             unsupported_count_syntax: false,
         };
         for key in routine_targets(state, &target, false, false) {
-            state
-                .functions
-                .get_mut(&key)
-                .expect("matched routine")
-                .comment = None;
+            let function = state.functions.get_mut(&key).expect("matched routine");
+            function.comment = None;
         }
     }
     invalidate_named_mutation(state, event, false, at);
@@ -50,13 +46,17 @@ pub(super) fn invalidate_named_mutation(
 ) {
     match event {
         Event::AddEnumValue { name, .. } | Event::RenameEnumValue { name, .. } => {
-            invalidate_enum(state, name, false, known_path, at);
+            invalidate_enum(state, name, None, known_path, at);
         }
         Event::DropDomain { name, cascade, .. } => domains::invalidate_drop(state, name, *cascade),
-        Event::DropType { name, cascade, .. }
-        | Event::ConditionalEnumMutation { name, cascade, .. } => {
-            invalidate_enum(state, name, *cascade, known_path, at);
+        Event::DropType { name, cascade, .. } => {
+            invalidate_enum(state, name, Some(*cascade), known_path, at)
         }
+        Event::ConditionalEnumMutation {
+            name,
+            cascade,
+            may_drop,
+        } => invalidate_enum(state, name, may_drop.then_some(*cascade), known_path, at),
         Event::CreateFunction(create) if create.replace => {
             invalidate_routine(state, &create.target, true, false, known_path, at);
         }
@@ -78,23 +78,24 @@ pub(super) fn invalidate_named_mutation(
 fn invalidate_enum(
     state: &mut SchemaState,
     name: &SqlQualifiedName,
-    cascade: bool,
+    drop_cascade: Option<bool>,
     known_path: bool,
     at: &SchemaProvenance,
 ) {
-    let resolved = known_path.then(|| named::enum_key(state, name)).flatten();
+    let resolved = domains::drops::mutation_targets(state, name, known_path, drop_cascade);
     let matches = |key: &(String, String)| {
         resolved.as_ref().map_or_else(
             || key.1 == name.name && name.schema.as_ref().is_none_or(|schema| schema == &key.0),
-            |resolved| resolved == key,
+            |resolved| resolved.contains(key),
         )
     };
     for (key, item) in &mut state.enums {
         if matches(key) {
             item.values_uncertain = true;
+            item.possibly_dropped |= drop_cascade.is_some();
         }
     }
-    if cascade {
+    if drop_cascade == Some(true) {
         let views = super::type_references::view_dependents(state, matches, |column| {
             column.enum_type.as_ref().is_some_and(matches)
         });
@@ -131,11 +132,8 @@ fn invalidate_routine(
         named::invalidate_functions(state, roots, at);
     } else {
         for key in roots {
-            state
-                .functions
-                .get_mut(&key)
-                .expect("matched routine")
-                .identity_uncertain = true;
+            let function = state.functions.get_mut(&key).expect("matched routine");
+            function.identity_uncertain = true;
         }
     }
 }

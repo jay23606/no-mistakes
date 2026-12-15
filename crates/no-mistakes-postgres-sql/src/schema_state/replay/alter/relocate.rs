@@ -82,7 +82,7 @@ pub(super) fn relocate_relation(
     for (schema, owner, _) in state
         .sequences
         .values_mut()
-        .filter_map(|sequence| sequence.owned_by.as_mut())
+        .flat_map(|sequence| sequence.owners_mut())
     {
         rename_qualified_relation(schema, owner, &old, &new);
     }

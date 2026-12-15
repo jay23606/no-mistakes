@@ -36,6 +36,7 @@ pub(in crate::schema_state::replay::auxiliary) fn cascade_relation_dependents_in
     };
     let mut row_types = BTreeSet::new();
     for key in &deleted {
+        state.forget_competing_indexes(key);
         if let Some(relation) = state.relations.remove(key) {
             row_types.insert(key.clone());
             if relation.view.is_some() && proven_roots && !state.possible_tables.contains_key(key) {
@@ -119,6 +120,19 @@ pub(in crate::schema_state::replay::auxiliary) fn invalidate_possible_removals_i
     at: &SchemaProvenance,
     visited: &mut super::named::CascadeVisited,
 ) {
+    let all = &[Cat::Columns, Cat::Indexes, Cat::Triggers];
+    invalidate_categories(state, roots, cascade, reason, at, visited, all)
+}
+
+pub(in crate::schema_state::replay::auxiliary) fn invalidate_categories(
+    state: &mut SchemaState,
+    roots: &[RelationKey],
+    cascade: bool,
+    reason: &str,
+    at: &SchemaProvenance,
+    visited: &mut super::named::CascadeVisited,
+    categories: &[Cat],
+) {
     if roots.is_empty() {
         return;
     }
@@ -158,7 +172,7 @@ pub(in crate::schema_state::replay::auxiliary) fn invalidate_possible_removals_i
                 schema: Some(key.0.clone()),
                 name: key.1.clone(),
             }),
-            &[Cat::Columns, Cat::Indexes, Cat::Triggers],
+            categories,
             reason,
             at,
         );
