@@ -24,6 +24,7 @@ pub(in crate::integration_tests) struct PlaywrightProject {
     test_dir: String,
     test_match: Patterns,
     test_ignore: Patterns,
+    directory_unknown: bool,
     deadlines: crate::integration_tests::types::DeclaredDeadlines,
 }
 
@@ -75,22 +76,29 @@ pub(in crate::integration_tests) fn parse_program_with_resolver(
     if let Some((line, cause)) = unresolved {
         crate::integration_tests::runner_config::record_unresolved_projects(path, line, cause);
     }
+    let mut any_unknown_dir = false;
     if project_options.is_empty() {
+        let known = projects::effective_directory_known(
+            &Options::default(),
+            &root_options,
+            policy,
+            &mut any_unknown_dir,
+        )?;
+        if any_unknown_dir && unresolved.is_none() {
+            projects::record_unknown_directory(path, root_object, source);
+        }
         return Ok(ParsedPlaywrightConfig {
-            projects: root_options
-                .directory_known(policy)?
-                .then(|| merge_project(config_dir, &root_options, None))
-                .into_iter()
-                .collect(),
+            projects: vec![merge_project(config_dir, &root_options, None, !known)],
         });
     }
     let mut projects = Vec::new();
     for mut project_options in project_options {
-        if !project_options.directory_known(policy)?
-            || (project_options.test_dir.is_none() && !root_options.directory_known(policy)?)
-        {
-            continue;
-        }
+        let known = projects::effective_directory_known(
+            &project_options,
+            &root_options,
+            policy,
+            &mut any_unknown_dir,
+        )?;
         if unproved_binding {
             super::deadlines::unproved_case(
                 &mut project_options.deadlines,
@@ -102,12 +110,21 @@ pub(in crate::integration_tests) fn parse_program_with_resolver(
             config_dir,
             &root_options,
             Some(project_options),
+            !known,
         ));
+    }
+    if any_unknown_dir && unresolved.is_none() {
+        projects::record_unknown_directory(path, root_object, source);
     }
     Ok(ParsedPlaywrightConfig { projects })
 }
 
-fn merge_project(config_dir: &Path, root: &Options, project: Option<Options>) -> PlaywrightProject {
+fn merge_project(
+    config_dir: &Path,
+    root: &Options,
+    project: Option<Options>,
+    directory_unknown: bool,
+) -> PlaywrightProject {
     let has_project = project.is_some();
     let project = project.unwrap_or_default();
     let runner_project_arg = project.name.clone();
@@ -145,6 +162,7 @@ fn merge_project(config_dir: &Path, root: &Options, project: Option<Options>) ->
             .or_else(|| root.test_match.clone())
             .unwrap_or_else(projects::default_test_match),
         test_ignore: projects::combine(root.test_ignore.clone(), project.test_ignore),
+        directory_unknown,
     }
 }
 
