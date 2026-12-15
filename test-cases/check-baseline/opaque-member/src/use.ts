@@ -1,0 +1,16 @@
+import { sql } from "./values";
+client.query({ ...options });
+client.query(config.sql);
+client.query(sql + suffix);
+const combined = sql + suffix;
+client.query(combined);
+client.query(builders.statement());
+http.query({ resource: "http" });
+const optionsOnly = { resource: "http", callback() {} };
+http.query(optionsOnly);
+client.query({ [key]: sql });
+const spread = { ...options };
+client.query(spread);
+const request = { resource: "http" };
+type Options = typeof request;
+http.query(request);

@@ -11,6 +11,13 @@ impl Syntax<'_> {
             else {
                 continue;
             };
+            if non_query_object(init) {
+                self.non_query_objects.insert(span(binding.span));
+                continue;
+            }
+            if let Some(text) = literal_sql(init) {
+                self.member_literals.insert(span(binding.span), text);
+            }
             let mut aliases = Vec::new();
             super::super::embedded::query_text_alternatives(init, |branch| {
                 if let Expression::Identifier(reference) = unwrap_ts_wrappers(branch) {
@@ -32,10 +39,30 @@ impl Syntax<'_> {
             return;
         }
         let record = |argument| {
-            outputs.push((
-                span(call.span),
-                input(argument, &mut self.env_references, &self.template_binds),
-            ));
+            if non_query_object(argument) {
+                return;
+            }
+            let value = if let Expression::CallExpression(builder) = unwrap_ts_wrappers(argument) {
+                if let Expression::Identifier(id) = unwrap_ts_wrappers(&builder.callee) {
+                    self.member_builders.insert(span(id.span));
+                    Input::Reference(span(id.span))
+                } else {
+                    Input::Unknown
+                }
+            } else if super::super::embedded::uncertain_text(call) {
+                Input::Unknown
+            } else if let Some(text) = literal_sql(argument) {
+                Input::Sql {
+                    text,
+                    source_span: span(call.span),
+                    holes: vec![],
+                    parameterized: None,
+                    positions: vec![],
+                }
+            } else {
+                input(argument, &mut self.env_references, &self.template_binds)
+            };
+            outputs.push((span(call.span), value));
         };
         let text = super::super::embedded::member_query_text(call)
             .or_else(|| call.arguments.first().and_then(|arg| arg.as_expression()));
@@ -111,5 +138,45 @@ pub(super) fn indirect_executor_call(parts: &[String]) -> bool {
     parts.last().is_some_and(|name| {
         (parts.len() > 2 && name == "query")
             || (parts.len() >= 2 && matches!(name.as_str(), "call" | "apply" | "bind"))
+    })
+}
+
+fn literal_sql(expr: &Expression<'_>) -> Option<String> {
+    let mut stack = vec![expr];
+    let mut text = String::new();
+    while let Some(part) = stack.pop() {
+        match unwrap_ts_wrappers(part) {
+            Expression::BinaryExpression(binary)
+                if binary.operator == oxc_syntax::operator::BinaryOperator::Addition =>
+            {
+                stack.push(&binary.right);
+                stack.push(&binary.left);
+            }
+            Expression::StringLiteral(s) => text.push_str(&crate::ast::js_literal(s)),
+            Expression::TemplateLiteral(t)
+                if t.expressions.is_empty() && t.quasis[0].value.cooked.is_some() =>
+            {
+                text.push_str(&crate::ast::template_quasi_text(&t.quasis[0]))
+            }
+            _ => return None,
+        }
+    }
+    Some(text)
+}
+
+// A spread, dynamic key or explicit prototype can still supply query text.
+fn non_query_object(expression: &Expression<'_>) -> bool {
+    use oxc_ast::ast::ObjectPropertyKind;
+    let Expression::ObjectExpression(object) = unwrap_ts_wrappers(expression) else {
+        return false;
+    };
+    object.properties.iter().all(|property| {
+        let key = match property {
+            ObjectPropertyKind::ObjectProperty(value) => &value.key,
+            ObjectPropertyKind::MethodProperty(method) => &method.key,
+            ObjectPropertyKind::SpreadProperty(_) => return false,
+        };
+        key.static_name()
+            .is_some_and(|name| name != "text" && name != "__proto__")
     })
 }
