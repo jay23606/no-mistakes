@@ -1,5 +1,5 @@
 //! Module anchors omit the directory text. A glob interprets it only in the pattern.
-use super::{PathAnchor, PathOrigin, ResolvedCallSite};
+use super::{PathAnchor, PathOrigin, ResolvedCallSite, TsFileFacts};
 use std::path::Path;
 
 pub(in super::super) const GLOB_FIX: &str = r#"pass the fixture directory as a literal `cwd` with a relative pattern, for example `globSync("*.json", { cwd: join(__dirname, "fixtures") })`"#;
@@ -72,6 +72,32 @@ pub(in super::super) fn unsafe_glob_pattern(
                 }
             })
         })
+}
+
+pub(in super::super) fn ownership_glob_safe(
+    origin: Option<&PathOrigin>,
+    site: &ResolvedCallSite,
+    root: &Path,
+    facts: Option<&TsFileFacts>,
+) -> bool {
+    !unsafe_glob_pattern(origin, site, root)
+        || facts
+            .and_then(super::super::owned::path_provenance)
+            .is_some_and(|provenance| {
+                let forwarded_parameter = provenance.arg_paths.get(&site.offset).is_some_and(|paths| {
+                    paths.iter().any(|(index, origin)| {
+                        *index == 0
+                            && origin
+                                .atoms()
+                                .iter()
+                                .any(|atom| atom.param.is_some())
+                    })
+                });
+                forwarded_parameter
+                    && provenance
+                        .literal_path_args
+                        .contains(&(site.offset, 0, None))
+            })
 }
 
 pub(in super::super) struct GlobWrite {

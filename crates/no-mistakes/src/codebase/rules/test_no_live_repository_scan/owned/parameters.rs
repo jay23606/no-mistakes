@@ -4,7 +4,7 @@ use crate::codebase::ts_source::module_facts::arguments::{
     ArgumentText, PathDefault, PathOrigin, PathProvenance, PathValueKind,
 };
 
-type LinkCheck<'a> = dyn Fn(Option<&std::path::Path>, &PathOrigin) -> bool + 'a;
+type LinkCheck<'a> = dyn Fn(Option<&std::path::Path>, &PathOrigin, &[String]) -> bool + 'a;
 
 pub(super) struct Parameter<'a> {
     pub(super) linked: &'a LinkCheck<'a>,
@@ -16,6 +16,7 @@ pub(super) struct Parameter<'a> {
     pub(super) glob: Option<&'a ResolvedCallSite>,
     pub(super) require_exact: bool,
     pub(super) require_scalar: bool,
+    pub(super) suffix: &'a [String],
 }
 
 pub(super) fn plain_parameter(origin: &PathOrigin) -> bool {
