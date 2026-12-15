@@ -6,6 +6,21 @@ pub(super) fn overloadable(expr: &Expr) -> bool {
     match expr {
         Expr::BinaryOp { op, .. } => !matches!(op, Op::And | Op::Or),
         Expr::UnaryOp { op, .. } => !matches!(op, UnaryOperator::Not),
+        // PostgreSQL resolves these predicates through comparison or pattern
+        // operators even when the AST has no explicit operator child.
+        Expr::IsDistinctFrom(left, right) | Expr::IsNotDistinctFrom(left, right) => {
+            // A bare NULL on either side turns distinctness into a null test.
+            [left.as_ref(), right.as_ref()].into_iter().all(|operand| {
+                !matches!(unwrap_expr(operand), Expr::Value(value) if matches!(&value.value, Value::Null))
+            })
+        }
+        Expr::Like { .. }
+        | Expr::ILike { .. }
+        | Expr::SimilarTo { .. }
+        | Expr::Between { .. }
+        | Expr::In { .. }
+        | Expr::AnyOp { .. }
+        | Expr::AllOp { .. } => true,
         _ => false,
     }
 }
