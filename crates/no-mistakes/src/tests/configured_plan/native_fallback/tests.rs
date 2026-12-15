@@ -17,41 +17,28 @@ fn unscoped_native_full_suite_fallback_requires_explicit_opt_in() {
     let changed = vec![root.join("src/App.cs")];
     let visible = no_mistakes::codebase::ts_source::discover_visible_paths(&root);
 
-    let disabled = native_fallback_selection(NativeFallbackSelectionInputs {
-        scope: NativeFallbackScope {
-            framework: TestFramework::Dotnet,
-            root: &root,
-            config: &NoMistakesConfig::default(),
-            all_tests: &all_tests,
-            discovered: &discovered,
-            visible_paths: &visible,
-            allow_full_suite_fallback: false,
-        },
-        changed_files: &changed,
-        deleted_files: &[],
-        selected_map: &BTreeMap::new(),
-        extra_traced_changed_files: &HashSet::new(),
-        used: &HashSet::new(),
-    });
-    assert!(disabled.is_none());
-
-    let (_, enabled) = native_fallback_selection(NativeFallbackSelectionInputs {
-        scope: NativeFallbackScope {
-            framework: TestFramework::Dotnet,
-            root: &root,
-            config: &NoMistakesConfig::default(),
-            all_tests: &all_tests,
-            discovered: &discovered,
-            visible_paths: &visible,
-            allow_full_suite_fallback: true,
-        },
-        changed_files: &changed,
-        deleted_files: &[],
-        selected_map: &BTreeMap::new(),
-        extra_traced_changed_files: &HashSet::new(),
-        used: &HashSet::new(),
-    })
-    .expect("explicit opt-in should permit the full-suite native fallback");
+    let select = |allow_full_suite_fallback| {
+        native_fallback_selection(NativeFallbackSelectionInputs {
+            scope: NativeFallbackScope {
+                framework: TestFramework::Dotnet,
+                root: &root,
+                config: &NoMistakesConfig::default(),
+                all_tests: &all_tests,
+                discovered: &discovered,
+                visible_paths: &visible,
+                allow_full_suite_fallback,
+            },
+            changed_files: &changed,
+            deleted_files: &[],
+            selected_map: &BTreeMap::new(),
+            extra_traced_changed_files: &HashSet::new(),
+            owners: &mut Default::default(),
+            used: &HashSet::new(),
+        })
+    };
+    assert!(select(false).is_none());
+    let (_, enabled) =
+        select(true).expect("explicit opt-in should permit the full-suite native fallback");
     assert_eq!(enabled.len(), 1);
     assert_eq!(enabled[0].test_file, "Tests/App.Tests/ServiceTests.cs");
 }
@@ -216,6 +203,7 @@ fn native_fallback_does_not_trigger_when_every_candidate_is_already_used() {
         deleted_files: &[],
         selected_map: &selected_map,
         extra_traced_changed_files: &HashSet::new(),
+        owners: &mut Default::default(),
         used: &used,
     })
     .is_none());
@@ -325,10 +313,12 @@ fn target_config_matching_normalizes_dot_prefixes() {
 
     assert_eq!(
         tests_with_target_configs(
+            root,
             &all_tests,
             &discovered,
             ["clients/tests/App.Tests/App.Tests.csproj".to_string()]
-        ),
+        )
+        .files,
         vec![test]
     );
 }
@@ -370,10 +360,12 @@ fn scoped_fallback_preserves_unscoped_discovered_tests() {
 
     assert_eq!(
         tests_with_target_configs(
+            root,
             &all_tests,
             &discovered,
             ["clients/tests/App.Tests/App.Tests.csproj".to_string()]
-        ),
+        )
+        .files,
         vec![scoped, unscoped]
     );
 }
@@ -400,7 +392,8 @@ fn empty_scoped_configs_do_not_select_unscoped_tests() {
     };
 
     assert!(
-        tests_with_nonempty_target_configs(&all_tests, &discovered, Vec::<String>::new())
+        tests_with_target_configs(root, &all_tests, &discovered, Vec::<String>::new())
+            .files
             .is_empty()
     );
 }
@@ -474,7 +467,8 @@ fn project_fallback_tests_selects_referencing_test_project() {
 
     let all_tests = std::slice::from_ref(&test_file);
     assert_eq!(
-        dotnet::project_fallback_tests(&base, &config, &app_proj, all_tests, &discovered, &visible),
+        dotnet::project_fallback_tests(&base, &config, &app_proj, all_tests, &discovered, &visible)
+            .files,
         all_tests
     );
     assert!(dotnet::project_fallback_tests(
@@ -485,6 +479,7 @@ fn project_fallback_tests_selects_referencing_test_project() {
         &discovered,
         &[],
     )
+    .files
     .is_empty());
     assert!(dotnet::project_fallback_tests(
         &base,
@@ -494,5 +489,6 @@ fn project_fallback_tests_selects_referencing_test_project() {
         &discovered,
         &visible,
     )
+    .files
     .is_empty());
 }

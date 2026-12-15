@@ -1,6 +1,4 @@
-use super::{
-    relative_path, slash_path, tests_with_nonempty_target_configs, tests_with_target_configs,
-};
+use super::{relative_path, slash_path, tests_with_target_configs};
 use no_mistakes::codebase::test_discovery::DiscoveredTests;
 use no_mistakes::config::v2::schema::NoMistakesConfig;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -50,6 +48,12 @@ fn project_config(root: &Path, project_path: &Path) -> String {
     slash_path(&relative_path(root, project_path))
 }
 
+#[derive(Default)]
+pub(super) struct ScopedTests {
+    pub(super) files: Vec<PathBuf>,
+    pub(super) projects: BTreeSet<PathBuf>,
+}
+
 pub(super) fn project_fallback_tests(
     root: &Path,
     config: &NoMistakesConfig,
@@ -57,7 +61,7 @@ pub(super) fn project_fallback_tests(
     all_tests: &[PathBuf],
     discovered: &DiscoveredTests,
     visible_paths: &[PathBuf],
-) -> Vec<PathBuf> {
+) -> ScopedTests {
     let rel = relative_path(root, trigger_file);
     let trigger = no_mistakes::codebase::ts_resolver::normalize_path(&crate::config::resolve(
         root,
@@ -67,7 +71,7 @@ pub(super) fn project_fallback_tests(
     let facts =
         no_mistakes::codebase::dotnet::collect_dotnet_facts(root, visible_paths, &configured);
     if facts.projects.is_empty() {
-        return Vec::new();
+        return ScopedTests::default();
     }
     let explicit_test_projects = explicit_test_projects(root, config);
 
@@ -100,11 +104,7 @@ pub(super) fn project_fallback_tests(
         }
     }
 
-    if test_project_configs.is_empty() {
-        return Vec::new();
-    }
-
-    tests_with_nonempty_target_configs(all_tests, discovered, test_project_configs)
+    tests_with_target_configs(root, all_tests, discovered, test_project_configs)
 }
 
 pub(super) fn solution_fallback_tests(
@@ -112,23 +112,19 @@ pub(super) fn solution_fallback_tests(
     trigger_file: &Path,
     all_tests: &[PathBuf],
     discovered: &DiscoveredTests,
-) -> Vec<PathBuf> {
+) -> ScopedTests {
     let rel = relative_path(root, trigger_file);
     if !rel.ends_with(".sln") {
-        return Vec::new();
+        return ScopedTests::default();
     }
 
     let solution_path = crate::config::resolve(root, trigger_file);
     let Ok(source) = std::fs::read_to_string(&solution_path) else {
-        return Vec::new();
+        return ScopedTests::default();
     };
     let solution_dir = solution_path.parent().unwrap_or(root);
     let project_configs = parse_solution_projects(root, solution_dir, &source);
-    if project_configs.is_empty() {
-        return Vec::new();
-    }
-
-    tests_with_target_configs(all_tests, discovered, project_configs)
+    tests_with_target_configs(root, all_tests, discovered, project_configs)
 }
 
 pub(super) fn parse_solution_projects(

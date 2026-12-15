@@ -1,4 +1,5 @@
 struct FinalizeInputs<'a> {
+    owners: &'a mut dotnet_owners::Owners,
     framework: TestFramework,
     root: &'a Path,
     config: &'a NoMistakesConfig,
@@ -18,6 +19,7 @@ struct FinalizeInputs<'a> {
 
 fn finish_configured_plan(inputs: FinalizeInputs<'_>) -> Result<TestPlan> {
     let FinalizeInputs {
+        owners,
         framework,
         root,
         config,
@@ -105,6 +107,7 @@ fn finish_configured_plan(inputs: FinalizeInputs<'_>) -> Result<TestPlan> {
         }
         if !all_tests.is_empty() {
             if let Some((reason, candidates)) = native_fallback_selection(NativeFallbackSelectionInputs {
+                owners,
                 scope: NativeFallbackScope {
                     framework, root, config, all_tests, discovered: discovered_tests,
                     visible_paths: root_visible_paths,

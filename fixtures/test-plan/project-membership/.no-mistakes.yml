@@ -1,5 +1,6 @@
 tests:
   dotnet:
+    solutions: [Last.sln, First.sln]
     projects:
       core:
         project: core/Core.csproj
@@ -22,3 +23,10 @@ tests:
       parent:
         project: Parent.csproj
         test: true
+testPlan:
+  dotnet:
+    environments:
+      prePush:
+        groups:
+          - type: dependencies
+          - type: direct

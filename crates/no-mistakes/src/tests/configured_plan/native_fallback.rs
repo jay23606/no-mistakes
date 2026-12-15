@@ -17,7 +17,7 @@ use dotnet::{
     project_is_test as dotnet_project_is_test,
 };
 mod path;
-use path::normalize_config_path;
+pub(super) use path::normalize_config_path;
 
 #[derive(Clone, Copy)]
 pub(super) struct NativeFallbackScope<'a> {
@@ -30,13 +30,13 @@ pub(super) struct NativeFallbackScope<'a> {
     pub(super) allow_full_suite_fallback: bool,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct NativeFallbackSelectionInputs<'a> {
     pub(super) scope: NativeFallbackScope<'a>,
     pub(super) changed_files: &'a [PathBuf],
     pub(super) deleted_files: &'a [PathBuf],
     pub(super) selected_map: &'a BTreeMap<PathBuf, SelectedTest>,
     pub(super) extra_traced_changed_files: &'a HashSet<String>,
+    pub(super) owners: &'a mut super::dotnet_owners::Owners,
     pub(super) used: &'a HashSet<String>,
 }
 
@@ -71,6 +71,7 @@ pub(super) fn native_fallback_selection(
         selected_map,
         extra_traced_changed_files,
         used,
+        owners,
     } = inputs;
     let NativeFallbackScope {
         framework,
@@ -93,7 +94,7 @@ pub(super) fn native_fallback_selection(
 
     let mut native_candidates: BTreeMap<String, SelectedTest> = BTreeMap::new();
     for trigger_file in &triggers {
-        let fallback_tests = native_fallback_tests(scope, trigger_file);
+        let fallback_tests = native_fallback_tests(scope, trigger_file, owners);
         for candidate in selected_from_paths(
             root,
             &fallback_tests,

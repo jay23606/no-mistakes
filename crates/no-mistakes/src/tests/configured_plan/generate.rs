@@ -146,7 +146,14 @@ pub(crate) fn generate_configured_plan_with_prepared(
             vitest_setup_fallback, selection,
         ))
     })?;
-    finish_configured_plan(FinalizeInputs {
+    // A dependency group may consume a test before direct or fallback
+    // selection has a chance to record its broader ownership.
+    let mut owners = dotnet_owners::Owners::default();
+    if framework == TestFramework::Dotnet {
+        owners.direct.extend(changed_files.iter().map(|path| relative_path(root, path)));
+    }
+    let mut plan = finish_configured_plan(FinalizeInputs {
+        owners: &mut owners,
         framework,
         root,
         config,
@@ -162,5 +169,11 @@ pub(crate) fn generate_configured_plan_with_prepared(
         lockfile_seed_result,
         vitest_setup_fallback,
         selection,
-    })
+    })?;
+    if framework == TestFramework::Dotnet {
+        if let Some(facts) = prepared.dotnet_facts() {
+            dotnet_owners::narrow_linked_targets(root, facts, &owners, &mut plan.selected_tests);
+        }
+    }
+    Ok(plan)
 }
