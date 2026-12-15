@@ -1,0 +1,192 @@
+export const example = value
+/* example */ shows JavaScript's block comment syntax.
+
+```mermaid
+flowchart TD
+  AfterSingleComment --> Broken -->
+```
+
+export const multi = value
+/* first */ /* second */ explains JavaScript's comment syntax.
+
+```mermaid
+flowchart TD
+  AfterMultiComment --> Broken -->
+```
+
+export const looseDiff = expected
+/* compare loose */ != String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenLoose->>
+~~~
+`
+
+export const strictDiff = expected
+/* compare strict */ !== String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenStrict->>
+~~~
+`
+
+export const memberCheck = key
+/* membership */ in { [String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenIn->>
+~~~
+`]: true }
+
+export const instanceCheck = value
+/* instance */ instanceof (class { diagram = String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenInstanceof->>
+~~~
+` })
+
+export class DiagramView
+/* inherit */ extends (class { diagram = String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenExtends->>
+~~~
+` }) {}
+
+export const commentOnly = formatter
+/* comment only */
+.render(String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenCommentOnly->>
+~~~
+`)
+
+export const unclosedMultiline = formatter
+/*
+ * isn't a string literal
+ */
+.render(String.raw`
+~~~mermaid
+sequenceDiagram
+  HiddenMultilineComment->>
+~~~
+`)
+
+export const doneWithSemi = 'ok';
+/* note */ !== String.raw`
+
+```mermaid
+flowchart TD
+  AfterSemicolon --> Broken -->
+```
+
+export const nonContinuationWord = value
+/* note */ inside JavaScript's docs.
+
+```mermaid
+flowchart TD
+  AfterInsideWord --> Broken -->
+```
+
+export const instanceofPrefix = value
+/* note */ instanceofHelper explains JavaScript's operator.
+
+```mermaid
+flowchart TD
+  AfterInstanceofPrefix --> Broken -->
+```
+
+export const extendsPrefix = value
+/* note */ extendsHelper describes JavaScript's class.
+
+```mermaid
+flowchart TD
+  AfterExtendsPrefix --> Broken -->
+```
+
+export const markdownImage = value
+/* note */ ![diagram's preview](image.png)
+
+```mermaid
+flowchart TD
+  AfterMarkdownImage --> Broken -->
+```
+
+export function Example() {}
+
+in JavaScript's terminology, a diagram is a graph.
+
+```mermaid
+flowchart TD
+  AfterInProse --> Broken -->
+```
+
+export const memberProse = value
+/* note */ in JavaScript's terminology, a diagram is a graph.
+
+```mermaid
+flowchart TD
+  AfterCommentInProse --> Broken -->
+```
+
+export const instanceProse = value
+/* note */ instanceof JavaScript's class hierarchy.
+
+```mermaid
+flowchart TD
+  AfterCommentInstanceofProse --> Broken -->
+```
+
+export class InheritProse
+/* note */ extends JavaScript's base class.
+
+```mermaid
+flowchart TD
+  AfterCommentExtendsProse --> Broken -->
+```
+
+export const jsxChoice = enabled
+/* choice */ ? <Widget /> : String.raw`
+```mermaid
+flowchart TD
+  IgnoredTemplateBranch -->
+```
+`
+
+```mermaid
+flowchart TD
+  AfterJsxChoice --> Broken -->
+```
+
+export const jsxBoth = enabled
+/* choice */ ? <Widget /> : <Fallback />
+
+```mermaid
+flowchart TD
+  AfterJsxTernary --> Broken -->
+```
+
+export const jsxGuard = enabled
+/* guard */ && <Widget />
+
+```mermaid
+flowchart TD
+  AfterJsxGuard --> Broken -->
+```
+
+export const jsxCard = <Card prop={1}>
+  <Icon />
+  {String.raw`
+```mermaid
+flowchart TD
+  IgnoredInsideJsxCard -->
+```
+`}
+</Card>
+
+```mermaid
+flowchart TD
+  AfterMultilineJsxCard --> Broken -->
+```

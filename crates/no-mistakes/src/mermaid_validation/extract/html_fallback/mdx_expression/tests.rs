@@ -306,6 +306,136 @@ fn distinguishes_tagged_templates_from_markdown_fence_runs() {
     }
     assert!(matches!(
         leading_esm_continuation(b"  /* inline */ !== expected"),
-        LeadingContinuation::Defer
+        LeadingContinuation::Continue
     ));
+}
+
+#[test]
+fn classifies_same_line_closed_block_comment_suffixes() {
+    for prose in [
+        b"/* example */ shows JavaScript's block comment syntax.".as_slice(),
+        b"/* first */ /* second */ explains JavaScript's comment syntax.",
+        b"/* note */ # Heading",
+        b"/* note */ ![diagram's preview](image.png)",
+        b"/* note */ inside JavaScript's docs.",
+        b"/* note */ instanceofHelper explains JavaScript's operator.",
+        b"/* note */ extendsHelper describes JavaScript's class.",
+        b"/* note */ ```mermaid",
+        b"/* note */ ```\n```",
+        b"/* note */ in\xc3\xa9",
+        b"/* note */ ...spread",
+        b"in JavaScript's terminology, a diagram is a graph.",
+        b"/* note */ in JavaScript's terminology, a diagram is a graph.",
+        b"/* note */ in the docs",
+        b"/* note */ instanceof JavaScript's class hierarchy.",
+        b"/* note */ extends JavaScript's base class.",
+        b"- JavaScript's list item.",
+        b"(JavaScript's note)",
+        b"[JavaScript's link](https://example.com)",
+        b"/* note */ + 'unclosed",
+        b"/* note */ <Widget />",
+        b"/* note */ <details>It's broken</details>",
+    ] {
+        assert!(
+            matches!(leading_esm_continuation(prose), LeadingContinuation::End),
+            "{prose:?}"
+        );
+    }
+
+    for continuation in [
+        b"/* compare */ != String.raw`".as_slice(),
+        b"/* compare */ !== String.raw`",
+        b"/* membership */ in { a: 1 }",
+        b"/* membership */ in { [String.raw`",
+        b"/* membership */ in {",
+        b"/* membership */ in /* unclosed",
+        b"/* instance */ instanceof Error",
+        b"/* instance */ instanceof (class { x = `",
+        b"/* inherit */ extends Base",
+        b"/* inherit */ extends Base {}",
+        b"/* inherit */ extends (class { x = `",
+        b"/* chain */ .render(String.raw`",
+        b"/* call */ (String.raw`",
+        b"/* index */ [String.raw`",
+        b"/* ternary */ ? String.raw`",
+        b"/* choice */ ? <Widget /> : String.raw`",
+        b"/* choice */ ? <Widget /> : fallback",
+        b"/* guard */ && <Widget />",
+        b"/* opt */ ?.render(String.raw`",
+        b"/* a */ != /* b */ String.raw`",
+        b"/* a */ +/* b */ `",
+        b"/* concat */ + `template",
+        b"/* escaped-quote */ + 'line\\",
+        b"/* divide */ / 2",
+        b"/* template */ `template",
+        b"/* double-backtick */ ``",
+    ] {
+        assert!(
+            matches!(
+                leading_esm_continuation(continuation),
+                LeadingContinuation::Continue
+            ),
+            "{continuation:?}"
+        );
+    }
+
+    for deferred in [
+        b"".as_slice(),
+        b"   \t  ",
+        b"// comment only",
+        b"/* comment only */",
+        b"/* first */ /* second */ // trailing",
+        b"/* unclosed block comment",
+        b"/* closed */ /* unclosed block comment",
+    ] {
+        assert!(
+            matches!(
+                leading_esm_continuation(deferred),
+                LeadingContinuation::Defer
+            ),
+            "{deferred:?}"
+        );
+    }
+}
+
+#[test]
+fn classifies_deferred_indented_blocks_for_comments_and_continuations() {
+    let mut unclosed = MdxExpressionScanner::default();
+    unclosed.observe_source(b"export const draft = 'no semi'\n");
+    assert!(unclosed.is_masking_markdown());
+    unclosed.observe_indented_code_while_masking(b"    /* unclosed glob comment\n");
+    assert!(!unclosed.is_masking_markdown());
+
+    let mut comment_only = MdxExpressionScanner::default();
+    comment_only.observe_source(b"export const formatter = base\n");
+    assert!(comment_only.is_masking_markdown());
+    comment_only.observe_indented_code_while_masking(b"    /* comment only */\n");
+    assert!(comment_only.is_masking_markdown());
+    assert!(comment_only.is_esm_line_complete());
+    comment_only.observe_indented_code_while_masking(b"    .render(String.raw`\n");
+    assert!(comment_only.is_masking_markdown());
+    assert!(!comment_only.is_esm_line_complete());
+}
+
+#[test]
+fn tracks_completed_and_multiline_jsx_operands_in_esm_exports() {
+    for lines in [
+        b"export const choice = enabled\n/* choice */ ? <Widget /> : <Fallback />\n".as_slice(),
+        b"export const guard = enabled\n/* guard */ && <Widget />\n".as_slice(),
+    ] {
+        let mut scanner = MdxExpressionScanner::default();
+        scanner.observe_source(lines);
+        assert!(scanner.is_esm_line_complete(), "{lines:?}");
+        scanner.resolve_deferred_esm_before_markdown("```mermaid", 0);
+        assert!(!scanner.is_masking_markdown(), "{lines:?}");
+    }
+
+    let mut multiline = MdxExpressionScanner::default();
+    multiline.observe_source(b"export const card = <Card prop={1}>\n  <Icon />\n");
+    assert!(multiline.is_masking_markdown());
+    assert!(!multiline.is_esm_line_complete());
+    multiline.observe_source(b"</Card>\n");
+    assert!(multiline.is_esm_line_complete());
+    multiline.resolve_deferred_esm_before_markdown("```mermaid", 0);
+    assert!(!multiline.is_masking_markdown());
 }

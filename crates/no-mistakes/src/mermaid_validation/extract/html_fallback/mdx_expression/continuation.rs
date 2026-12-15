@@ -1,5 +1,9 @@
 use super::MdxExpressionScanner;
 
+#[path = "continuation/classify.rs"]
+mod classify;
+use classify::classify_continuation_source;
+
 pub(super) enum LeadingContinuation {
     Continue,
     Defer,
@@ -38,15 +42,9 @@ impl MdxExpressionScanner {
         if self.last_js_code_byte == Some(b';') {
             return LeadingContinuation::End;
         }
-        let Some(pos) = scan_past_ws_and_comments(source) else {
-            // An unclosed `/*` in an indented code block (such as a glob example)
-            // must not open a JavaScript block comment across following Markdown.
-            return LeadingContinuation::End;
-        };
-        if pos == source.len() {
-            return LeadingContinuation::Defer;
-        }
-        continuation_token_kind(&source[pos..])
+        // An unclosed `/*` in an indented code block (such as a glob example)
+        // must not open a JavaScript block comment across following Markdown.
+        classify_continuation_source(source, LeadingContinuation::End)
     }
 
     pub(super) fn resolve_deferred_esm(&mut self, line: &[u8]) {
@@ -76,6 +74,25 @@ impl MdxExpressionScanner {
         self.resolve_deferred_esm(&source.as_bytes()[start..line_end]);
     }
 
+    pub(super) fn finish_esm_line(&mut self, defer_esm_close: bool) {
+        if self.esm
+            && self.depth == 0
+            && self.paren_depth == 0
+            && self.bracket_depth == 0
+            && self.jsx_expression_root_depth.is_none()
+            && matches!(self.literal, super::Literal::None)
+            && !esm_token_continues(self.last_js_code_byte)
+            && !self.esm_export_prefix
+            && !self.esm_value_pending
+        {
+            if defer_esm_close {
+                self.esm_line_complete = true;
+            } else {
+                self.close_esm();
+            }
+        }
+    }
+
     pub(super) fn close_esm(&mut self) {
         self.esm = false;
         self.esm_line_complete = false;
@@ -85,53 +102,10 @@ impl MdxExpressionScanner {
     }
 }
 
+fn esm_token_continues(byte: Option<u8>) -> bool {
+    byte.is_some_and(|byte| b"=,.:?!+-*/%&|^<>".contains(&byte))
+}
+
 pub(super) fn leading_esm_continuation(line: &[u8]) -> LeadingContinuation {
-    let line = &line[line
-        .iter()
-        .take_while(|byte| matches!(byte, b' ' | b'\t'))
-        .count()..];
-    if line.is_empty() || line.starts_with(b"//") || line.starts_with(b"/*") {
-        return LeadingContinuation::Defer;
-    }
-    continuation_token_kind(line)
-}
-
-fn scan_past_ws_and_comments(source: &[u8]) -> Option<usize> {
-    let mut index = 0;
-    while index < source.len() {
-        match source[index] {
-            b' ' | b'\t' | b'\r' | b'\n' => index += 1,
-            b'/' if source.get(index + 1) == Some(&b'/') => {
-                index += 2;
-                while index < source.len() && !matches!(source[index], b'\r' | b'\n') {
-                    index += 1;
-                }
-            }
-            b'/' if source.get(index + 1) == Some(&b'*') => {
-                let close = source[index + 2..].windows(2).position(|w| w == b"*/")?;
-                index += 2 + close + 2;
-            }
-            _ => return Some(index),
-        }
-    }
-    Some(source.len())
-}
-
-fn continuation_token_kind(rest: &[u8]) -> LeadingContinuation {
-    let backticks = rest.iter().take_while(|byte| **byte == b'`').count();
-    let tagged_template = (1..=2).contains(&backticks);
-    let instanceof_keyword = rest.strip_prefix(b"instanceof").is_some_and(|after| {
-        !after
-            .first()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
-    });
-    if tagged_template
-        || rest.starts_with(b"!=")
-        || instanceof_keyword
-        || b".?([+-*/%&|^<>=,".contains(&rest[0])
-    {
-        LeadingContinuation::Continue
-    } else {
-        LeadingContinuation::End
-    }
+    classify_continuation_source(line, LeadingContinuation::Defer)
 }
