@@ -5,7 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod body_writes;
+mod require;
 pub(in crate::integration_tests::test_config) use body_writes::body_written_locals;
+use require::{
+    is_any_literal_require_expr, is_literal_require_expr, is_nested_literal_require_expr,
+};
 
 pub(in crate::integration_tests::test_config) type ExprMap<'a> =
     BTreeMap<String, &'a Expression<'a>>;
@@ -15,6 +19,7 @@ pub(in crate::integration_tests::test_config) type FnMap<'a> =
 #[derive(Clone, Copy)]
 pub(in crate::integration_tests::test_config) struct ModuleScope<'a, 'r> {
     pub(in crate::integration_tests::test_config) bindings: &'r ExprMap<'a>,
+    pub(in crate::integration_tests::test_config) imports: &'r BTreeMap<String, ImportBinding>,
     pub(in crate::integration_tests::test_config) reassigned: &'r BTreeSet<String>,
 }
 
@@ -36,6 +41,73 @@ pub(in crate::integration_tests::test_config) struct Context<'a, 'r> {
 }
 
 impl<'a, 'r> Context<'a, 'r> {
+    pub(in crate::integration_tests::test_config) fn with_binding_scope<T>(
+        &mut self,
+        name: &str,
+        expr: &Expression<'_>,
+        run: impl FnOnce(&mut Context<'a, '_>) -> T,
+    ) -> T {
+        if self.is_module_binding(name, expr) {
+            self.with_module_scope(run)
+        } else {
+            run(self)
+        }
+    }
+
+    pub(in crate::integration_tests::test_config) fn with_module_scope<T>(
+        &mut self,
+        run: impl FnOnce(&mut Context<'a, '_>) -> T,
+    ) -> T {
+        let Some(module) = self.module else {
+            return run(self);
+        };
+        let mut scoped = Context {
+            is_test_object: self.is_test_object,
+            source: self.source,
+            bindings: module.bindings.clone(),
+            module: None,
+            functions: self.functions.clone(),
+            imports: module.imports.clone(),
+            resolver: self.resolver,
+            path: self.path,
+            seen: self.seen,
+            local_seen: self.local_seen,
+            object_seen: self.object_seen,
+            reassigned: module.reassigned.clone(),
+        };
+        run(&mut scoped)
+    }
+
+    pub(in crate::integration_tests::test_config) fn module_require_import(
+        &self,
+        name: &str,
+        expr: &Expression<'_>,
+    ) -> Option<ImportBinding> {
+        let is_module = self.module.is_none() || self.is_module_binding(name, expr);
+        let reassigned = self.module.map_or(&self.reassigned, |m| m.reassigned);
+        if !is_module || reassigned.contains(name) || !is_literal_require_expr(expr) {
+            return None;
+        }
+        let imports = self.module.map_or(&self.imports, |m| m.imports);
+        imports.get(name).cloned()
+    }
+
+    pub(in crate::integration_tests::test_config) fn is_unresolved_require_binding(
+        &self,
+        name: &str,
+    ) -> bool {
+        let Some(expr) = self.bindings.get(name).copied() else {
+            return false;
+        };
+        let is_module = self.module.is_none() || self.is_module_binding(name, expr);
+        if !is_module {
+            return false;
+        }
+        let reassigned = self.module.map_or(&self.reassigned, |m| m.reassigned);
+        (reassigned.contains(name) && is_any_literal_require_expr(expr))
+            || is_nested_literal_require_expr(expr)
+    }
+
     pub(in crate::integration_tests::test_config) fn is_module_binding(
         &self,
         name: &str,
