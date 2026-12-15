@@ -89,3 +89,87 @@ const bound = cond ? make() : fallback;
         .values()
         .any(|map| map.contains_key("bound")));
 }
+
+#[test]
+fn literal_ternary_members_are_folded() {
+    let source = r#"
+function use(value: unknown) { void value; }
+declare function make(): { cb: () => void };
+declare const dynamicMap: Record<string, { cb: () => void }>;
+declare const cond: boolean;
+declare const key: string;
+const clean = { cb: () => {} };
+use((false ? make() : clean).cb);
+use((true ? clean : make()).cb);
+use((0 ? make() : clean)["cb"]);
+use((0x0n ? make() : clean).cb);
+use((1n ? clean : make()).cb);
+use(("ok" ? clean : make()).cb);
+use((null ? make() : clean).cb);
+use((cond ? make() : clean).cb);
+use((false ? dynamicMap[key] : clean).cb);
+use((true ? dynamicMap[key] : clean).cb);
+"#;
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::mjs().with_typescript(true)).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let facts = extract_import_facts_from_program_with_source_and_demands(
+        &parsed.program,
+        source,
+        false,
+        false,
+        true,
+    );
+    for needle in [
+        "use((false ? make() : clean).cb)",
+        "use((true ? clean : make()).cb)",
+        r#"use((0 ? make() : clean)["cb"])"#,
+        "use((0x0n ? make() : clean).cb)",
+        "use((1n ? clean : make()).cb)",
+        r#"use(("ok" ? clean : make()).cb)"#,
+        "use((null ? make() : clean).cb)",
+        "use((false ? dynamicMap[key] : clean).cb)",
+    ] {
+        let start = source.find(needle).unwrap() as u32;
+        let expr = facts
+            .value_flow
+            .callbacks
+            .arguments
+            .iter()
+            .find(|((call_start, _, slot), _)| *call_start == start && *slot == 0)
+            .unwrap_or_else(|| panic!("missing folded member for {needle}"))
+            .1;
+        let ValueExpression::Member(base, prop) = expr else {
+            panic!("{needle} should fold to Member(clean, cb): {expr:?}");
+        };
+        assert_eq!(prop, "cb");
+        assert!(matches!(base.as_ref(), ValueExpression::Named { name, .. } if name == "clean"));
+        assert!(!facts
+            .value_flow
+            .callbacks
+            .dynamic_member_arguments
+            .iter()
+            .any(|(call_start, _, _)| *call_start == start));
+    }
+    let cond_start = source.find("use((cond ? make() : clean).cb)").unwrap() as u32;
+    let cond_expr = facts
+        .value_flow
+        .callbacks
+        .arguments
+        .iter()
+        .find(|((call_start, _, slot), _)| *call_start == cond_start && *slot == 0)
+        .unwrap()
+        .1;
+    assert!(
+        matches!(cond_expr, ValueExpression::Member(base, _) if matches!(base.as_ref(), ValueExpression::Either(..)))
+    );
+    let dyn_start = source
+        .find("use((true ? dynamicMap[key] : clean).cb)")
+        .unwrap() as u32;
+    assert!(facts
+        .value_flow
+        .callbacks
+        .invocation_arguments
+        .iter()
+        .any(|((call_start, _, slot), _)| *call_start == dyn_start && *slot == 0));
+}

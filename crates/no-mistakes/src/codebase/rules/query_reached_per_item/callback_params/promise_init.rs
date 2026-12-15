@@ -3,16 +3,28 @@ use super::usable_ts;
 use crate::codebase::analysis_session::AnalysisSession;
 use crate::codebase::dependencies::extract::ImportKind;
 use crate::codebase::test_filter::TestFileFilter;
-use crate::config::v2::NoMistakesConfig;
 use crate::fx::{FxHashMap, FxHashSet};
-use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+#[path = "promise_init_reachability.rs"]
+mod reachability;
+
+#[derive(Clone, Copy, Default)]
+struct PromiseWriteFlags {
+    sync_top_level: bool,
+    post_await_top_level: bool,
+    in_callable: bool,
+    first_top_level_await: Option<u32>,
+    unconditional_await_end: Option<u32>,
+    has_top_level_exec: bool,
+}
 
 #[derive(Default)]
 struct FileInitEdges {
     static_imports: Vec<PathBuf>,
-    runtime_loads: Vec<(PathBuf, u32)>,
+    runtime_loads: Vec<(PathBuf, ImportKind, u32)>,
+    writes: PromiseWriteFlags,
 }
 
 struct StartupRun {
@@ -20,6 +32,7 @@ struct StartupRun {
     is_test: bool,
     loaded: FxHashSet<PathBuf>,
     override_at: FxHashMap<PathBuf, u32>,
+    has_any_override: bool,
 }
 
 #[derive(Default)]
@@ -38,7 +51,7 @@ impl PromiseOverrideIndex {
     ) -> Self {
         let mut writers = FxHashSet::default();
         for file in facts.graph_file_universe() {
-            if usable_ts(facts, file).is_some_and(|ts| ts.value_flow.callbacks.writes_promise_resolve)
+            if usable_ts(facts, file).is_some_and(|ts| ts.value_flow.callbacks.promise_resolve.any)
             {
                 writers.insert(file.to_path_buf());
             }
@@ -53,14 +66,30 @@ impl PromiseOverrideIndex {
             let Some(ts) = usable_ts(facts, file) else {
                 continue;
             };
-            let mut info = FileInitEdges::default();
+            let pr = ts.value_flow.callbacks.promise_resolve;
+            let mut info = FileInitEdges {
+                writes: PromiseWriteFlags {
+                    sync_top_level: pr.sync_top_level,
+                    post_await_top_level: pr.post_await_top_level,
+                    in_callable: pr.in_callable,
+                    first_top_level_await: pr.first_top_level_await,
+                    unconditional_await_end: pr.unconditional_top_level_await_end,
+                    has_top_level_exec: pr.has_top_level_exec,
+                },
+                ..FileInitEdges::default()
+            };
             for imp in &ts.imports {
                 if imp.kind == ImportKind::Static && !imp.computed {
-                    if let Some(target) =
-                        graph.resolved_import_file_for_kind(file, &imp.specifier, ImportKind::Static)
-                    {
+                    if let Some(target) = graph.resolved_import_file_for_kind(
+                        file,
+                        &imp.specifier,
+                        ImportKind::Static,
+                    ) {
                         let target = target.to_path_buf();
-                        reverse.entry(target.clone()).or_default().push(file.to_path_buf());
+                        reverse
+                            .entry(target.clone())
+                            .or_default()
+                            .push(file.to_path_buf());
                         info.static_imports.push(target);
                     }
                 }
@@ -68,23 +97,27 @@ impl PromiseOverrideIndex {
             for (spec, kind, end_offset) in &ts.value_flow.callbacks.top_level_runtime_loads {
                 if let Some(target) = graph.resolved_import_file_for_kind(file, spec, *kind) {
                     let target = target.to_path_buf();
-                    reverse.entry(target.clone()).or_default().push(file.to_path_buf());
-                    info.runtime_loads.push((target, *end_offset));
+                    reverse
+                        .entry(target.clone())
+                        .or_default()
+                        .push(file.to_path_buf());
+                    info.runtime_loads.push((target, *kind, *end_offset));
                 }
             }
             edges.insert(file.to_path_buf(), info);
         }
-        let ancestors = collect_ancestors(&writers, &reverse);
+        let test_only = reachability::collect_test_only_modules(root, &test_filter, facts, graph);
+        let ancestors = reachability::collect_ancestors(&writers, &reverse);
         let mut has_non_test_parent = FxHashSet::default();
         for parent in &ancestors {
-            if test_filter.is_match(root, parent) {
+            if test_only.contains(parent) {
                 continue;
             }
             if let Some(info) = edges.get(parent) {
                 for child in info
                     .static_imports
                     .iter()
-                    .chain(info.runtime_loads.iter().map(|(target, _)| target))
+                    .chain(info.runtime_loads.iter().map(|(target, _, _)| target))
                 {
                     if ancestors.contains(child) {
                         has_non_test_parent.insert(child.clone());
@@ -94,7 +127,7 @@ impl PromiseOverrideIndex {
         }
         let mut runs = Vec::new();
         for candidate in &ancestors {
-            let is_test = test_filter.is_match(root, candidate);
+            let is_test = test_only.contains(candidate);
             let info = edges.get(candidate);
             let out_count = info.map_or(0, |e| e.static_imports.len() + e.runtime_loads.len());
             let has_runtime = info.is_some_and(|e| !e.runtime_loads.is_empty());
@@ -106,24 +139,14 @@ impl PromiseOverrideIndex {
             {
                 continue;
             }
-            let mut visited = FxHashSet::default();
-            let mut loaded = FxHashSet::default();
-            let mut override_at = FxHashMap::default();
-            let mut active = false;
-            eval_module(
-                candidate,
-                &edges,
-                &writers,
-                &mut visited,
-                &mut active,
-                &mut loaded,
-                &mut override_at,
-            );
+            let mut state = EvalState::default();
+            eval_module(candidate, &edges, &mut state);
             runs.push(StartupRun {
                 root: candidate.clone(),
                 is_test,
-                loaded,
-                override_at,
+                loaded: state.loaded,
+                override_at: state.override_at,
+                has_any_override: state.any_override_active,
             });
         }
         Self { writers, runs }
@@ -140,10 +163,13 @@ impl PromiseOverrideIndex {
             || self.runs.iter().any(|run| {
                 (!run.is_test || run.root == entry)
                     && run.loaded.contains(entry)
-                    && run
-                        .override_at
-                        .get(file)
-                        .is_some_and(|&at| in_function || call_offset >= at)
+                    && if in_function {
+                        run.has_any_override
+                    } else {
+                        run.override_at
+                            .get(file)
+                            .is_some_and(|&at| call_offset >= at)
+                    }
             })
     }
 }
