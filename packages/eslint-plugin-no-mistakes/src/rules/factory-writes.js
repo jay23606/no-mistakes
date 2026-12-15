@@ -1,5 +1,7 @@
 "use strict";
 
+const { beforeWrite, reachesExit, resetBefore } = require("./factory-paths");
+
 function immediate(fn) {
   return (
     fn.parent?.type === "CallExpression" && fn.parent.callee === fn && !fn.generator && !fn.async
@@ -8,14 +10,25 @@ function immediate(fn) {
 
 // Sort body events after the arguments but before the call returns. Preserve
 // source order inside each invocation, including nested immediate functions.
-function position(context, node, offset) {
+function position(context, node, offset, returns) {
+  let status = "reached";
   const order = [offset];
   let scope = context.sourceCode.getScope(node).variableScope;
   while (immediate(scope.block)) {
-    order.unshift(scope.block.parent.range[1] - 0.5);
+    const fn = scope.block;
+    const exits = returns?.get(fn);
+    if (
+      returns &&
+      status !== "skipped" &&
+      (exits ||
+        context.sourceCode.getAncestors(node).some((parent) => parent.parent?.finalizer === parent))
+    )
+      status = beforeWrite(context, fn, exits ?? [], node, status);
+    node = fn.parent;
+    order.unshift(fn.parent.range[1] - 0.5);
     scope = scope.upper.variableScope;
   }
-  return { order, scope };
+  return { order, scope, status };
 }
 
 function compare(a, b) {
@@ -34,7 +47,7 @@ function visible(scope, owner) {
 
 // A straight-line write replaces earlier candidates. Stop at conditional
 // boundaries, including an invocation that is itself conditional.
-function definite(ref, ancestors, returns) {
+function definite(ref, ancestors) {
   let current = ref.writeExpr.parent;
   if (current.type === "VariableDeclarator") current = current.parent;
   else if (current.type !== "AssignmentExpression" || current.operator !== "=") return false;
@@ -42,9 +55,18 @@ function definite(ref, ancestors, returns) {
     const parent = current.parent;
     if (parent.type === "Program" || parent.type === "BlockStatement") {
       if (ancestors.includes(parent)) return true;
+      if (
+        parent.type === "BlockStatement" &&
+        ["BlockStatement", "Program"].includes(parent.parent.type)
+      ) {
+        current = parent;
+        continue;
+      }
+      if (parent.parent?.finalizer === parent) {
+        current = parent.parent;
+        continue;
+      }
       if (!immediate(parent.parent)) return false;
-      if (returns.get(parent.parent)?.some((exit) => exit.range[0] < current.range[0]))
-        return false;
       current = parent.parent.parent;
     } else if (parent.type === "ArrowFunctionExpression" && immediate(parent)) {
       current = parent.parent;
@@ -74,7 +96,32 @@ function atInvocation(context, event, invocations) {
   return { ...event, order, scope };
 }
 
-function skippedFallback(entries, index, context, returns) {
+// A protected write can be bypassed by a throw. Only trust a first,
+// simple literal reset when deciding that a cleanup fallback runs.
+function protectedFallback(context, assignment, previous) {
+  if (!["??=", "||="].includes(assignment.operator) || !previous) return;
+  for (const block of context.sourceCode.getAncestors(assignment)) {
+    const owner = block.parent;
+    if (owner?.finalizer !== block) continue;
+    const prior = previous.ref.writeExpr;
+    if (prior.range[0] < owner.range[0] || prior.range[0] >= block.range[0]) continue;
+    const write = prior.parent;
+    if (
+      owner.handler ||
+      block.body[0]?.expression !== assignment ||
+      write.operator !== "=" ||
+      write.left.type !== "Identifier" ||
+      owner.block.body[0]?.expression !== write ||
+      prior.type !== "Literal"
+    )
+      return "uncertain";
+    return (assignment.operator === "??=" ? prior.value == null : !prior.value)
+      ? "active"
+      : "inactive";
+  }
+}
+
+function skippedFallback(entries, index, context, variable) {
   const { ref, scope } = entries[index];
   const assignment = ref.writeExpr.parent;
   if (!["??=", "||="].includes(assignment.operator)) return false;
@@ -86,19 +133,19 @@ function skippedFallback(entries, index, context, returns) {
   )
     return false;
   const value = prior.ref.writeExpr;
+  if (resetBefore(context, assignment, variable)) return false;
   if (
     value.type === "Literal" &&
     (assignment.operator === "??=" ? value.value != null : Boolean(value.value))
   )
-    return definite(prior.ref, context.sourceCode.getAncestors(assignment), returns);
+    return definite(prior.ref, context.sourceCode.getAncestors(assignment));
   return (
     [
       "FunctionExpression",
       "ArrowFunctionExpression",
       "ObjectExpression",
       "ArrayExpression",
-    ].includes(value.type) &&
-    definite(prior.ref, context.sourceCode.getAncestors(assignment), returns)
+    ].includes(value.type) && definite(prior.ref, context.sourceCode.getAncestors(assignment))
   );
 }
 
@@ -108,8 +155,9 @@ function* reachingWrites(context, variable, id, cache, returns, live, invocation
       .filter((ref) => ref.writeExpr)
       .map((ref) => ({
         ref,
-        ...position(context, ref.identifier, ref.writeExpr.range[1]),
-      }));
+        ...position(context, ref.identifier, ref.writeExpr.range[1], returns),
+      }))
+      .filter((entry) => entry.status !== "skipped");
     cache.set(
       variable,
       entries.sort((a, b) => compare(b.order, a.order)),
@@ -120,7 +168,11 @@ function* reachingWrites(context, variable, id, cache, returns, live, invocation
   const read = atInvocation(context, use, invocations);
   const entries = invocations.length
     ? original
-        .filter((entry) => visible(use.scope, entry.scope))
+        .filter(
+          (entry) =>
+            visible(use.scope, entry.scope) &&
+            invocations.every((frame) => reachesExit(entry, frame)),
+        )
         .map((entry) => atInvocation(context, entry, invocations))
         .sort((a, b) => compare(b.order, a.order))
     : original;
@@ -130,10 +182,16 @@ function* reachingWrites(context, variable, id, cache, returns, live, invocation
     // enclosing binding initialized after the function was defined.
     const future = compare(order, read.order) > 0;
     if (future && !live && scope === read.scope) continue;
-    if (skippedFallback(entries, index, context, returns)) continue;
+    if (entries[index].status === "uncertain") return;
+    const cleanup = protectedFallback(context, ref.writeExpr.parent, entries[index + 1]);
+    if (cleanup) {
+      if (cleanup === "active") yield ref;
+      return;
+    }
+    if (skippedFallback(entries, index, context, variable)) continue;
     yield ref;
     if (future && !live) continue;
-    if (definite(ref, context.sourceCode.getAncestors(id), returns)) return;
+    if (definite(ref, context.sourceCode.getAncestors(id))) return;
   }
   // Only fall back to a hoisted function or import if no write replaced it.
   yield null;
