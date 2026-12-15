@@ -1,0 +1,474 @@
+{
+  "formatVersion": 2,
+  "coverage": "complete",
+  "tables": {
+    "app.x": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "public.x": {
+      "columns": {
+        "other": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.y": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.role_item": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.refilled": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.before_change": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.newly_added": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.appended": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.suffix_order": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.guarded_suffix": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.surviving": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "scratch": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 3,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.readded": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.cascaded": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.replaced": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.skipped": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.renamed_dep": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "kept": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 3,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "kept + 1"
+        }
+      }
+    },
+    "archive.changed_dep": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "new_src": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 3,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "new_src + 1"
+        }
+      }
+    },
+    "archive.renamed_g": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id + 1"
+        },
+        "g": {
+          "ordinalPosition": 3,
+          "dataType": "integer"
+        }
+      }
+    },
+    "public.reuse": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id + 1"
+        },
+        "g": {
+          "ordinalPosition": 3,
+          "dataType": "integer"
+        }
+      }
+    },
+    "archive.skipped_move": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "public.shadowed": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored"
+        }
+      }
+    },
+    "archive.sorted_dep": {
+      "columns": {
+        "b": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "a": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        },
+        "id": {
+          "ordinalPosition": 3,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 4,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "b+a"
+        }
+      }
+    },
+    "public.permanent_peer": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 3,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "public.discarded_peer": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "public.renamed_peer": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "archive.stage": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "public.scratch": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "other": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "archive.excluded": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "public.dest": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "app.dest": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "public.rebuilt": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "app.kept_dest": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "staging.survivor": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "public.kept_dest": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 2,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "public.temp_dest": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        },
+        "g": {
+          "ordinalPosition": 2,
+          "dataType": "integer"
+        },
+        "computed": {
+          "ordinalPosition": 3,
+          "dataType": "integer",
+          "generated": "stored",
+          "generatedExpression": "id+1"
+        }
+      }
+    },
+    "public.renamed_early": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    },
+    "public.renamed_guarded": {
+      "columns": {
+        "id": {
+          "ordinalPosition": 1,
+          "dataType": "integer"
+        }
+      }
+    }
+  },
+  "views": {
+    "app.shadowed": {
+      "materialized": false,
+      "definition": "SELECT g AS exposed FROM public.shadowed"
+    }
+  }
+}

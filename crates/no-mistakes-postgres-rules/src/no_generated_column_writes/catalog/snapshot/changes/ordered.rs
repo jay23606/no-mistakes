@@ -3,6 +3,13 @@ use no_mistakes_postgres_sql::idents::relation_suffix_key;
 use no_mistakes_postgres_sql::types::SqlCreationNamespace;
 use std::collections::BTreeSet;
 
+#[derive(Default)]
+pub(super) struct Placement {
+    pub(super) path: Vec<String>,
+    pub(super) later_schemas: BTreeSet<String>,
+    pub(super) possible_survivors: BTreeSet<String>,
+}
+
 impl MigrationChanges<'_> {
     // A surviving peer is not evidence that the earlier path entries
     // were absent before this move. A replayed CREATE establishes the source.
@@ -39,8 +46,51 @@ impl MigrationChanges<'_> {
         scope: Option<&SqlCreationNamespace>,
         key: &str,
         event: &SqlTableSchemaEvent,
-        visible: &BTreeSet<String>,
+        visible: &mut BTreeSet<String>,
+        namespace: Option<&str>,
     ) {
+        let bare = relation_suffix_key(key);
+        let owner = namespace.unwrap_or("public");
+        let qualified = if key == bare {
+            format!("{owner}.{key}")
+        } else {
+            key.to_owned()
+        };
+        if let Some(paths) = self.placements.get_mut(bare) {
+            let reached = |schema: &String| qualified == format!("{schema}.{bare}");
+            for placement in paths.iter_mut() {
+                let path = &mut placement.path;
+                placement.possible_survivors.retain(|s| !reached(s));
+                if matches!(
+                    event,
+                    SqlTableSchemaEvent::Drop {
+                        if_exists: false,
+                        ..
+                    }
+                ) {
+                    if let Some(index) = path.iter().position(reached) {
+                        // A guarded schema creation can supply a new binding.
+                        // Require destination evidence before letting a possible
+                        // survivor take precedence over a temporary namesake.
+                        if placement.later_schemas.contains(&path[index])
+                            && self.guarded_creates.contains(&qualified)
+                        {
+                            placement
+                                .possible_survivors
+                                .extend(path[index + 1..].iter().cloned());
+                        }
+                        path.truncate(index);
+                    }
+                } else {
+                    path.retain(|schema| !reached(schema));
+                }
+            }
+            // Keep an empty entry to override stale live lookup.
+            paths.retain(|p| !p.path.is_empty() || !p.possible_survivors.is_empty());
+            if paths.is_empty() {
+                visible.remove(bare);
+            }
+        }
         self.possible_drops.remove(key);
         if self.refills.remove(key).is_none() {
             return;

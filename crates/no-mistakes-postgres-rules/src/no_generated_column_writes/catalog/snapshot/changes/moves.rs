@@ -1,5 +1,8 @@
+use super::super::super::live::Boundary;
 use super::{creation_key, LiveTables, MigrationChanges, SqlSchemaFileFacts, SqlTableSchemaEvent};
-use no_mistakes_postgres_sql::idents::{relation_part_key, relation_suffix_key};
+mod identity;
+pub(super) use identity::identities;
+use no_mistakes_postgres_sql::idents::relation_suffix_key;
 use no_mistakes_postgres_sql::types::SqlCreationNamespace;
 use std::collections::BTreeSet;
 
@@ -34,7 +37,7 @@ pub(super) fn initial_names<'a>(
                     continue;
                 }
                 if let Some((source, destination)) =
-                    identities(relation_key, schema, scope, namespace, &names)
+                    identities(relation_key, schema, scope, namespace, &names, false)
                 {
                     names.remove(&destination);
                     names.insert(source);
@@ -50,7 +53,7 @@ pub(super) fn initial_names<'a>(
                     .search_path()
                     .or_else(|| file.search_path_before(event.position()));
                 if let Some((source, destination)) =
-                    identities(relation_key, schema, scope, namespace, &names)
+                    identities(relation_key, schema, scope, namespace, &names, true)
                 {
                     if names.contains(&destination) || possible.contains(&destination) {
                         possible.insert(source);
@@ -75,28 +78,6 @@ pub(super) fn initial_names<'a>(
     }
     guarded.reverse();
     (names, guarded)
-}
-
-pub(super) fn identities(
-    relation: &str,
-    schema: &str,
-    scope: Option<&SqlCreationNamespace>,
-    namespace: Option<&str>,
-    names: &BTreeSet<String>,
-) -> Option<(String, String)> {
-    let bare = relation_suffix_key(relation);
-    let destination = format!("{}.{bare}", relation_part_key(schema));
-    let source = if bare != relation {
-        relation.to_owned()
-    } else if let Some(SqlCreationNamespace::Ordered(path)) = scope {
-        path.iter()
-            .map(|name| format!("{name}.{bare}"))
-            .find(|key| key != &destination && names.contains(key))?
-    } else {
-        let owner = scope.map_or(namespace, |path| path.schema(namespace))?;
-        format!("{owner}.{bare}")
-    };
-    Some((source, destination))
 }
 
 impl<'a> MigrationChanges<'a> {
@@ -126,7 +107,14 @@ impl<'a> MigrationChanges<'a> {
         possible: bool,
         visible: &mut BTreeSet<String>,
     ) {
-        if guarded && source == destination {
+        if (guarded && source == destination)
+            || (source != destination
+                && visible.contains(&source)
+                && self
+                    .exact
+                    .get(&destination)
+                    .is_some_and(|history| history.recreated && !history.table_dropped))
+        {
             return;
         }
         // The final destination alone cannot prove that IF EXISTS found a source.
@@ -152,8 +140,14 @@ impl<'a> MigrationChanges<'a> {
         self.refills.remove(&source);
         self.refills.remove(&destination);
         let mut history = self.exact.remove(&source).unwrap_or_default();
+        let known = visible.remove(&source);
+        let deferred = relation_suffix_key(&source) == source && !known;
+        // A deferred snapshot represents the table at the move. Rewind only
+        // changes after that boundary, preserving additions already applied.
+        if deferred {
+            history.at_move();
+        }
         history.moved_here = true;
-        visible.remove(&source);
         visible.insert(destination.clone());
         // Track column lifetimes under the name the final catalog will supply.
         // Guarded CREATE can reuse the source, but it is not a second table
@@ -166,7 +160,14 @@ impl<'a> MigrationChanges<'a> {
         }
         self.vacated.remove(&destination);
         self.exact.insert(destination.clone(), history);
-        self.moves.push((source, destination, renamed));
+        // A final refill proves the destination but not the unknown role
+        // schema. Earlier qualified column changes may belong to its source.
+        let boundary = if deferred {
+            Some(Boundary::Move(event))
+        } else {
+            renamed.map(Boundary::Rename)
+        };
+        self.moves.push((source, destination, boundary));
     }
 
     pub(in super::super) fn rewind_moves(&self, tables: &mut LiveTables<'a>) {
@@ -180,7 +181,7 @@ impl<'a> MigrationChanges<'a> {
                     // final columns when the new lifetime begins.
                     tables.pending_sources.push(super::PendingMove {
                         start: None,
-                        end: super::super::super::live::Boundary::Rename(end),
+                        end: *end,
                         source: source.clone(),
                         restore: Some(Box::new(table)),
                     });
@@ -192,8 +193,4 @@ impl<'a> MigrationChanges<'a> {
     }
 }
 
-pub(super) type Transfer<'a> = (
-    String,
-    String,
-    Option<&'a no_mistakes_postgres_sql::schema_state::SqlSchemaEvent>,
-);
+pub(super) type Transfer<'a> = (String, String, Option<Boundary<'a>>);

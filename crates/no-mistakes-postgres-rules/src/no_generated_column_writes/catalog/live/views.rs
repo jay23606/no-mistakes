@@ -38,7 +38,8 @@ pub(in super::super) fn history_event(event: &SqlSchemaEvent) -> bool {
         || matches!(
             event.kind,
             SqlSchemaEventKind::AlterTable {
-                mutation: SqlSchemaTableMutation::RenameTable { .. },
+                mutation: SqlSchemaTableMutation::RenameTable { .. }
+                    | SqlSchemaTableMutation::RenameColumn { .. },
                 ..
             }
         )
@@ -59,7 +60,7 @@ pub(in super::super::super) fn count_preceding(
         .count()
 }
 
-pub(super) fn view_identity(
+pub(in super::super) fn view_identity(
     name: &SqlQualifiedName,
     scope: Option<&SqlCreationNamespace>,
     declared: Option<&str>,
@@ -73,10 +74,10 @@ pub(super) fn view_identity(
         .map_or(bare.clone(), |schema| format!("{schema}.{bare}"))
 }
 
-pub(super) fn apply_event(
-    tables: &mut LiveTables<'_>,
+pub(super) fn apply_event<'a>(
+    tables: &mut LiveTables<'a>,
     file: &SqlSchemaFileFacts,
-    event: &SqlSchemaEvent,
+    event: &'a SqlSchemaEvent,
     temp_active: &mut bool,
 ) {
     if matches!(
@@ -88,6 +89,7 @@ pub(super) fn apply_event(
         return;
     }
     let SqlSchemaEventKind::Auxiliary(aux) = &event.kind else {
+        super::rename::column(tables, file, event);
         return;
     };
     let scope = event

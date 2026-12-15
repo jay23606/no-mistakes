@@ -1,9 +1,13 @@
 use super::LiveTable;
+mod rewind;
+mod suffix;
 use no_mistakes_postgres_engine::SqlTableSchemaEvent;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct TableChanges<'a> {
+    pub(super) renames: Vec<(usize, &'a str, &'a str)>,
+    suffix: suffix::Suffix<'a>,
     events: Vec<(usize, &'a SqlTableSchemaEvent)>,
     pub(super) recreated: bool,
     pub(super) moved_here: bool,
@@ -15,6 +19,7 @@ pub(super) struct TableChanges<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Addition {
+    Appended,
     Required,
     GuardedOrdinary,
     GuardedGenerated,
@@ -31,7 +36,15 @@ impl<'a> TableChanges<'a> {
         let bare = alias.events.iter().map(|&(n, event)| (n, event, false));
         let mut events: Vec<_> = exact.chain(bare).collect();
         events.sort_unstable_by_key(|(ordinal, _, _)| *ordinal);
-        let mut changes = Self::default();
+        let mut changes = Self {
+            suffix: self.suffix.clone(),
+            ..Default::default()
+        };
+        changes.renames.clone_from(&self.renames);
+        if unique {
+            changes.renames.extend_from_slice(&alias.renames);
+            changes.renames.sort_by_key(|item| item.0);
+        }
         for (ordinal, event, qualified) in events {
             // A qualified drop ends the old lifetime even if a later bare
             // addition could refer to several schemas.
@@ -77,7 +90,10 @@ impl<'a> TableChanges<'a> {
             }
             SqlTableSchemaEvent::DropColumn { columns, .. } => {
                 for name in columns.iter().map(String::as_str) {
-                    let may_predate = self.added.remove(name) != Some(Addition::Required);
+                    let may_predate = !matches!(
+                        self.added.remove(name),
+                        Some(Addition::Required | Addition::Appended)
+                    );
                     self.first_drop.entry(name).or_insert(may_predate);
                 }
             }
@@ -89,13 +105,43 @@ impl<'a> TableChanges<'a> {
         }
     }
 
-    pub(super) fn restore(&self, table: &mut LiveTable<'a>) -> bool {
+    // An addition before a deferred move is already present at activation.
+    // Its later removal cannot obscure the pre-existing positional prefix.
+    pub(super) fn at_move(&mut self) {
+        self.suffix = suffix::Suffix::collect(&self.events);
+        self.events.clear();
+        self.renames.clear();
+        self.first_drop.clear();
+        self.added = self
+            .suffix
+            .required()
+            .map(|name| (name, Addition::Appended))
+            .collect();
+    }
+
+    fn restore_segment(&self, table: &mut LiveTable<'a>) -> bool {
         if self.recreated {
             return false;
         }
+        // A dependency may have been renamed after the move. A cascade on
+        // its old name alone cannot prove that the dependent was removed.
+        // Restore the known move-time definition when dependencies differ.
+        let replaced: std::collections::BTreeSet<_> = self
+            .suffix
+            .definitions()
+            .filter(|col| {
+                table.columns.iter().any(|current| {
+                    current.name == col.name
+                        && (current.generated != col.is_generated
+                            || current.generated_sources.as_ref()
+                                != col.generated_source_columns.as_slice())
+                })
+            })
+            .map(|col| col.name.as_str())
+            .collect();
         if let Some(order) = table.catalog_order.as_mut() {
             let map = std::sync::Arc::make_mut(order);
-            for name in self.first_drop.keys() {
+            for name in self.first_drop.keys().chain(&replaced) {
                 map.remove(name);
             }
         }
@@ -108,6 +154,9 @@ impl<'a> TableChanges<'a> {
             let Some(addition) = self.added.get(column.name) else {
                 return true;
             };
+            if *addition == Addition::Appended {
+                return !replaced.contains(column.name);
+            }
             let first_drop = self.first_drop.get(column.name);
             if *addition == Addition::Required || first_drop.is_some() {
                 if let Some(pending) = table.unreplayed_drops.get_mut(column.name) {
@@ -124,6 +173,7 @@ impl<'a> TableChanges<'a> {
             }
             true
         });
+        self.suffix.restore(table);
         true
     }
 }

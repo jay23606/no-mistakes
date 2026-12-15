@@ -3,6 +3,7 @@ use no_mistakes_postgres_engine::{SqlSchemaFileFacts, SqlTableSchemaEvent};
 use no_mistakes_postgres_sql::idents::relation_suffix_key;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod columns;
 mod moves;
 mod ordered;
 mod table;
@@ -13,12 +14,14 @@ use targets::{creation_key, permanent_target};
 
 #[derive(Default)]
 pub(super) struct MigrationChanges<'a> {
+    placements: BTreeMap<String, Vec<ordered::Placement>>,
     exact: BTreeMap<String, TableChanges<'a>>,
     pending_sources: Vec<PendingMove<'a>>,
     refills: BTreeMap<String, &'a SqlTableSchemaEvent>,
     moves: Vec<moves::Transfer<'a>>,
     cleared: BTreeMap<String, usize>,
     vacated: BTreeSet<String>,
+    pub(in super::super) temp_renames: BTreeMap<(&'a std::path::Path, &'a [usize]), bool>,
     guarded_creates: BTreeSet<String>,
     possible_drops: BTreeSet<String>,
 }
@@ -30,15 +33,17 @@ impl<'a> MigrationChanges<'a> {
         catalog: &LiveTables<'_>,
     ) -> Self {
         let mut changes = Self::default();
-        let mut temporary = BTreeSet::new();
+        let mut temps = BTreeMap::new();
         let files = ordered_schema(schema);
         let transfers = transfers::Transfers::collect(&files);
+        let mut queue = columns::collect(&files);
         let events = files
             .into_iter()
             .flat_map(|file| file.table_events.iter().map(move |event| (file, event)));
         let (mut visible, possible) =
             moves::initial_names(events.clone().rev(), catalog, namespace);
         for (ordinal, (file, event)) in events.enumerate() {
+            changes.renames(&mut queue, ordinal, namespace, &visible, &mut temps);
             changes.record_guarded_create(event, namespace);
             let scope = event
                 .search_path()
@@ -51,7 +56,7 @@ impl<'a> MigrationChanges<'a> {
             } = event
             {
                 if let Some(pair) =
-                    moves::identities(relation_key, schema, scope, namespace, &visible)
+                    moves::identities(relation_key, schema, scope, namespace, &visible, *if_exists)
                 {
                     let uncertain = changes.ordered_candidates(
                         relation_key,
@@ -88,7 +93,7 @@ impl<'a> MigrationChanges<'a> {
                 event,
                 scope,
                 namespace,
-                &mut temporary,
+                &mut temps,
                 |key| visible.contains(key) || changes.drop_candidate(event, scope, key),
                 |key| {
                     changes.possible_drops.contains(key)
@@ -136,13 +141,14 @@ impl<'a> MigrationChanges<'a> {
                     }
                 }
                 if matches!(event, SqlTableSchemaEvent::Create { .. }) {
+                    changes.record_placement(event, &key, &visible);
                     changes.refills.remove(key.as_ref());
                     changes.possible_drops.remove(key.as_ref());
                     changes.vacated.remove(key.as_ref());
                     visible.insert(key.to_string());
                 } else if matches!(event, SqlTableSchemaEvent::Drop { .. }) {
                     changes.cleared.insert(key.to_string(), ordinal);
-                    changes.retire_drop(scope, &key, event, &visible);
+                    changes.retire_drop(scope, &key, event, &mut visible, namespace);
                     visible.remove(key.as_ref());
                 }
                 changes
@@ -152,16 +158,8 @@ impl<'a> MigrationChanges<'a> {
                     .push(ordinal, event);
             }
         }
+        changes.renames(&mut queue, usize::MAX, namespace, &visible, &mut temps);
         changes
-    }
-
-    pub(super) fn was_dropped(&self, key: &str, namespace: Option<&str>) -> bool {
-        let dropped = |key| self.exact.get(key).is_some_and(|table| table.table_dropped);
-        dropped(key)
-            || namespace.is_some_and(|ns| {
-                let bare = relation_suffix_key(key);
-                bare != key && key == format!("{ns}.{bare}") && dropped(bare)
-            })
     }
 
     pub(super) fn qualified_keys(&self) -> impl Iterator<Item = &str> + '_ {

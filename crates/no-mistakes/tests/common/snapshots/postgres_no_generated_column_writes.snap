@@ -292,6 +292,14 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
           "rule": "postgres-no-generated-column-writes",
           "sourceLine": "UPDATE orders SET computed = 1;",
           "target": "computed"
+        },
+        {
+          "file": "writes.sql",
+          "line": 4,
+          "message": "writes.sql:4: write to `absent` cannot be checked because ALTER TABLE IF EXISTS may have added a column to an untracked table. Include the original CREATE TABLE, supply a complete catalog or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE absent SET computed = 1;",
+          "target": "unanalyzable"
         }
       ],
       "warnings": []
@@ -1339,6 +1347,59 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
       "warnings": []
     }
   },
+  "missing_fail": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "schema.sql",
+          "line": 11,
+          "message": "schema.sql:11: write to `public.crossed` cannot be checked because ALTER TABLE IF EXISTS may have added a column to an untracked table. Include the original CREATE TABLE, supply a complete catalog or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.crossed SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "schema.sql",
+          "line": 16,
+          "message": "schema.sql:16: write to `public.reborn` cannot be checked because ALTER TABLE IF EXISTS may have added a column to an untracked table. Include the original CREATE TABLE, supply a complete catalog or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.reborn SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "writes.sql",
+          "line": 1,
+          "message": "writes.sql:1: write to `public.items` cannot be checked because ALTER TABLE IF EXISTS may have added a column to an untracked table. Include the original CREATE TABLE, supply a complete catalog or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.items SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "writes.sql",
+          "line": 2,
+          "message": "writes.sql:2: write to `items` cannot be checked because ALTER TABLE IF EXISTS may have added a column to an untracked table. Include the original CREATE TABLE, supply a complete catalog or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE items SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "writes.sql",
+          "line": 7,
+          "message": "writes.sql:7: write to `peer` cannot be checked because ALTER TABLE IF EXISTS may have added a column to an untracked table. Include the original CREATE TABLE, supply a complete catalog or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE peer SET g = 1;",
+          "target": "unanalyzable"
+        }
+      ],
+      "warnings": []
+    }
+  },
   "missing_file_skipped": {
     "exitCode": 0,
     "report": {
@@ -1348,6 +1409,445 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
       "queues": [],
       "react": [],
       "rules": [],
+      "warnings": []
+    }
+  },
+  "missing_ignore": {
+    "exitCode": 0,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [],
+      "warnings": []
+    }
+  },
+  "missing_moves": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "move-writes.sql",
+          "import": "app.x.g",
+          "line": 1,
+          "message": "move-writes.sql:1: do not write generated column `app.x.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE app.x SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.appended.g",
+          "line": 93,
+          "message": "moves.sql:93: do not write generated column `archive.appended.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "INSERT INTO archive.appended VALUES (1, 2);",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.before_change.g",
+          "line": 104,
+          "message": "moves.sql:104: do not write generated column `archive.before_change.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.before_change SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.changed_dep.g",
+          "line": 51,
+          "message": "moves.sql:51: do not write generated column `archive.changed_dep.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.changed_dep SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.changed_dep.g",
+          "line": 55,
+          "message": "moves.sql:55: do not write generated column `archive.changed_dep.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.changed_dep SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.newly_added.g",
+          "line": 98,
+          "message": "moves.sql:98: do not write generated column `archive.newly_added.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.newly_added SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.readded.g",
+          "line": 12,
+          "message": "moves.sql:12: do not write generated column `archive.readded.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.readded SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.refilled.g",
+          "line": 107,
+          "message": "moves.sql:107: do not write generated column `archive.refilled.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.refilled SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.renamed_dep.g",
+          "line": 44,
+          "message": "moves.sql:44: do not write generated column `archive.renamed_dep.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.renamed_dep SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.renamed_g.computed",
+          "line": 63,
+          "message": "moves.sql:63: do not write generated column `archive.renamed_g.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.renamed_g SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.renamed_g.g",
+          "line": 59,
+          "message": "moves.sql:59: do not write generated column `archive.renamed_g.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.renamed_g SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.replaced.g",
+          "line": 25,
+          "message": "moves.sql:25: do not write generated column `archive.replaced.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.replaced SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.skipped_move.g",
+          "line": 70,
+          "message": "moves.sql:70: do not write generated column `archive.skipped_move.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.skipped_move SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.suffix_order.g",
+          "line": 82,
+          "message": "moves.sql:82: do not write generated column `archive.suffix_order.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "INSERT INTO archive.suffix_order VALUES (1, 2, 3);",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "archive.surviving.g",
+          "line": 6,
+          "message": "moves.sql:6: do not write generated column `archive.surviving.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "INSERT INTO archive.surviving VALUES (1, 2, 3);",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "import": "public.reuse.computed",
+          "line": 66,
+          "message": "moves.sql:66: do not write generated column `public.reuse.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.reuse SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "moves.sql",
+          "import": "shadowed.g",
+          "line": 121,
+          "message": "moves.sql:121: do not write generated column `shadowed.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.shadowed SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "moves.sql",
+          "line": 108,
+          "message": "moves.sql:108: a later SET SCHEMA leaves the definition of `app.role_item` uncertain at this write; specify the source schema and table definition or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE app.role_item SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "moves.sql",
+          "line": 35,
+          "message": "moves.sql:35: write to `archive.skipped` cannot be checked because a later guarded ADD COLUMN leaves the earlier generated status uncertain; supply the earlier column definition or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.skipped SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "moves.sql",
+          "line": 87,
+          "message": "moves.sql:87: write to `archive.guarded_suffix` cannot be checked because a later guarded ADD COLUMN leaves the earlier generated status uncertain; supply the earlier column definition or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE archive.guarded_suffix SET g = 1;",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "moves.sql",
+          "line": 99,
+          "message": "moves.sql:99: a later SET SCHEMA leaves the definition of `before_change` uncertain at this write; specify the source schema and table definition or set unanalyzableSql: ignore",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE before_change SET g = 1;",
+          "target": "unanalyzable"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "missing_rename": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "rename-guard.sql",
+          "import": "pg_temp.early_item.g",
+          "line": 132,
+          "message": "rename-guard.sql:132: do not write generated column `pg_temp.early_item.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE pg_temp.early_item SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "pg_temp.guarded_item.g",
+          "line": 151,
+          "message": "rename-guard.sql:151: do not write generated column `pg_temp.guarded_item.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE pg_temp.guarded_item SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.dest.computed",
+          "line": 77,
+          "message": "rename-guard.sql:77: do not write generated column `public.dest.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.dest SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.dest.g",
+          "line": 75,
+          "message": "rename-guard.sql:75: do not write generated column `public.dest.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.dest SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.discarded_peer.computed",
+          "line": 16,
+          "message": "rename-guard.sql:16: do not write generated column `public.discarded_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.discarded_peer SET computed = 2;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.discarded_peer.computed",
+          "line": 29,
+          "message": "rename-guard.sql:29: do not write generated column `public.discarded_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE discarded_peer SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.discarded_peer.computed",
+          "line": 42,
+          "message": "rename-guard.sql:42: do not write generated column `public.discarded_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE discarded_peer SET computed = 3;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.discarded_peer.computed",
+          "line": 61,
+          "message": "rename-guard.sql:61: do not write generated column `public.discarded_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.discarded_peer SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.discarded_peer.computed",
+          "line": 63,
+          "message": "rename-guard.sql:63: do not write generated column `public.discarded_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.discarded_peer SET computed = 2;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.discarded_peer.g",
+          "line": 14,
+          "message": "rename-guard.sql:14: do not write generated column `public.discarded_peer.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.discarded_peer SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.kept_dest.computed",
+          "line": 105,
+          "message": "rename-guard.sql:105: do not write generated column `public.kept_dest.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.kept_dest SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.kept_dest.g",
+          "line": 103,
+          "message": "rename-guard.sql:103: do not write generated column `public.kept_dest.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.kept_dest SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.permanent_peer.computed",
+          "line": 11,
+          "message": "rename-guard.sql:11: do not write generated column `public.permanent_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.permanent_peer SET computed = 2;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.renamed_peer.computed",
+          "line": 21,
+          "message": "rename-guard.sql:21: do not write generated column `public.renamed_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.renamed_peer SET computed = 2;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.renamed_peer.computed",
+          "line": 35,
+          "message": "rename-guard.sql:35: do not write generated column `public.renamed_peer.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE renamed_peer SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.renamed_peer.g",
+          "line": 19,
+          "message": "rename-guard.sql:19: do not write generated column `public.renamed_peer.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.renamed_peer SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.reuse.computed",
+          "line": 2,
+          "message": "rename-guard.sql:2: do not write generated column `public.reuse.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.reuse SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.scratch.other",
+          "line": 49,
+          "message": "rename-guard.sql:49: do not write generated column `public.scratch.other`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.scratch SET other = 1;",
+          "target": "other"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.scratch.other",
+          "line": 51,
+          "message": "rename-guard.sql:51: do not write generated column `public.scratch.other`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.scratch SET other = 1;",
+          "target": "other"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "public.temp_dest.computed",
+          "line": 91,
+          "message": "rename-guard.sql:91: do not write generated column `public.temp_dest.computed`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE public.temp_dest SET computed = 1;",
+          "target": "computed"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "renamed_drop.g",
+          "line": 113,
+          "message": "rename-guard.sql:113: do not write generated column `renamed_drop.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE pg_temp.renamed_drop SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "renamed_existing.g",
+          "line": 161,
+          "message": "rename-guard.sql:161: do not write generated column `renamed_existing.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE pg_temp.renamed_existing SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "renamed_item.g",
+          "line": 122,
+          "message": "rename-guard.sql:122: do not write generated column `renamed_item.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE pg_temp.renamed_item SET g = 1;",
+          "target": "g"
+        },
+        {
+          "file": "rename-guard.sql",
+          "import": "renamed_skip.g",
+          "line": 141,
+          "message": "rename-guard.sql:141: do not write generated column `renamed_skip.g`; PostgreSQL computes GENERATED ALWAYS columns — omit it from INSERT/UPDATE and write the source column instead",
+          "rule": "postgres-no-generated-column-writes",
+          "sourceLine": "UPDATE pg_temp.renamed_skip SET g = 1;",
+          "target": "g"
+        }
+      ],
       "warnings": []
     }
   },

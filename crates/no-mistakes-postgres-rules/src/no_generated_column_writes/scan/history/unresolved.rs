@@ -5,6 +5,12 @@ use no_mistakes_postgres_sql::idents::relation_suffix_key;
 use no_mistakes_postgres_sql::types::SqlCreationNamespace;
 
 impl Catalogs {
+    pub(in super::super) fn missing_baseline_for(&self, write: &SqlWriteFact) -> bool {
+        self.unresolved_adds
+            .iter()
+            .any(|add| add.missing_baseline && self.write_targets_unresolved_add(write, add))
+    }
+
     pub(in super::super) fn has_unresolved_add_for(&self, write: &SqlWriteFact) -> bool {
         self.unresolved_adds
             .iter()
@@ -41,7 +47,19 @@ impl Catalogs {
         match self.scoped_target(bare, path) {
             Some(key) if key.starts_with("pg_temp.") => false,
             Some(key) if relation_suffix_key(&key) != key => {
-                schema_matches_add(add, &key[..key.len() - bare.len() - 1])
+                let winner = &key[..key.len() - bare.len() - 1];
+                // An excluded earlier table may shadow the first known match.
+                if let SqlCreationNamespace::Ordered(schemas) = path {
+                    if add.missing_baseline
+                        && schemas
+                            .iter()
+                            .take_while(|schema| schema.as_str() != winner)
+                            .any(|schema| schema_matches_add(add, schema))
+                    {
+                        return true;
+                    }
+                }
+                schema_matches_add(add, winner)
             }
             Some(_) => true,
             None => ordered_path_matches_add(add, path),
