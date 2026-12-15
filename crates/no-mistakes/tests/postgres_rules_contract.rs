@@ -19,6 +19,8 @@ mod no_generated_column_writes;
 mod redundant_index_twins;
 #[path = "postgres_rules_contract/required_comments.rs"]
 mod required_comments;
+#[path = "postgres_rules_contract/required_predicates.rs"]
+mod required_predicates;
 #[path = "postgres_rules_contract/routing.rs"]
 mod routing;
 
