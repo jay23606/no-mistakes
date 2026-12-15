@@ -1,7 +1,7 @@
 use super::Ctx;
 use crate::erased_visit::VisitErased;
 use crate::idents::{unwrap_expr, visit_child_exprs};
-use sqlparser::ast::{Expr, Ident, Query, Visitor};
+use sqlparser::ast::{Expr, Ident, Query};
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
@@ -40,37 +40,24 @@ fn row_dependent_scan(
         row_dependent_node(expr, ctx)
             || (matches!(expr, Expr::CompoundIdentifier(_)) && node_references(expr, ctx))
     };
-    let mut scan = RowDependentScan {
-        check: &check,
-        found: false,
-    };
+    let mut scan = RowDependentScan::new(&check);
     let _: ControlFlow<()> = node.visit_erased(&mut scan);
     scan.found
 }
 
-struct RowDependentScan<'a> {
-    check: &'a dyn Fn(&Expr) -> bool,
-    found: bool,
-}
-
-impl Visitor for RowDependentScan<'_> {
-    type Break = ();
-
-    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
-        if (self.check)(expr) {
-            self.found = true;
-            return ControlFlow::Break(());
-        }
-        ControlFlow::Continue(())
-    }
-}
+mod scope;
+use scope::RowDependentScan;
 
 fn row_dependent_node(expr: &Expr, ctx: &Ctx<'_, impl super::super::Projection>) -> bool {
     match expr {
         Expr::Identifier(ident) if is_placeholder(ident, ctx.positions) => false,
-        Expr::Identifier(ident) => ctx
-            .outputs
-            .row_dependent_bare(&crate::idents::ident_key(ident)),
+        Expr::Identifier(ident) => {
+            let name = crate::idents::ident_key(ident);
+            // A bare subquery reference can bind to an outer positional alias.
+            // Until local ownership is proven, it cannot certify an independent bound.
+            ctx.outputs.row_dependent_bare(&name)
+                || ctx.instances[ctx.index].column_aliases.contains(&name)
+        }
         Expr::CompoundIdentifier(parts) => qualifier_and_column(parts)
             .is_some_and(|(qualifier, _)| ctx.outputs.row_dependent_qualifier(&qualifier)),
         _ => false,
