@@ -1,6 +1,7 @@
-use super::{Mutation, Writes};
+use super::{Mutation, SymbolId, Writes};
 use oxc_ast::ast::{
-    AssignmentExpression, AssignmentTarget, CallExpression, IdentifierReference, NewExpression,
+    AssignmentExpression, AssignmentPattern, BindingPattern, CallExpression, Expression,
+    ForOfStatement, FormalParameter, IdentifierReference, MemberExpression, NewExpression,
     SimpleAssignmentTarget, UnaryExpression, VariableDeclarator,
 };
 use oxc_ast_visit::{walk, Visit};
@@ -23,17 +24,35 @@ impl<'a> Visit<'a> for Writes<'_, '_> {
     }
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
-        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &assignment.left {
-            if let (Some(alias), Some(target)) = (self.symbol(id), self.root(&assignment.right)) {
-                self.aliases.entry(alias).or_default().push(target);
-            }
-        }
+        self.link_assignment(assignment);
         walk::walk_assignment_expression(self, assignment);
     }
 
+    fn visit_assignment_pattern(&mut self, pattern: &AssignmentPattern<'a>) {
+        for target in self.roots(&pattern.right) {
+            self.bind_pattern(&pattern.left, target);
+        }
+        walk::walk_assignment_pattern(self, pattern);
+    }
+
+    fn visit_formal_parameter(&mut self, param: &FormalParameter<'a>) {
+        if let Some(init) = &param.initializer {
+            for target in self.roots(init) {
+                self.bind_pattern(&param.pattern, target);
+            }
+        }
+        walk::walk_formal_parameter(self, param);
+    }
+
+    fn visit_for_of_statement(&mut self, statement: &ForOfStatement<'a>) {
+        self.link_for_of(&statement.left, &statement.right);
+        walk::walk_for_of_statement(self, statement);
+    }
     fn visit_variable_declarator(&mut self, declaration: &VariableDeclarator<'a>) {
-        if let Some(target) = declaration.init.as_ref().and_then(|expr| self.root(expr)) {
-            self.bind_pattern(&declaration.id, target);
+        if let Some(init) = &declaration.init {
+            for target in self.roots(init) {
+                self.bind_pattern(&declaration.id, target);
+            }
         }
         walk::walk_variable_declarator(self, declaration);
     }
@@ -81,5 +100,70 @@ impl<'a> Visit<'a> for Writes<'_, '_> {
     fn visit_new_expression(&mut self, call: &NewExpression<'a>) {
         self.unknown_arguments(&call.arguments);
         walk::walk_new_expression(self, call);
+    }
+}
+impl Writes<'_, '_> {
+    pub(super) fn profile_read(&mut self, expression: &Expression<'_>) {
+        let Expression::StaticMemberExpression(member) = expression.get_inner_expression() else {
+            return;
+        };
+        let Expression::Identifier(id) = member.object.get_inner_expression() else {
+            return;
+        };
+        if let Some(symbol) = self.symbol(id) {
+            self.maps.insert((symbol, member.property.name.to_string()));
+        }
+    }
+
+    pub(super) fn symbol(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
+        self.semantic
+            .scoping()
+            .get_reference(id.reference_id.get()?)
+            .symbol_id()
+    }
+
+    pub(super) fn bind_pattern(&mut self, pattern: &BindingPattern<'_>, target: super::Target) {
+        match pattern {
+            BindingPattern::AssignmentPattern(assign) => self.bind_pattern(&assign.left, target),
+            BindingPattern::ObjectPattern(object) => {
+                for property in &object.properties {
+                    let key =
+                        crate::ast::property_key_name(&property.key).map(|key| key.into_owned());
+                    if let Some(member) = target.clone().step(key) {
+                        self.bind_pattern(&property.value, member);
+                    }
+                }
+                if let Some(rest) = &object.rest {
+                    self.bind_pattern(&rest.argument, target.wrap_shallow());
+                }
+            }
+            other => {
+                for binding in other.get_binding_identifiers() {
+                    if let Some(symbol) = binding.symbol_id.get() {
+                        self.aliases.entry(symbol).or_default().push(target.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn record(&mut self, expression: &Expression<'_>) {
+        for target in self.roots(expression) {
+            if let Some(applied) = target.apply(&[], Mutation::Call) {
+                self.pending.push((applied, Mutation::Call));
+            }
+        }
+    }
+
+    pub(super) fn member_write(&mut self, member: &MemberExpression<'_>) {
+        let key = member
+            .static_property_name()
+            .and_then(|key| key.as_str())
+            .map(str::to_owned);
+        for target in self.roots(member.object()) {
+            if let Some(applied) = target.apply(std::slice::from_ref(&key), Mutation::Write) {
+                self.pending.push((applied, Mutation::Write));
+            }
+        }
     }
 }

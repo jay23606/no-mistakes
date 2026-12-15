@@ -1,78 +1,13 @@
-use super::super::ast_nav::{lookup, Property};
+use super::imported::unwrap_assignment_pattern;
+use super::targets::Wrapper;
 use super::Writes;
-use oxc_ast::{
-    ast::{Argument, BindingPattern, CallExpression, Expression, FormalParameters},
-    AstKind,
+use oxc_ast::ast::{
+    Argument, AssignmentExpression, AssignmentTarget, CallExpression, Expression, ForStatementLeft,
+    IdentifierReference,
 };
+use oxc_span::GetSpan;
 
 impl<'a> Writes<'_, 'a> {
-    pub(super) fn parameters(
-        &self,
-        callee: &Expression<'_>,
-    ) -> Option<(&'a FormalParameters<'a>, bool)> {
-        let Expression::Identifier(id) = callee else {
-            return None;
-        };
-        let symbol = self.symbol(id)?;
-        let scope = self.semantic.scoping();
-        if scope.symbol_is_mutated(symbol) || !scope.symbol_redeclarations(symbol).is_empty() {
-            return None;
-        }
-        match self.semantic.symbol_declaration(symbol).kind() {
-            AstKind::Function(function) => Some((&function.params, function.generator)),
-            AstKind::VariableDeclarator(decl) => match decl.init.as_ref()?.get_inner_expression() {
-                Expression::ArrowFunctionExpression(arrow) => Some((&arrow.params, false)),
-                Expression::FunctionExpression(function) => {
-                    Some((&function.params, function.generator))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    fn primitive_property(&self, value: &Expression<'_>, symbol: super::SymbolId) -> bool {
-        let Expression::StaticMemberExpression(member) = value.get_inner_expression() else {
-            return false;
-        };
-        let Expression::Identifier(id) = member.object.get_inner_expression() else {
-            return false;
-        };
-        let scope = self.semantic.scoping();
-        // A second use can replace the value, including through an alias. Only
-        // the argument itself and a direct default export keep this proof local.
-        if !scope.symbol_redeclarations(symbol).is_empty()
-            || !scope.get_resolved_references(symbol).all(|reference| {
-                matches!(
-                    self.semantic.nodes().parent_kind(reference.node_id()),
-                    AstKind::ExportDefaultDeclaration(_)
-                ) || matches!(self.semantic.nodes().kind(reference.node_id()),
-                        AstKind::IdentifierReference(other) if other.span == id.span)
-            })
-        {
-            return false;
-        }
-        let object = match self.semantic.symbol_declaration(symbol).kind() {
-            AstKind::VariableDeclarator(decl)
-                if matches!(decl.id, BindingPattern::BindingIdentifier(_)) =>
-            {
-                decl.init.as_ref().map(Expression::get_inner_expression)
-            }
-            _ => None,
-        };
-        let Some(Expression::ObjectExpression(object)) = object else {
-            return false;
-        };
-        matches!(
-            lookup(object, &Default::default(), member.property.name.as_str()),
-            Property::Value(property, _) if matches!(
-                property.value.get_inner_expression(),
-                Expression::StringLiteral(_) | Expression::BooleanLiteral(_) |
-                Expression::NumericLiteral(_) | Expression::NullLiteral(_) | Expression::BigIntLiteral(_)
-            )
-        )
-    }
-
     pub(super) fn unknown_arguments(&mut self, arguments: &[Argument<'_>]) {
         for arg in arguments {
             if let Argument::SpreadElement(spread) = arg {
@@ -83,38 +18,123 @@ impl<'a> Writes<'_, 'a> {
         }
     }
 
+    fn bind_assignment_identifier(
+        &mut self,
+        id: &IdentifierReference<'_>,
+        targets: Vec<super::Target>,
+        mark_unknown_as_call: bool,
+    ) {
+        if let Some(alias) = self.symbol(id) {
+            let confined_escape = self.confined_span.is_some_and(|confined| {
+                let decl_span = self.semantic.symbol_declaration(alias).kind().span();
+                !confined.contains_inclusive(decl_span)
+            });
+            if !confined_escape {
+                self.aliases.entry(alias).or_default().extend(targets);
+                return;
+            }
+            for target in targets {
+                self.pending
+                    .push((target.unwrapped(), super::Mutation::Call));
+            }
+            return;
+        }
+        if mark_unknown_as_call {
+            for target in targets {
+                self.pending
+                    .push((target.unwrapped(), super::Mutation::Call));
+            }
+        }
+    }
+
+    pub(super) fn link_assignment(&mut self, assignment: &AssignmentExpression<'_>) {
+        let targets = self.roots(&assignment.right);
+        if targets.is_empty() {
+            return;
+        }
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &assignment.left {
+            self.bind_assignment_identifier(id, targets, self.confined_span.is_some());
+            return;
+        }
+        let cjs_export = self.confined_span.is_none()
+            && assignment
+                .left
+                .as_simple_assignment_target()
+                .and_then(|t| t.as_member_expression())
+                .is_some_and(|member| {
+                    matches!(member.object().get_inner_expression(), Expression::Identifier(id)
+                        if self.symbol(id).is_none()
+                            && matches!(
+                                (id.name.as_str(), member.static_property_name().and_then(|k| k.as_str())),
+                                ("module", Some("exports")) | ("exports", Some(_))
+                            ))
+                });
+        if !cjs_export {
+            for target in targets {
+                self.pending
+                    .push((target.unwrapped(), super::Mutation::Call));
+            }
+        }
+    }
+
+    pub(super) fn link_for_of(&mut self, left: &ForStatementLeft<'_>, right: &Expression<'_>) {
+        let targets: Vec<_> = self
+            .roots(right)
+            .into_iter()
+            .filter_map(|target| target.step(None))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        match left {
+            ForStatementLeft::VariableDeclaration(declaration) => {
+                for target in targets {
+                    for declarator in &declaration.declarations {
+                        self.bind_pattern(&declarator.id, target.clone());
+                    }
+                }
+            }
+            ForStatementLeft::AssignmentTargetIdentifier(id) => {
+                self.bind_assignment_identifier(id, targets, true);
+            }
+            _ => {
+                for target in targets {
+                    self.pending
+                        .push((target.unwrapped(), super::Mutation::Call));
+                }
+            }
+        }
+    }
+
     pub(super) fn link_arguments(&mut self, call: &CallExpression<'_>) {
         let callee = call.callee.get_inner_expression();
-        if let Some((params, generator)) = self.parameters(callee) {
+        if let Some(func) = self.func_ref(callee) {
+            if self.uses_unbound_arguments(func.span) {
+                self.unknown_arguments(&call.arguments);
+                return;
+            }
             for (index, arg) in call.arguments.iter().enumerate() {
                 let Some(expr) = arg.as_expression() else {
                     self.unknown_arguments(&call.arguments[index..]);
                     break;
                 };
-                let Some(argument) = self.root(expr) else {
-                    continue;
-                };
-                // Yield can expose an argument even without a local write. Preserve
-                // parameter links too, since nested writes can reach shared settings.
-                if generator && !self.primitive_property(expr, argument.symbol) {
-                    self.pending.push((argument.clone(), super::Mutation::Call));
-                }
-                let param = params
-                    .items
-                    .get(index)
-                    .and_then(|param| match &param.pattern {
-                        BindingPattern::BindingIdentifier(binding) => binding.symbol_id.get(),
-                        _ => None,
-                    });
-                if let Some(parameter) = param {
-                    self.aliases.entry(parameter).or_default().push(argument);
-                } else {
-                    self.pending.push((argument, super::Mutation::Call));
+                for argument in self.roots(expr) {
+                    // Yield can expose an argument even without a local write. Preserve
+                    // parameter links too, since nested writes can reach shared settings.
+                    if func.generator && !self.primitive_property(expr, argument.symbol) {
+                        self.pending
+                            .push((argument.clone().unwrapped(), super::Mutation::Call));
+                    }
+                    if let Some(param) = func.params.items.get(index) {
+                        self.bind_pattern(unwrap_assignment_pattern(&param.pattern), argument);
+                    } else {
+                        self.pending
+                            .push((argument.unwrapped(), super::Mutation::Call));
+                    }
                 }
             }
             return;
         }
-        // The supported Playwright config wrapper returns its config input.
         if self.config_wrapper(callee) {
             return;
         }
@@ -129,9 +149,12 @@ impl<'a> Writes<'_, 'a> {
                 self.unknown_arguments(&call.arguments[..call.arguments.len().min(1)]);
                 return;
             }
-            // An unknown method can mutate its receiver just like an array mutator.
-            if matches!(key, Some("keys" | "values" | "entries"))
-                && matches!(receiver, Expression::Identifier(id) if id.name == "Object" && self.symbol(id).is_none())
+            if (matches!(
+                key,
+                Some("keys" | "values" | "entries" | "hasOwn" | "getOwnPropertyNames")
+            ) && matches!(receiver, Expression::Identifier(id) if id.name == "Object" && self.symbol(id).is_none()))
+                || (key == Some("isArray")
+                    && matches!(receiver, Expression::Identifier(id) if id.name == "Array" && self.symbol(id).is_none()))
             {
                 return;
             }
@@ -139,6 +162,22 @@ impl<'a> Writes<'_, 'a> {
                 self.record(receiver);
             }
         }
-        self.unknown_arguments(&call.arguments);
+        for (index, arg) in call.arguments.iter().enumerate() {
+            if let Argument::SpreadElement(spread) = arg {
+                self.record(&spread.argument);
+                self.unknown_arguments(&call.arguments[index + 1..]);
+                break;
+            }
+            let Some(expr) = arg.as_expression() else {
+                continue;
+            };
+            for argument in self.roots(expr) {
+                let top_level = argument.path.is_empty() && argument.wrapper == Wrapper::None;
+                if !self.readonly_imported_arg(callee, index, top_level) {
+                    self.pending
+                        .push((argument.unwrapped(), super::Mutation::Call));
+                }
+            }
+        }
     }
 }
