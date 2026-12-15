@@ -6,7 +6,7 @@ use oxc_span::SourceType;
 use std::path::Path;
 use std::sync::Arc;
 
-fn extract_held_client(source: &str) -> super::HeldClientFacts {
+pub(super) fn extract_held_client(source: &str) -> super::HeldClientFacts {
     let allocator = Allocator::default();
     let parsed = parse(Path::new("sample.ts"), &allocator, source, SourceType::ts());
     let plan = ExtractDemands {
@@ -130,6 +130,8 @@ fn mapper_cutoffs_keep_only_queries_that_can_run_before_suspension() {
         ("beforeRight", true),
         ("skipped", true),
         ("callee", false),
+        ("standaloneDestructuring", true),
+        ("standaloneLogical", true),
     ] {
         let start = source.find(&format!("function {mapper}(")).unwrap();
         let query = start + source[start..].find("pool.query").unwrap();

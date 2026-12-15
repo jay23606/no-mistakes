@@ -250,3 +250,110 @@ export async function redeclared() {
   alias.release();
   await pool.query("select 32");
 }
+
+export async function declaredLiteral() {
+  const client = await pool.connect();
+  const [alias] = [client];
+  alias.release();
+  await pool.query("select 33");
+}
+
+export async function assignedLiteral() {
+  const client = await pool.connect();
+  let alias;
+  [alias] = [client];
+  alias.release();
+  await pool.query("select 34");
+}
+
+export async function replacementLiteral(replacement) {
+  const client = await pool.connect();
+  const [alias] = [replacement];
+  alias.release();
+  await pool.query("select 35");
+  client.release();
+}
+
+export async function reorderedSources() {
+  const client = await pool.connect();
+  let alias = null;
+  let copy;
+  [alias, copy] = [client, alias];
+  copy.release();
+  await pool.query("select 36");
+  client.release();
+}
+
+export async function uncertainDefault(maybe) {
+  const client = await pool.connect();
+  const [alias = client] = [maybe];
+  alias.release();
+  await pool.query("select 37");
+  client.release();
+}
+
+export async function defaultFallback() {
+  const client = await pool.connect();
+  const [alias = client] = [];
+  alias.release();
+  await pool.query("select 38");
+}
+
+export async function nestedLiteral() {
+  const client = await pool.connect();
+  const [[alias]] = [[client]];
+  alias.release();
+  await pool.query("select 39");
+}
+
+export async function nestedReplacement() {
+  const client = await pool.connect();
+  const [[alias]] = [[[client]]];
+  alias.release();
+  await pool.query("select 40");
+  client.release();
+}
+
+export async function spreadPrefix(others) {
+  const client = await pool.connect();
+  const [alias, ...rest] = [client, ...others];
+  alias.release();
+  await pool.query("select 41");
+}
+
+export async function spreadUnknown(others) {
+  const client = await pool.connect();
+  const [alias] = [...others];
+  alias.release();
+  await pool.query("select 42");
+  client.release();
+}
+
+export async function spreadAfterHole(others) {
+  const client = await pool.connect();
+  let alias;
+  [, alias] = [undefined, ...others];
+  alias.release();
+  await pool.query("select 43");
+  client.release();
+}
+
+export async function destructuredCheckoutQuery() {
+  const [client, rows] = [await pool.connect(), await pool.query("select 44")];
+  client.release();
+  return rows;
+}
+
+export async function assignedDestructuredCheckoutQuery() {
+  let client;
+  let rows;
+  [client, rows] = [await pool.connect(), await pool.query("select 45")];
+  client.release();
+  return rows;
+}
+
+export async function queryBeforeDestructuredCheckout() {
+  const [rows, client] = [await pool.query("select 46"), await pool.connect()];
+  client.release();
+  return rows;
+}
