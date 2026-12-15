@@ -43,6 +43,8 @@ fn parse_with_unresolved(dir: &Path, filename: &str) -> (Vec<ConfigProject>, Vec
         dir.join("cjs-nested-require-helper.mjs"),
         dir.join("cjs-exclusion-factories.mjs"),
         dir.join("cjs-legacy.config.mts"),
+        dir.join("vitest-shadowed-import-patterns.ts"),
+        dir.join("vitest-nested-cjs-presets.cjs"),
     ];
     let runner_configs = prepare(
         dir,
@@ -317,4 +319,82 @@ fn vitest_commonjs_named_require_factory_call_resolves_projects() {
     assert!(excl_unresolved.is_empty(), "{excl_unresolved:?}");
     assert_eq!(excl_projects.len(), 1);
     assert_eq!(excl_projects[0].policy_name.as_deref(), Some("kept"));
+}
+
+#[test]
+fn vitest_factory_initializer_flags_implicit_coercion_and_keeps_primitive_control() {
+    let root = crate::codebase::ts_resolver::normalize_path(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/codebase-analysis/playwright-implicit-coercion/fixture"),
+    );
+    let (_, static_unresolved) = parse_with_unresolved(&root, "vitest-static.config.ts");
+    assert!(static_unresolved.is_empty(), "{static_unresolved:?}");
+
+    let (_, coercion_unresolved) = parse_with_unresolved(&root, "vitest-coercion.config.ts");
+    assert_eq!(coercion_unresolved.len(), 1);
+
+    let (_, outer_shadow_unresolved) =
+        parse_with_unresolved(&root, "vitest-outer-process-shadow.config.ts");
+    assert_eq!(outer_shadow_unresolved.len(), 1);
+
+    let (_, nested_caller_unresolved) =
+        parse_with_unresolved(&root, "vitest-nested-caller-local-getter.config.ts");
+    assert_eq!(nested_caller_unresolved.len(), 1);
+
+    let (_, nested_local_closure_unresolved) =
+        parse_with_unresolved(&root, "vitest-nested-local-closure-shadow.config.ts");
+    assert_eq!(nested_local_closure_unresolved.len(), 1);
+
+    let (_, guarded_cycle_unresolved) =
+        parse_with_unresolved(&root, "vitest-guarded-call-cycle.config.ts");
+    assert_eq!(guarded_cycle_unresolved.len(), 1);
+
+    let (shadowed_import_projects, shadowed_import_unresolved) =
+        parse_with_unresolved(&root, "vitest-shadowed-import-helper.config.ts");
+    assert!(
+        shadowed_import_unresolved.is_empty(),
+        "{shadowed_import_unresolved:?}"
+    );
+    assert_eq!(
+        shadowed_import_projects[0].include,
+        vec!["backend/good.test.mts"]
+    );
+
+    let (nested_literal_projects, nested_literal_unresolved) =
+        parse_with_unresolved(&root, "vitest-nested-static-literal-closure.config.ts");
+    assert!(
+        nested_literal_unresolved.is_empty(),
+        "{nested_literal_unresolved:?}"
+    );
+    assert_eq!(
+        nested_literal_projects[0].include,
+        vec!["backend/unit.test.mts"]
+    );
+
+    let (same_name_projects, same_name_unresolved) =
+        parse_with_unresolved(&root, "vitest-same-name-factory-bindings.config.ts");
+    assert!(same_name_unresolved.is_empty(), "{same_name_unresolved:?}");
+    assert_eq!(same_name_projects.len(), 2);
+    assert_eq!(same_name_projects[0].policy_name.as_deref(), Some("smoke"));
+    assert_eq!(
+        same_name_projects[0].include,
+        vec!["backend/smoke.test.mts"]
+    );
+    assert_eq!(same_name_projects[1].policy_name.as_deref(), Some("unit"));
+    assert_eq!(same_name_projects[1].include, vec!["backend/unit.test.mts"]);
+
+    let (member_projects, member_unresolved) =
+        parse_with_unresolved(&root, "vitest-same-name-factory-member.config.ts");
+    assert!(member_unresolved.is_empty(), "{member_unresolved:?}");
+    assert_eq!(member_projects.len(), 3);
+    assert_eq!(member_projects[0].include, vec!["backend/smoke.test.mts"]);
+    assert_eq!(member_projects[1].include, vec!["backend/good.test.mts"]);
+    assert_eq!(member_projects[2].include, vec!["backend/unit.test.mts"]);
+
+    let (nested_cjs_projects, nested_cjs_unresolved) =
+        parse_with_unresolved(&root, "vitest-nested-cjs-preset.config.cjs");
+    assert_eq!(nested_cjs_unresolved.len(), 1);
+    assert!(nested_cjs_projects
+        .iter()
+        .all(|p| p.policy_name.as_deref() != Some("smoke")));
 }

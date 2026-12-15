@@ -1,13 +1,10 @@
 use super::root_spreads::conditional::is_static_initializer;
-use super::{
-    expression_options, shared, Ctx, ExprMap, Expression, FunctionBody, Options, Statement,
-};
+use super::{expression_options, shared, Ctx, Expression, FunctionBody, Options, Statement};
 use crate::integration_tests::test_config::shared_project_arrays::{
     body_written_locals, ModuleScope,
 };
 use anyhow::Result;
 use oxc_ast::ast::BindingPattern;
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 mod fresh_literal;
@@ -31,7 +28,21 @@ pub(super) fn returned_projects(
 ) -> Result<Option<Vec<Options>>> {
     let body_bindings = shared::function_body_bindings(body);
     let local_fns = local_function_names(body);
-    let outer_bindings = outer_bindings_excluding(&ctx.bindings, &local_fns);
+    let empty_outer = crate::integration_tests::test_config::shared_project_arrays::ExprMap::new();
+    let scope = if ctx.module.is_some() {
+        crate::integration_tests::test_config::shared_project_arrays::static_initializer::Scope::nested(
+            &body_bindings,
+            &empty_outer,
+        )
+    } else {
+        crate::integration_tests::test_config::shared_project_arrays::static_initializer::Scope::from_context(
+            &body_bindings,
+            &ctx.bindings,
+            &ctx.functions,
+            &ctx.imports,
+        )
+    }
+    .with_local_shadowed(&local_fns);
     let is_shadowed = |name: &str| {
         local_fns.contains(name)
             || body_bindings.contains_key(name)
@@ -47,22 +58,16 @@ pub(super) fn returned_projects(
                 Statement::VariableDeclaration(declaration) => {
                     has_unsafe_effect |= declaration.declarations.iter().any(|binding| {
                         !matches!(binding.id, BindingPattern::BindingIdentifier(_))
-                            || binding.init.as_ref().is_none_or(|init| {
-                                !is_static_initializer(
-                                    init,
-                                    &body_bindings,
-                                    outer_bindings.as_ref(),
-                                )
-                            })
+                            || binding
+                                .init
+                                .as_ref()
+                                .is_none_or(|init| !is_static_initializer(init, scope))
                     });
                 }
                 Statement::ExpressionStatement(stmt) => {
-                    if fresh_literal::is_safe_console_log(
-                        &stmt.expression,
-                        &body_bindings,
-                        outer_bindings.as_ref(),
-                        &is_shadowed,
-                    ) {
+                    if ctx.module.is_none()
+                        && fresh_literal::is_safe_console_log(&stmt.expression, scope, &is_shadowed)
+                    {
                         has_safe_logging = true;
                     } else {
                         has_unsafe_effect = true;
@@ -146,16 +151,4 @@ fn local_function_names<'a>(body: &'a FunctionBody<'a>) -> BTreeSet<&'a str> {
             _ => None,
         })
         .collect()
-}
-
-fn outer_bindings_excluding<'a, 'b>(
-    bindings: &'b ExprMap<'a>,
-    excluded: &BTreeSet<&str>,
-) -> Cow<'b, ExprMap<'a>> {
-    if excluded.is_empty() {
-        return Cow::Borrowed(bindings);
-    }
-    let mut filtered = bindings.clone();
-    filtered.retain(|name, _| !excluded.contains(name.as_str()));
-    Cow::Owned(filtered)
 }
