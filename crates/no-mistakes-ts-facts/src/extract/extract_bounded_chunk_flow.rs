@@ -116,7 +116,12 @@ impl<'a> Visit<'a> for ChunkCalls<'_, 'a> {
     ) {
         walk::walk_assignment_target_with_default(self, target);
         if self.argument(&target.init) != ChunkValue::Independent {
-            self.invalidate_references(&target.init, false);
+            if matches!(target.binding, AssignmentTarget::AssignmentTargetIdentifier(_)) {
+                self.invalidate_default(&target.init);
+            } else {
+                // Root tracking skips member writes, so retain the conservative escape.
+                self.invalidate_references(&target.init, true);
+            }
             extract_value_flow::root_targets::for_each_root(&target.binding, |name, offset| {
                 self.mark_assigned_item(name, offset);
             });
@@ -130,7 +135,7 @@ impl<'a> Visit<'a> for ChunkCalls<'_, 'a> {
         walk::walk_assignment_target_property_identifier(self, property);
         if let Some(init) = &property.init {
             if self.argument(init) != ChunkValue::Independent {
-                self.invalidate_references(init, false);
+                self.invalidate_default(init);
                 self.mark_assigned_item(property.binding.name.as_str(), property.binding.span.start);
             }
         }
