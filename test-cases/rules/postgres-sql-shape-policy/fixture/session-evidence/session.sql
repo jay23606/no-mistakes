@@ -114,3 +114,41 @@ ALTER TABLE public.committed_flags RENAME COLUMN enabled TO active;
 SELECT COUNT(active) FROM public.committed_flags;
 ROLLBACK TO SAVEPOINT before_reuse;
 COMMIT;
+CREATE VIEW public.item_totals AS SELECT 1 AS total;
+RESET search_path;
+SELECT COUNT(total) FROM item_totals;
+
+CREATE TABLE public.replaced_flags (active boolean);
+SELECT COUNT(active) FROM replaced_flags;
+DROP TABLE public.replaced_flags;
+CREATE VIEW public.replaced_flags AS SELECT 1 AS active;
+SELECT COUNT(active) FROM replaced_flags;
+
+BEGIN;
+DROP TABLE IF EXISTS staging_flags;
+CREATE TABLE public.staging_flags (active boolean);
+ALTER TABLE IF EXISTS staging_flags RENAME TO promoted_flags;
+SELECT COUNT(active) FROM public.promoted_flags;
+ALTER TABLE public.promoted_flags ALTER COLUMN active TYPE integer USING active::integer;
+SELECT COUNT(active) FROM public.promoted_flags;
+COMMIT;
+
+CREATE VIEW public.guarded_view AS SELECT 1 AS n;
+CREATE TABLE IF NOT EXISTS public.guarded_view (n integer);
+SELECT COUNT(n) FROM guarded_view;
+
+CREATE TABLE public.stable_report (n integer);
+BEGIN;
+DROP TABLE IF EXISTS staging;
+ALTER TABLE IF EXISTS staging RENAME TO stable_report;
+SELECT COUNT(n) FROM public.stable_report;
+ROLLBACK;
+
+CREATE TABLE staging_source (id integer);
+BEGIN;
+ALTER TABLE public.staging_source RENAME TO renamed_report;
+ALTER TABLE public.renamed_report ADD COLUMN active boolean;
+SELECT COUNT(active) FROM renamed_report;
+ROLLBACK;
+CREATE VIEW public.renamed_report AS SELECT 1 AS active;
+SELECT COUNT(active) FROM renamed_report;
