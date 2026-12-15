@@ -48,20 +48,31 @@ impl<'a> Visit<'a> for Constants<'_, '_> {
                                 Expression::ConditionalExpression(_)
                             ) =>
                         {
+                            // Only the object branches can be skipped, never the whole binding.
+                            let safe_options = self.syntax.non_query_objects.remove(&binding);
                             let mut alternatives = Vec::new();
                             super::super::embedded::query_text_alternatives(init, |branch| {
+                                if safe_options && input::non_query_object(branch) {
+                                    return;
+                                }
                                 let item = input(
                                     branch,
                                     &mut self.syntax.env_references,
                                     &self.syntax.template_binds,
                                 );
-                                if matches!(item, Input::Sql { .. }) {
-                                    alternatives.push(item);
+                                // Static concatenations are already in the initializer digest.
+                                // Adding a SQL prefix would invalidate existing allowances.
+                                if matches!(item, Input::Unknown) {
+                                    if let Some(text) = input::literal_sql(branch) {
+                                        if super::super::embedded::baseline_statement(&text) {
+                                            self.syntax.initializer_sql.insert(binding);
+                                        }
+                                        return;
+                                    }
                                 }
+                                alternatives.push(item);
                             });
-                            if !alternatives.is_empty() {
-                                self.syntax.ratchet_constants.insert(binding, alternatives);
-                            }
+                            self.syntax.ratchet_constants.insert(binding, alternatives);
                         }
                         _ => {}
                     }

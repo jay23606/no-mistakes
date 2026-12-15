@@ -25,6 +25,9 @@ impl Syntax<'_> {
             super::super::embedded::query_text_alternatives(init, |branch| {
                 if let Expression::Identifier(reference) = unwrap_ts_wrappers(branch) {
                     aliases.push(span(reference.span));
+                } else if non_query_object(branch) {
+                    // Apply the same escape check to conditional options as to direct ones.
+                    self.non_query_objects.insert(span(binding.span));
                 }
             });
             if !aliases.is_empty() {
@@ -168,7 +171,7 @@ pub(super) fn literal_sql(expr: &Expression<'_>) -> Option<String> {
 }
 
 // A spread, dynamic key or explicit prototype can still supply query text.
-fn non_query_object(expression: &Expression<'_>) -> bool {
+pub(super) fn non_query_object(expression: &Expression<'_>) -> bool {
     use oxc_ast::ast::ObjectPropertyKind;
     let Expression::ObjectExpression(object) = unwrap_ts_wrappers(expression) else {
         return false;
