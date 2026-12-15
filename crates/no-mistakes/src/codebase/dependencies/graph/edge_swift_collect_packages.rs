@@ -79,7 +79,7 @@ fn swift_dependency_roots(
     roots
 }
 
-fn swift_dependency_targets(
+pub(crate) fn swift_dependency_targets(
     facts: &crate::codebase::swift::SwiftFactMap,
     source_package: &crate::codebase::swift::SwiftPackageFacts,
     target: &crate::codebase::swift::SwiftTargetFacts,
@@ -88,6 +88,9 @@ fn swift_dependency_targets(
     swift_dependency_packages(facts, source_package, target, dependency)
         .into_iter()
         .filter_map(|package| {
+            if package.package_root == source_package.package_root {
+                return Some((package.package_root.clone(), vec![dependency.to_owned()]));
+            }
             let names = package.products.get(dependency).cloned().or_else(|| {
                 package
                     .targets
@@ -105,10 +108,14 @@ fn swift_dependency_packages<'a>(
     target: &crate::codebase::swift::SwiftTargetFacts,
     dependency: &str,
 ) -> Vec<&'a crate::codebase::swift::SwiftPackageFacts> {
-    if source_package.targets.contains_key(dependency) {
+    let explicit_identity = target.product_packages.get(dependency);
+    if explicit_identity.is_none() && source_package.targets.contains_key(dependency) {
         return vec![source_package];
     }
-    let explicit_identity = target.product_packages.get(dependency);
+    // A local target and an explicitly qualified product can both be
+    // declared with the same name. Keep the local module only if requested.
+    let local = target.local_dependencies.contains(dependency)
+        && source_package.targets.contains_key(dependency);
     source_package
         .local_package_bindings
         .iter()
@@ -127,6 +134,7 @@ fn swift_dependency_packages<'a>(
                 || package.products.contains_key(dependency)
                 || package.targets.contains_key(dependency)
         })
+        .chain(local.then_some(source_package))
         .collect()
 }
 
