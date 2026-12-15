@@ -41,6 +41,7 @@ function loader(context, callee) {
 function traceFactory(context, target, returns, node, exporting, writes) {
   let budget = 512;
   const invocations = [];
+  let iterations = [];
   function identifier(id, path) {
     const variable = binding(context, id);
     if (!variable) return false;
@@ -48,9 +49,31 @@ function traceFactory(context, target, returns, node, exporting, writes) {
       exporting &&
       id === node &&
       (id.parent.type === "ExportSpecifier" || variable.identifiers.includes(id));
-    for (const ref of reachingWrites(context, variable, id, writes, returns, live, invocations)) {
+    for (const ref of reachingWrites(
+      context,
+      variable,
+      id,
+      writes,
+      returns,
+      live,
+      invocations,
+      iterations,
+    )) {
       if (ref) {
-        if (trace(ref.writeExpr, [...projection(ref.identifier, context), ...path])) return true;
+        // Only the incoming binding value comes from the creating pass.
+        // Assignments inside the active closure evaluate in the caller's pass.
+        const frame = invocations.findLast(({ completed }) =>
+          completed.includes(variable.scope.block),
+        );
+        const current = iterations;
+        if (frame && !context.sourceCode.getAncestors(ref.identifier).includes(frame.fn)) {
+          iterations = frame.creation.slice();
+        }
+        try {
+          if (trace(ref.writeExpr, [...projection(ref.identifier, context), ...path])) return true;
+        } finally {
+          iterations = current;
+        }
         continue;
       }
       for (const def of variable.defs) {
@@ -71,12 +94,12 @@ function traceFactory(context, target, returns, node, exporting, writes) {
       if (!marker?.call) return trace(callee.object, path);
       const bound =
         value.arguments[0]?.type === "SpreadElement" ? value.arguments : value.arguments.slice(1);
-      return trace(callee.object, [
-        { call: marker.call, args: [...bound, ...marker.args] },
-        ...tail,
-      ]);
+      return trace(callee.object, [{ ...marker, args: [...bound, ...marker.args] }, ...tail]);
     }
-    return trace(callee, [{ call: value, args: value.arguments }, ...path]);
+    return trace(callee, [
+      { call: value, args: value.arguments, iterations: iterations.slice() },
+      ...path,
+    ]);
   }
 
   function trace(raw, path) {
@@ -131,13 +154,25 @@ function traceFactory(context, target, returns, node, exporting, writes) {
           skipped,
           !tail.length,
         );
-        invocations.push({ fn: value, call: head.call, exit, skipped });
+        // Captures are read when the wrapper runs, even when its value was
+        // assigned on a previous pass. A call in a replayed RHS keeps that pass.
+        const saved = iterations;
+        iterations = head.iterations;
+        invocations.push({
+          fn: value,
+          call: head.call,
+          exit,
+          skipped,
+          creation: saved,
+          completed: saved.slice(head.iterations.length),
+        });
         try {
           return value.body.type === "BlockStatement"
             ? trace(exit?.argument, tail)
             : trace(value.body, tail);
         } finally {
           invocations.pop();
+          iterations = saved;
         }
       default:
         return false;

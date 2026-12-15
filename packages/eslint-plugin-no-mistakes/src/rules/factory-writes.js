@@ -1,42 +1,8 @@
 "use strict";
 
-const { beforeWrite, reachesExit, resetBefore } = require("./factory-paths");
+const { reachesExit, resetBefore } = require("./factory-paths");
 
-function immediate(fn) {
-  return (
-    fn.parent?.type === "CallExpression" && fn.parent.callee === fn && !fn.generator && !fn.async
-  );
-}
-
-// Sort body events after the arguments but before the call returns. Preserve
-// source order inside each invocation, including nested immediate functions.
-function position(context, node, offset, returns) {
-  let status = "reached";
-  const order = [offset];
-  let scope = context.sourceCode.getScope(node).variableScope;
-  while (immediate(scope.block)) {
-    const fn = scope.block;
-    const exits = returns?.get(fn);
-    if (
-      returns &&
-      status !== "skipped" &&
-      (exits ||
-        context.sourceCode.getAncestors(node).some((parent) => parent.parent?.finalizer === parent))
-    )
-      status = beforeWrite(context, fn, exits ?? [], node, status);
-    node = fn.parent;
-    order.unshift(fn.parent.range[1] - 0.5);
-    scope = scope.upper.variableScope;
-  }
-  return { order, scope, status };
-}
-
-function compare(a, b) {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return a.length - b.length;
-}
+const { immediate, position, compare, atInvocation, replayedWrites } = require("./factory-timing");
 
 function visible(scope, owner) {
   for (let current = scope; current; current = current.upper) {
@@ -80,20 +46,6 @@ function definite(ref, ancestors) {
     } else return false;
   }
   return false;
-}
-
-// Place both reads and writes inside their active calls. Walking the
-// frames from inside out keeps repeated calls to the same wrapper distinct.
-function atInvocation(context, event, invocations) {
-  let { order, scope } = event;
-  for (let i = invocations.length - 1; i >= 0; i--) {
-    const { fn, call } = invocations[i];
-    if (scope.block !== fn) continue;
-    const outer = position(context, call, call.range[1] - 0.5);
-    order = [...outer.order, ...order];
-    scope = outer.scope;
-  }
-  return { ...event, order, scope };
 }
 
 // A protected write can be bypassed by a throw. Only trust a first,
@@ -149,7 +101,7 @@ function skippedFallback(entries, index, context, variable) {
   );
 }
 
-function* reachingWrites(context, variable, id, cache, returns, live, invocations) {
+function* reachingWrites(context, variable, id, cache, returns, live, invocations, iterations) {
   if (!cache.has(variable)) {
     const entries = variable.references
       .filter((ref) => ref.writeExpr)
@@ -165,7 +117,7 @@ function* reachingWrites(context, variable, id, cache, returns, live, invocation
   }
   const original = cache.get(variable);
   const use = position(context, id, id.range[0]);
-  const read = atInvocation(context, use, invocations);
+  const read = atInvocation(context, use, invocations, variable.scope.block);
   const entries = invocations.length
     ? original
         .filter(
@@ -173,25 +125,45 @@ function* reachingWrites(context, variable, id, cache, returns, live, invocation
             visible(use.scope, entry.scope) &&
             invocations.every((frame) => reachesExit(entry, frame)),
         )
-        .map((entry) => atInvocation(context, entry, invocations))
+        .map((entry) => atInvocation(context, entry, invocations, variable.scope.block))
         .sort((a, b) => compare(b.order, a.order))
-    : original;
-  for (const [index, { ref, order, scope }] of entries.entries()) {
-    if (!invocations.length && !visible(use.scope, scope)) continue;
+    : original.filter((entry) => visible(use.scope, entry.scope));
+  const ancestors = [...context.sourceCode.getAncestors(id), ...read.callerBlocks];
+  yield* candidates(entries, read, live, context, ancestors, variable, iterations);
+  const site = read.site ?? id;
+  const callers = context.sourceCode.getAncestors(site);
+  for (const replay of replayedWrites(callers, variable, entries, iterations)) {
+    yield* candidates(
+      replay,
+      read,
+      live,
+      context,
+      [...ancestors, ...callers],
+      variable,
+      iterations,
+    );
+  }
+}
+
+function* candidates(entries, read, live, context, ancestors, variable, iterations) {
+  for (const [index, { ref, order, scope, previous }] of entries.entries()) {
     // Named exports are live bindings. A deferred body may also read an
     // enclosing binding initialized after the function was defined.
     const future = compare(order, read.order) > 0;
     if (future && !live && scope === read.scope) continue;
     if (entries[index].status === "uncertain") return;
     const cleanup = protectedFallback(context, ref.writeExpr.parent, entries[index + 1]);
-    if (cleanup) {
-      if (cleanup === "active") yield ref;
-      return;
+    if (cleanup && cleanup !== "active") return;
+    if (!cleanup && skippedFallback(entries, index, context, variable)) continue;
+    if (previous) iterations.push(previous);
+    try {
+      yield ref;
+    } finally {
+      if (previous) iterations.pop();
     }
-    if (skippedFallback(entries, index, context, variable)) continue;
-    yield ref;
+    if (cleanup) return;
     if (future && !live) continue;
-    if (definite(ref, context.sourceCode.getAncestors(id))) return;
+    if (definite(ref, ancestors)) return;
   }
   // Only fall back to a hoisted function or import if no write replaced it.
   yield null;
