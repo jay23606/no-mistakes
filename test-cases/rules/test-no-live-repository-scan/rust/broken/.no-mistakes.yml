@@ -1,0 +1,9 @@
+version: 2
+rules:
+  - rule: test-no-live-repository-scan
+    scope: repository
+    include:
+      - "**/*.rs"
+    options:
+      language: rust
+      baselineFile: .test-no-live-repository-scan-rust-baseline.json
