@@ -16,7 +16,12 @@ fn selected_files(
     visible: &[PathBuf],
     filter: &RulePathFilter,
 ) -> Files {
-    filtered(&rooted_files(root, config, languages, visible), filter)
+    filtered(
+        &rooted_files(root, config, languages, visible)
+            .unwrap()
+            .selected,
+        filter,
+    )
 }
 
 fn sinks() -> Vec<Sink> {

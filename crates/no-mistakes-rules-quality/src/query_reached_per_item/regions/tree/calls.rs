@@ -1,7 +1,11 @@
 use super::{syntax::child_kind, text};
 use tree_sitter::Node;
 
-pub(super) fn callee(node: Node<'_>, source: &str) -> Option<String> {
+pub(super) fn callee(
+    node: Node<'_>,
+    source: &str,
+    go_types: &std::collections::HashSet<&str>,
+) -> Option<String> {
     let field = |name| node.child_by_field_name(name);
     let kind = node.kind();
     if kind == "call"
@@ -13,6 +17,15 @@ pub(super) fn callee(node: Node<'_>, source: &str) -> Option<String> {
             == Some(node)
     {
         return None;
+    }
+    // Go parses handlers[item](item) as a generic conversion when the index
+    // could name a type. Without type information it may invoke a function.
+    if kind == "type_conversion_expression"
+        && field("type").is_some_and(|ty| ty.kind() == "generic_type")
+    {
+        let target = field("type")?.child_by_field_name("type");
+        let conversion = target.is_some_and(|name| go_types.contains(text(name, source)));
+        return (!conversion).then(|| "<expr>".to_owned());
     }
     if !matches!(
         kind,
