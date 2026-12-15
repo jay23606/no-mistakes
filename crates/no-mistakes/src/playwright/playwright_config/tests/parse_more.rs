@@ -10,6 +10,9 @@ fn unresolved_projects_explain_which_setting_to_change() {
         ("obscured-empty.ts", "Set a literal testDir"),
         ("written-root.ts", "remove later writes"),
         ("mutation-other-call.ts", "A call may mutate"),
+        ("spread-mutated-projects-call.ts", "A call may mutate"),
+        ("spread-mutated-projects-write.ts", "remove later writes"),
+        ("spread-shared-projects-call.ts", "A call may mutate"),
         (
             "mutation-merged-literal.ts",
             "Combine them into one config object",
@@ -22,6 +25,10 @@ fn unresolved_projects_explain_which_setting_to_change() {
         let source = fixture_source(&["ast-snippets", "playwright_config", file]);
         let error = parse(&source, Path::new("/repo")).err().expect(file);
         assert!(error.to_string().contains(advice), "{file}: {error}");
+        assert!(
+            !error.to_string().contains("inline array"),
+            "{file}: {error}"
+        );
         messages.push(format!("{file} — {error}"));
     }
     insta::assert_snapshot!("project_selection_advice", messages.join("\n"));
@@ -361,4 +368,22 @@ fn playwright_matcher_accessors_preserve_uncertainty() {
             "{warnings:?}"
         );
     }
+}
+
+#[test]
+fn array_spread_copy_push_keeps_inline_array_advice() {
+    let source = fixture_source(&[
+        "ast-snippets",
+        "playwright_config",
+        "spread-element-copy-mutation.ts",
+    ]);
+    let error = parse(&source, Path::new("/repo"))
+        .err()
+        .expect("unresolved");
+    assert!(
+        error
+            .to_string()
+            .contains("Use an inline array of project objects"),
+        "{error}"
+    );
 }
