@@ -117,3 +117,32 @@ pub(super) fn target(
             Some(ancestor && change.action != ColumnAction::Drop)
         })
 }
+
+/// A missing path is unresolved. An explicit path overrides the defaults.
+pub(super) fn replacement(
+    catalog: &SchemaCatalog,
+    name: &str,
+    change: &PendingChange,
+    defaults: &[String],
+) -> Option<(String, bool)> {
+    use no_mistakes_postgres_sql::statement_facts::SqlRelationPresence;
+    let key = qualified(catalog, name);
+    if change.presence.get(&key) != Some(&SqlRelationPresence::Absent) {
+        return None;
+    }
+    let schema = no_mistakes_postgres_sql::decoded_parts(&key)
+        .into_iter()
+        .rev()
+        .nth(1)?;
+    let allowed = on_path(change, defaults, &schema);
+    Some((schema, allowed))
+}
+
+pub(super) fn on_path(change: &PendingChange, defaults: &[String], schema: &str) -> bool {
+    let path = match change.path.as_deref() {
+        Some([]) => defaults,
+        Some(path) => path,
+        None => return true,
+    };
+    path.is_empty() || path.iter().any(|entry| entry == schema)
+}

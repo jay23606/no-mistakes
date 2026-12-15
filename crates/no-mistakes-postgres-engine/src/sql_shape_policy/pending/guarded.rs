@@ -1,4 +1,4 @@
-use super::{relation_part_key, relation_suffix_key, CatalogTable, ColumnType, SchemaCatalog};
+use super::{relation_part_key, CatalogTable, ColumnType, SchemaCatalog};
 use no_mistakes_postgres_sql::statement_facts::{ColumnAction, PendingChange};
 
 /// An ADD IF NOT EXISTS takes effect only if its name was vacant.
@@ -8,6 +8,7 @@ pub(super) struct GuardedAdd {
     possible_boolean: Option<bool>,
     dropped_parent: Option<String>,
     followed: bool,
+    replacement: bool,
     replayed: bool,
     renamed: bool,
 }
@@ -54,13 +55,14 @@ impl GuardedAdd {
             change.action,
             ColumnAction::CopiedColumns | ColumnAction::Like(_) | ColumnAction::Inherited(_)
         ) {
-            return self.possible_boolean.is_some();
+            return change.guarded_create_start.is_some() || self.replacement || self.active();
         }
         change.column.as_deref().is_none_or(|name| name == wanted)
             || self.renamed_away(change, wanted)
     }
 
-    pub(super) fn follow(&mut self) {
+    pub(super) fn follow(&mut self, replacement: bool) {
+        self.replacement |= replacement;
         self.followed = true;
     }
 
@@ -96,7 +98,8 @@ impl GuardedAdd {
         &mut self,
         change: &'a PendingChange,
         definite: bool,
-    ) -> Option<&'a str> {
+        history: &super::creation::History<'_>,
+    ) -> Option<std::borrow::Cow<'a, str>> {
         let source = match &change.action {
             ColumnAction::Like(source) => source,
             ColumnAction::Inherited(source) if self.dropped_parent.as_ref() != Some(source) => {
@@ -104,10 +107,11 @@ impl GuardedAdd {
             }
             _ => return None,
         };
-        if !definite || relation_suffix_key(source) == source {
+        if !definite {
             return None;
         }
-        self.follow();
+        let source = history.copy_name(change, source)?;
+        self.follow(false);
         Some(source)
     }
 
@@ -118,7 +122,8 @@ impl GuardedAdd {
         definite: bool,
         unknown_type: bool,
     ) -> Option<ColumnType<'static>> {
-        let possible = self.possible_boolean?;
+        // A replacement cannot cross a DROP to reuse an earlier table's type.
+        let possible = self.possible_boolean.or(self.replacement.then_some(true))?;
         if matches!(
             change.action,
             ColumnAction::Inherited(_) | ColumnAction::Like(_) | ColumnAction::CopiedColumns
@@ -155,7 +160,7 @@ impl GuardedAdd {
         wanted: &str,
         unknown_type: bool,
     ) -> Option<ColumnType<'static>> {
-        let possible = self.possible_boolean?;
+        let possible = self.possible_boolean.or(self.replacement.then_some(true))?;
         // A final catalog cannot settle a guarded read across a rollback
         // or a later type change. This also applies to a renamed column
         // whose declaration predates the current migration.

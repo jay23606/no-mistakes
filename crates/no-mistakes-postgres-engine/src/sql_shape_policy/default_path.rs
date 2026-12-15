@@ -35,9 +35,14 @@ pub(super) fn default_input<'a>(
         {
             return Some(shadow(name));
         }
+        let renamed = rename_at(catalog, pending, path, table, schema, &name);
+        if renamed == Some(true) {
+            return Some(shadow(name));
+        }
         match pending.presence.get(&name) {
+            Some(Presence::RenameCandidate) if renamed == Some(false) => continue,
             Some(Presence::Present | Presence::Occupied) => return Some(shadow(name)),
-            Some(Presence::Possible) => break,
+            Some(Presence::Possible | Presence::RenameCandidate) => break,
             Some(Presence::IfPresent(source)) => {
                 match catalog.resolve_before_temp(std::slice::from_ref(schema), source) {
                     SearchPathResolution::Physical(_) => return Some(shadow(name)),
@@ -49,7 +54,16 @@ pub(super) fn default_input<'a>(
             _ => {}
         }
     }
-    let fallback = catalog.bounded_relation(table)?;
+    let Some(fallback) = catalog.bounded_relation(table) else {
+        // A non-unique bare catalog key cannot disprove a local replacement.
+        // Retain its identity for the statement-time type walk.
+        return path.iter().find_map(|schema| {
+            let name = format!("{}.{table}", relation_part_key(schema));
+            (pending.presence.get(&name) == Some(&Presence::RenameCandidate)
+                && rename_at(catalog, pending, path, table, schema, &name) != Some(false))
+            .then(|| (shadow(name).0, UNCERTAIN))
+        });
+    };
     if catalog.declared_schema().is_some_and(|owner| {
         pending
             .presence
@@ -81,4 +95,38 @@ fn shadow(name: String) -> (Cow<'static, CatalogTable>, &'static str) {
         partition_key: None,
     };
     (Cow::Owned(table), BOOLEAN)
+}
+
+// Resolve each destination independently. A later rename to a namesake
+// under SET LOCAL cannot invalidate an earlier rename on the default path.
+fn rename_at(
+    catalog: &SchemaCatalog,
+    pending: &PendingDdl,
+    path: &[String],
+    table: &str,
+    schema: &str,
+    name: &str,
+) -> Option<bool> {
+    for (index, change) in pending
+        .changes
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, change)| {
+            change.column.is_none()
+                && change.schema.is_none()
+                && relation_part_key(&change.table) == table
+        })
+    {
+        if change.rename.is_none() {
+            break;
+        }
+        match super::binding::binding_at(catalog, change, path, &pending.changes[..index]) {
+            Some(owner) if owner == schema => return Some(true),
+            Some(_) if change.presence.get(name) == Some(&Presence::Absent) => return Some(false),
+            None if change.presence.contains_key(name) => return None,
+            _ => {}
+        }
+    }
+    None
 }

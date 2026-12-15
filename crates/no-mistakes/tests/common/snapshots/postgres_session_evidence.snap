@@ -2,6 +2,80 @@
 source: crates/no-mistakes/tests/common/check_json_snapshot.rs
 ---
 {
+  "alternatives": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "alternatives.sql",
+          "line": 14,
+          "message": "alternatives.sql:14: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "alternatives.sql",
+          "line": 24,
+          "message": "alternatives.sql:24: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "alternatives.sql",
+          "line": 31,
+          "message": "alternatives.sql:31: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "alternatives.sql",
+          "line": 38,
+          "message": "alternatives.sql:38: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "alternatives.sql",
+          "line": 7,
+          "message": "alternatives.sql:7: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "ambiguous": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "ambiguous.sql",
+          "line": 6,
+          "message": "ambiguous.sql:6: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
   "bare": {
     "exitCode": 1,
     "report": {
@@ -517,6 +591,120 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
         },
         {
           "file": "incomplete.sql",
+          "line": 19,
+          "message": "incomplete.sql:19: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 8,
+          "message": "incomplete.sql:8: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "incomplete_advise": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "incomplete.sql",
+          "line": 1,
+          "message": "incomplete.sql:1: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 12,
+          "message": "incomplete.sql:12: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 16,
+          "message": "incomplete.sql:16: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 19,
+          "message": "incomplete.sql:19: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 8,
+          "message": "incomplete.sql:8: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "incomplete_ignore": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "incomplete.sql",
+          "line": 1,
+          "message": "incomplete.sql:1: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 12,
+          "message": "incomplete.sql:12: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 16,
+          "message": "incomplete.sql:16: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
+          "line": 19,
+          "message": "incomplete.sql:19: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "incomplete.sql",
           "line": 8,
           "message": "incomplete.sql:8: COUNT may include false values. The first matching relation on the search path has no proven column type. Qualify the table or supply column types for that relation.",
           "rule": "postgres-sql-shape-policy",
@@ -551,6 +739,221 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
           "rule": "postgres-required-comments",
           "sourceLine": "CREATE TABLE public.items (active boolean);",
           "target": "table:items"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "ordered": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "ordered.sql",
+          "line": 103,
+          "message": "ordered.sql:103: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM first.staged;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 120,
+          "message": "ordered.sql:120: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 130,
+          "message": "ordered.sql:130: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 33,
+          "message": "ordered.sql:33: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM result;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 40,
+          "message": "ordered.sql:40: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 5,
+          "message": "ordered.sql:5: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 57,
+          "message": "ordered.sql:57: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 79,
+          "message": "ordered.sql:79: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ordered.sql",
+          "line": 89,
+          "message": "ordered.sql:89: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM first.staged;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "ownership_multiple": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "ownership.sql",
+          "line": 15,
+          "message": "ownership.sql:15: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 23,
+          "message": "ownership.sql:23: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 30,
+          "message": "ownership.sql:30: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 38,
+          "message": "ownership.sql:38: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 48,
+          "message": "ownership.sql:48: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 7,
+          "message": "ownership.sql:7: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 77,
+          "message": "ownership.sql:77: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "ownership_public": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "ownership.sql",
+          "line": 23,
+          "message": "ownership.sql:23: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 30,
+          "message": "ownership.sql:30: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 38,
+          "message": "ownership.sql:38: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 48,
+          "message": "ownership.sql:48: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 7,
+          "message": "ownership.sql:7: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "ownership.sql",
+          "line": 77,
+          "message": "ownership.sql:77: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
         }
       ],
       "warnings": []
@@ -1029,6 +1432,255 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
           "message": "session.sql:94: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
           "rule": "postgres-sql-shape-policy",
           "sourceLine": "SELECT COUNT(total) FROM public.reused;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "recreation": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "recreation.sql",
+          "line": 11,
+          "message": "recreation.sql:11: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "recreation.sql",
+          "line": 5,
+          "message": "recreation.sql:5: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM base;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "rename_multiple": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "branches.sql",
+          "line": 7,
+          "message": "branches.sql:7: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 11,
+          "message": "rename.sql:11: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 13,
+          "message": "rename.sql:13: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 18,
+          "message": "rename.sql:18: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 25,
+          "message": "rename.sql:25: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 48,
+          "message": "rename.sql:48: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 56,
+          "message": "rename.sql:56: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "rename_off_path": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "copies.sql",
+          "line": 7,
+          "message": "copies.sql:7: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "rename_public": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "rename.sql",
+          "line": 11,
+          "message": "rename.sql:11: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 13,
+          "message": "rename.sql:13: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 18,
+          "message": "rename.sql:18: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 25,
+          "message": "rename.sql:25: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 48,
+          "message": "rename.sql:48: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 56,
+          "message": "rename.sql:56: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "rename_unknown": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "branches.sql",
+          "line": 7,
+          "message": "branches.sql:7: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 11,
+          "message": "rename.sql:11: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 13,
+          "message": "rename.sql:13: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 18,
+          "message": "rename.sql:18: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 25,
+          "message": "rename.sql:25: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 48,
+          "message": "rename.sql:48: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "rename.sql",
+          "line": 56,
+          "message": "rename.sql:56: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
           "target": "count-boolean-expression"
         }
       ],

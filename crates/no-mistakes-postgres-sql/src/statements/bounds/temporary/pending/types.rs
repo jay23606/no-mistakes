@@ -21,11 +21,16 @@ pub(super) fn copied_columns(
     if let Some([parent]) = table.inherits.as_deref() {
         return Some(Inherited(object_name_identity(parent)));
     }
-    (table.inherits.is_some()
+    // An empty CREATE still replaces a dropped table before ADD COLUMN.
+    if table.inherits.is_some()
         || table.partition_of.is_some()
         || table.query.is_some()
-        || table.clone.is_some())
-    .then_some(CopiedColumns)
+        || table.clone.is_some()
+    {
+        Some(CopiedColumns)
+    } else {
+        table.columns.is_empty().then_some(Other)
+    }
 }
 
 /// SQL compatibility rewrites can retain just one LIKE. Check the original
@@ -47,4 +52,28 @@ fn single_like(
         .position(separator)
         .map_or(tokens.len(), |i| index + i);
     crate::parse::table_like_copies(&tokens[start..end]).len() == 1
+}
+
+pub(super) fn create_name(table: &sqlparser::ast::ObjectName, path: Option<&[String]>) -> String {
+    use crate::idents::{object_name_identity, relation_part_key, relation_suffix_key};
+    let name = object_name_identity(table);
+    match path.and_then(|schemas| schemas.first()) {
+        Some(schema) if relation_suffix_key(&name) == name => {
+            format!("{}.{name}", relation_part_key(schema))
+        }
+        _ => name,
+    }
+}
+
+/// Only a bare source needs the statement-time search-path inventory.
+pub(super) fn bare_copy(action: &super::ColumnAction) -> Option<&str> {
+    use super::ColumnAction::{Inherited, Like};
+    match action {
+        Like(source) | Inherited(source)
+            if crate::idents::relation_suffix_key(source) == source =>
+        {
+            Some(source)
+        }
+        _ => None,
+    }
 }

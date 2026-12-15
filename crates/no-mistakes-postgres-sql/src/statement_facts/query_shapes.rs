@@ -30,7 +30,10 @@ pub enum ColumnAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingChange {
     pub creates_table: bool,
+    /// All columns of a guarded CREATE see the same pre-statement inventory.
+    pub guarded_create_start: Option<usize>,
     pub action: ColumnAction,
+    pub copy_temporary: Option<Box<SqlPossibleTemporary>>,
     pub table: String,
     pub schema: Option<String>,
     pub path: Option<Vec<String>>,
@@ -64,6 +67,8 @@ pub enum SqlRelationPresence {
     Occupied,
     Absent,
     Possible,
+    /// A bare rename might have filled a qualified vacancy on the default path.
+    RenameCandidate,
     /// A guarded rename depends on the input inventory at this source.
     IfPresent(String),
 }

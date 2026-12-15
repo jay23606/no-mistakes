@@ -1,3 +1,4 @@
+mod creation;
 mod guarded;
 use super::{relation_part_key, relation_suffix_key, CatalogTable, PendingDdl, SchemaCatalog};
 use no_mistakes_postgres_sql::statement_facts::ColumnAction;
@@ -38,7 +39,12 @@ pub(super) fn last_change<'a>(
         if !guarded.relevant(change, wanted) {
             continue;
         }
-        let owner = super::binding::binding(catalog, change, defaults);
+        let owner = super::binding::binding_at(
+            catalog,
+            change,
+            defaults,
+            &pending.changes[..changes.len()],
+        );
         let Some(definite) = targets::target(
             catalog,
             guarded.relation(catalog, table, &name),
@@ -50,17 +56,24 @@ pub(super) fn last_change<'a>(
         ) else {
             continue;
         };
-        if change.action == ColumnAction::GuardedAdd {
-            guarded.record(change, definite);
-            continue;
+        let history = creation::History {
+            catalog,
+            earlier: &pending.changes[..change.guarded_create_start.unwrap_or(changes.len())],
+            defaults,
+            replayed,
+        };
+        match history.decision(change, owner, wanted, &mut guarded, definite) {
+            creation::Decision::Skip => continue,
+            creation::Decision::Uncertain => return Some(ColumnType::PossibleBoolean),
+            creation::Decision::Apply => {}
         }
         if guarded.may_survive(change, definite, &name) {
             // The added branch is integer. Check the surviving branch too.
             uncertain = true;
             continue;
         }
-        if let Some(origin) = guarded.copy_source(change, definite) {
-            name = origin.into();
+        if let Some(origin) = guarded.copy_source(change, definite, &history) {
+            name = origin;
             continue;
         }
         if let Some(result) = guarded.boundary(change, wanted, definite, unknown_column_type) {
@@ -68,19 +81,28 @@ pub(super) fn last_change<'a>(
         }
         if let Some(rename) = &change.rename {
             if change.column.is_none() {
-                if !definite {
-                    return Some(ColumnType::Unknown(saved));
-                }
+                // Only a source in the same schema can fill a dropped name.
+                // Follow that branch without trusting the old catalog type.
+                let candidate = targets::replacement(catalog, &name, change, defaults);
+                let owner = match (owner, candidate.as_ref()) {
+                    (None, Some((schema, true))) => {
+                        uncertain = true;
+                        Some(schema.as_str())
+                    }
+                    (None, Some((_, false))) => continue,
+                    _ if !definite => return Some(ColumnType::Unknown(saved)),
+                    _ => owner,
+                };
                 // RENAME emits adjacent source and destination records. The
                 // source frees the old name only for an independent lookup.
                 changes.next_if(|paired| paired.action == ColumnAction::RenameSource);
-                guarded.follow();
-                name = match owner {
-                    Some(schema) if relation_suffix_key(&rename.source) == rename.source => {
-                        format!("{}.{}", relation_part_key(schema), rename.source).into()
-                    }
-                    _ => rename.source.as_str().into(),
-                };
+                name = source_name(owner, &rename.source);
+                guarded.follow(follow_replacement(
+                    catalog,
+                    table,
+                    &name,
+                    candidate.is_some(),
+                ));
                 continue;
             }
             if !definite {
@@ -148,4 +170,27 @@ fn mutation(
         }
     }
     None
+}
+
+fn source_name<'a>(owner: Option<&str>, source: &'a str) -> std::borrow::Cow<'a, str> {
+    match owner {
+        Some(schema) if relation_suffix_key(source) == source => {
+            format!("{}.{source}", relation_part_key(schema)).into()
+        }
+        _ => source.into(),
+    }
+}
+
+// A locally filled destination can lack columns even when the catalog
+// supplies the exact source. Follow that source through earlier mutations.
+fn follow_replacement(
+    catalog: &SchemaCatalog,
+    table: &CatalogTable,
+    name: &str,
+    vacant: bool,
+) -> bool {
+    vacant
+        || table.columns.is_empty()
+            && relation_suffix_key(name) != name
+            && catalog.has_exact_relation(name)
 }

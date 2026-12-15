@@ -39,6 +39,66 @@ fn postgres_session_evidence_check_json_snapshot() {
                 root.join("shadow/incomplete.yml"),
             ),
             (
+                "incomplete_advise",
+                root.join("shadow"),
+                root.join("shadow/incomplete-advise.yml"),
+            ),
+            (
+                "incomplete_ignore",
+                root.join("shadow"),
+                root.join("shadow/incomplete-ignore.yml"),
+            ),
+            (
+                "recreation",
+                root.join("pending"),
+                root.join("pending/recreation.yml"),
+            ),
+            (
+                "ownership_public",
+                root.join("pending"),
+                root.join("pending/ownership-public.yml"),
+            ),
+            (
+                "ownership_multiple",
+                root.join("pending"),
+                root.join("pending/ownership-multiple.yml"),
+            ),
+            (
+                "ordered",
+                root.join("pending"),
+                root.join("pending/ordered.yml"),
+            ),
+            (
+                "ambiguous",
+                root.join("pending"),
+                root.join("pending/ambiguous.yml"),
+            ),
+            (
+                "alternatives",
+                root.join("pending"),
+                root.join("pending/alternatives.yml"),
+            ),
+            (
+                "rename_public",
+                root.join("pending"),
+                root.join("pending/public.yml"),
+            ),
+            (
+                "rename_multiple",
+                root.join("pending"),
+                root.join("pending/multiple.yml"),
+            ),
+            (
+                "rename_off_path",
+                root.join("pending"),
+                root.join("pending/analyst.yml"),
+            ),
+            (
+                "rename_unknown",
+                root.join("pending"),
+                root.join("pending/unknown.yml"),
+            ),
+            (
                 "identities",
                 root.join("shadow"),
                 root.join("shadow/identities.yml"),

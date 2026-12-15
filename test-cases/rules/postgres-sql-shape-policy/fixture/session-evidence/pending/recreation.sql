@@ -1,0 +1,13 @@
+BEGIN;
+DROP TABLE base;
+CREATE TABLE IF NOT EXISTS base (active integer, other boolean);
+SELECT COUNT(active) FROM base;
+SELECT COUNT(other) FROM base;
+ROLLBACK;
+BEGIN;
+DROP TABLE base;
+CREATE TABLE public.base (active boolean, other integer);
+CREATE TABLE IF NOT EXISTS base (active integer, other boolean);
+SELECT COUNT(active) FROM base;
+SELECT COUNT(other) FROM base;
+ROLLBACK;

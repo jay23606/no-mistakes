@@ -5,9 +5,7 @@ use crate::statement_facts::{ColumnAction, PendingChange};
 use sqlparser::ast::Statement;
 use types::{boolean_type, copied_columns};
 use ColumnAction::{Drop, GuardedAdd, Other, RenameSource};
-
 impl TemporaryRelations {
-    // Final replay may have discarded a mutation visible to a read before rollback.
     pub(in crate::statements) fn track_pending_ddl(
         &mut self,
         statement: &Statement,
@@ -17,23 +15,19 @@ impl TemporaryRelations {
         if self.blocked_rename(statement) {
             return;
         }
+        let start = self.state.pending_ddl.changes.len();
+        let mut guarded_create = false;
         let creates_table = matches!(statement, Statement::CreateTable(_));
         if let Statement::CreateTable(table) = statement {
             if table.temporary {
                 return;
             }
             if table.if_not_exists {
-                let mut name = crate::idents::object_name_identity(&table.name);
-                if crate::idents::relation_suffix_key(&name) == name {
-                    if let Some(schema) = self.state.search_path.as_ref().and_then(|p| p.first()) {
-                        name = format!("{}.{name}", crate::idents::relation_part_key(schema));
-                    }
-                }
-                if self.state.pending_ddl.presence.get(&name)
-                    != Some(&crate::statement_facts::SqlRelationPresence::Absent)
-                {
-                    self.track_parents(statement);
-                    return;
+                let name = types::create_name(&table.name, self.state.search_path.as_deref());
+                use crate::statement_facts::SqlRelationPresence as Presence;
+                match self.state.pending_ddl.presence.get(&name) {
+                    Some(Presence::Absent | Presence::RenameCandidate) => guarded_create = true,
+                    _ => return self.track_parents(statement),
                 }
             }
         }
@@ -71,10 +65,17 @@ impl TemporaryRelations {
                 _ => inherited,
             };
             if let Some(table) = parts.last() {
+                let copy = types::bare_copy(&action);
+                let copy_temporary = copy
+                    .and_then(|name| self.possible_temporary(name))
+                    .map(Box::new);
+                let lookup = copy.is_some() || (!creates_table && schema.is_none());
                 let pending = &mut self.state.pending_ddl;
                 std::sync::Arc::make_mut(&mut pending.changes).push(PendingChange {
                     creates_table,
+                    guarded_create_start: guarded_create.then_some(start),
                     action,
+                    copy_temporary,
                     table: table.clone(),
                     schema: schema.clone(),
                     // Table identity changes cannot alter descendants' column types.
@@ -86,12 +87,10 @@ impl TemporaryRelations {
                     }),
                     path: (!self.state.unknown_path)
                         .then(|| self.state.search_path.clone().unwrap_or_default()),
-                    // Only a bare lookup can need earlier search-path entries.
-                    // Retaining the inventory across each CREATE forces a full copy.
-                    presence: if creates_table || schema.is_some() {
-                        Default::default()
-                    } else {
+                    presence: if lookup {
                         pending.presence.clone()
+                    } else {
+                        Default::default()
                     },
                     boolean: boolean.filter(|_| temp.is_none()),
                 });
