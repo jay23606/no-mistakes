@@ -1,0 +1,9 @@
+version: 2
+rules:
+  - rule: markdown-mermaid-validation
+    scope: repository
+    include:
+      - mdx-esm-html-blockquote-fence.mdx
+      - mdx-esm-html-continuation.mdx
+      - mdx-esm-jsx-ternary.mdx
+      - mdx-esm-member-keyword.mdx
