@@ -1,6 +1,7 @@
 import type * as Policy from "./local-policy-options";
 import type { ESLint } from "eslint";
 import type { OpenAiNoChatCompletionsOptions as OpenAiChatOptions } from "./openai-no-chat-completions-options";
+import type { PaginationNoExactLimitHasNextOptions as PaginationOptions } from "./pagination-options";
 import type * as PostgresOptions from "./postgres-options";
 import type { TestNoUnfailableAssertionCode as UnfailableAssertionCode } from "./unfailable-assertion-options";
 
@@ -20,9 +21,7 @@ declare namespace plugin {
   export interface NoSequentialIndependentAwaitsOptions
     extends Policy.NoSequentialIndependentAwaitsOptions {}
 
-  export interface PaginationNoExactLimitHasNextOptions {
-    names?: string[];
-  }
+  export type PaginationNoExactLimitHasNextOptions = PaginationOptions;
 
   export interface NoTopLevelAwaitOptions extends Policy.NoTopLevelAwaitOptions {}
 
@@ -180,6 +179,7 @@ declare namespace plugin {
     severities?: Partial<Record<TestNoUnfailableAssertionCode, TestNoUnfailableAssertionSeverity>>;
     report?: TestNoUnfailableAssertionReport;
     jestDomSetup?: boolean;
+    expectSources?: string[];
   }
 
   export interface NoLocaleLessDateFormatOptions {
