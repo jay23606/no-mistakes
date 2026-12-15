@@ -40,11 +40,14 @@ fn mapper_value(
             if let Some(expression) = function.get_expression() {
                 reads.record_return(Some(expression));
             } else {
+                reads.supported_returns &= crate::ast::arrow_function_body(&function.body)
+                    .is_some_and(|body| body.statements.iter().any(statement_always_exits));
                 reads.visit_arrow_function_body(&function.body);
             }
         }
         Expression::FunctionExpression(function) => {
             if let Some(body) = &function.body {
+                reads.supported_returns &= body.statements.iter().any(statement_always_exits);
                 reads.visit_function_body(body);
             }
         }
@@ -57,10 +60,6 @@ fn mapper_value(
     } else {
         Some(ChunkValue::PerItem)
     }
-}
-
-fn binding_offset(spans: &FxHashMap<u32, u32>, identifier: u32) -> u32 {
-    spans.get(&identifier).copied().unwrap_or(identifier)
 }
 
 struct MapperReads<'a, 'c> {
@@ -106,13 +105,20 @@ impl<'a> Visit<'a> for MapperReads<'_, '_> {
             walk::walk_if_statement(self, statement);
             return;
         }
-        self.visit_guarded_branches(
+        let guarded = self.visit_guarded_branches(
             &statement.test,
             &statement.consequent,
             statement.alternate.as_ref(),
             Self::visit_statement,
             statement_always_exits,
         );
+        if let (true, Some(left), Some(right)) = (
+            guarded,
+            direct_mapper_return(&statement.consequent),
+            statement.alternate.as_ref().and_then(direct_mapper_return),
+        ) {
+            self.parameter_return |= distinct_scalar_results(left, right);
+        }
     }
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
