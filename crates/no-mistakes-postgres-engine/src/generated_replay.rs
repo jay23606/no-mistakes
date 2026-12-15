@@ -69,8 +69,15 @@ pub fn mutation_key<'a, T: Relation>(
     declared: Option<&str>,
     key: &'a str,
 ) -> Option<Cow<'a, str>> {
-    let target =
-        SqlCreationNamespace::mutation_key(scope, key, declared, |name| tables.contains_key(name))?;
+    let Some(target) =
+        SqlCreationNamespace::mutation_key(scope, key, declared, |name| tables.contains_key(name))
+    else {
+        // On the original ordered path the bare CREATE is the target.
+        // Ambient lookup below could redirect it to an off-path namesake.
+        let path = tables.get(key)?.identity().ordered_path()?;
+        return matches!(scope, Some(SqlCreationNamespace::Ordered(schemas)) if schemas == path)
+            .then_some(Cow::Borrowed(key));
+    };
     if T::RESOLVE_UNIQUE_SCHEMA && target == key && relation_suffix_key(key) == key {
         let temp = format!("pg_temp.{key}");
         if tables.contains_key(&temp) {
@@ -150,6 +157,7 @@ pub fn drop_table<T: Relation>(
     tables: &mut BTreeMap<String, T>,
     key: &str,
     on_commit_only: bool,
+    guarded: bool,
 ) -> Option<String> {
     let key = if on_commit_only {
         let temp = format!("pg_temp.{}", relation_suffix_key(key));
@@ -159,7 +167,7 @@ pub fn drop_table<T: Relation>(
             .on_commit_drop
             .then_some(temp)?
     } else {
-        alter_key(tables, key, false)?
+        alter_key(tables, key, guarded)?
     };
     tables.remove(&key);
     Some(key)

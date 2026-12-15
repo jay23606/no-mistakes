@@ -1,0 +1,17 @@
+SET search_path TO a,b;
+CREATE TABLE shifted (id int, old int, g int GENERATED ALWAYS AS (id+1) STORED);
+CREATE TABLE required (id int, g int GENERATED ALWAYS AS (id+1) STORED, note text, touched_at timestamp);
+CREATE TABLE same_path (id int, g int GENERATED ALWAYS AS (id+1) STORED, note text, touched_at timestamp);
+ALTER TABLE IF EXISTS a.shifted DROP COLUMN old;
+INSERT INTO shifted VALUES (1, 7);
+ALTER TABLE a.required DROP COLUMN IF EXISTS g;
+INSERT INTO a.required VALUES (1, 'note');
+ALTER TABLE same_path DROP COLUMN g;
+INSERT INTO same_path VALUES (1, 'note');
+SET search_path TO archive;
+CREATE TABLE peer (id int, g int GENERATED ALWAYS AS (id+1) STORED);
+SET search_path TO a,b;
+CREATE TABLE peer (id int, g int GENERATED ALWAYS AS (id+1) STORED, note text);
+ALTER TABLE peer DROP COLUMN g;
+INSERT INTO peer VALUES (1, 'note');
+UPDATE archive.peer SET g=9;
