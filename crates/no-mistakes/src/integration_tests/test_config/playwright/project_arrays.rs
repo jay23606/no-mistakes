@@ -91,7 +91,7 @@ fn project_options_inner(
         object_seen: &mut object_seen,
         reassigned,
     };
-    root_spreads::project_options(object, &mut ctx)
+    root_spreads::root_project_options(object, &mut ctx)
 }
 
 use entries::array_options;

@@ -3,6 +3,9 @@ use super::{
     ArrayExpressionElement, Ctx, ImportResolution, ObjectExpression, Options, Path, Program,
     Result,
 };
+use crate::codebase::playwright_hooks::UnresolvedPlaywrightCause;
+
+pub(super) type UnresolvedSite = (u32, UnresolvedPlaywrightCause);
 
 // Nested imports and helper returns use the same vector projection. Preserve
 // both an empty literal array and a missing entry through those projections
@@ -13,7 +16,7 @@ pub(in crate::integration_tests::test_config::playwright) enum Entry {
     Project,
     Empty,
     Absent,
-    Unresolved,
+    Unresolved(Option<UnresolvedSite>),
 }
 
 pub(in crate::integration_tests::test_config::playwright) fn resolve(
@@ -22,14 +25,29 @@ pub(in crate::integration_tests::test_config::playwright) fn resolve(
     source: &str,
     path: &Path,
     resolver: &dyn ImportResolution,
-) -> Result<(Vec<Options>, bool)> {
+) -> Result<(Vec<Options>, Option<UnresolvedSite>)> {
     let mut options = project_options_inner(program, object, source, path, resolver)?;
-    let complete = !options.is_empty()
-        && !options
-            .iter()
-            .any(|option| matches!(option.list_entry, Entry::Unresolved));
+    let mut specific = None;
+    let mut generic = false;
+    for option in &options {
+        match option.list_entry {
+            Entry::Unresolved(Some(site)) => {
+                specific.get_or_insert(site);
+            }
+            Entry::Unresolved(None) => generic = true,
+            _ => {}
+        }
+    }
+    let unresolved = if generic || options.is_empty() {
+        Some((
+            super::super::projects::project_line(object, source),
+            UnresolvedPlaywrightCause::List,
+        ))
+    } else {
+        specific
+    };
     options.retain(|option| matches!(option.list_entry, Entry::Project));
-    Ok((options, complete))
+    Ok((options, unresolved))
 }
 
 pub(in crate::integration_tests::test_config::playwright) fn array_options(
@@ -54,7 +72,7 @@ pub(in crate::integration_tests::test_config::playwright) fn array_options(
         }
         if options.len() == start {
             options.push(Options {
-                list_entry: Entry::Unresolved,
+                list_entry: Entry::Unresolved(None),
                 ..Default::default()
             });
         }
@@ -75,12 +93,20 @@ pub(super) fn absent() -> Vec<Options> {
 pub(super) struct Selection {
     projects: Option<Vec<Options>>,
     uncertain: bool,
+    override_site: Option<UnresolvedSite>,
 }
 
 impl Selection {
-    pub(super) fn accept(&mut self, projects: Option<Vec<Options>>) -> bool {
+    pub(super) fn accept(
+        &mut self,
+        projects: Option<Vec<Options>>,
+        site: Option<UnresolvedSite>,
+    ) -> bool {
         let Some(options) = projects else {
             self.uncertain = true;
+            if self.override_site.is_none() {
+                self.override_site = site;
+            }
             return false;
         };
         if options
@@ -88,6 +114,9 @@ impl Selection {
             .is_some_and(|o| matches!(o.list_entry, Entry::Absent))
         {
             self.uncertain |= options.len() > 1;
+            if options.len() > 1 && self.override_site.is_none() {
+                self.override_site = site;
+            }
             return false;
         }
         self.projects = Some(options);
@@ -95,10 +124,31 @@ impl Selection {
     }
 
     pub(super) fn finish(self) -> Vec<Options> {
+        let has_projects = self.projects.is_some();
         let mut projects = self.projects.unwrap_or_else(absent);
         if self.uncertain {
+            let list_unresolved = projects.is_empty()
+                || projects
+                    .iter()
+                    .any(|o| matches!(o.list_entry, Entry::Unresolved(_)));
+            let site = if list_unresolved {
+                None
+            } else {
+                self.override_site.map(|(line, cause)| {
+                    let cause = match (has_projects, cause) {
+                        (false, UnresolvedPlaywrightCause::SpreadOverride) => {
+                            UnresolvedPlaywrightCause::RootSpread
+                        }
+                        (false, UnresolvedPlaywrightCause::ComputedKey) => {
+                            UnresolvedPlaywrightCause::RootComputedKey
+                        }
+                        (_, cause) => cause,
+                    };
+                    (line, cause)
+                })
+            };
             projects.push(Options {
-                list_entry: Entry::Unresolved,
+                list_entry: Entry::Unresolved(site),
                 ..Default::default()
             });
         }
