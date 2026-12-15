@@ -1,5 +1,12 @@
 use super::compile_patterns;
+mod membership;
+mod recovery;
 mod scope;
+#[derive(Default)]
+pub(super) struct Metadata {
+    pub(super) speculative: BTreeSet<PathBuf>,
+    pub(super) error: Option<String>,
+}
 use crate::codebase::ts_source::SourceStore;
 use roxmltree::{Document, Node};
 use scope::uncertain_scope;
@@ -18,8 +25,10 @@ pub(super) fn apply(
     inventory: &[PathBuf],
     sources: Option<&SourceStore>,
     files: &mut BTreeSet<PathBuf>,
+    metadata: &mut Metadata,
 ) {
     let mut items = Items {
+        metadata,
         directory,
         inventory,
         sources,
@@ -29,10 +38,22 @@ pub(super) fn apply(
         props: Some(true),
         targets: Some(true),
     };
-    let Ok(project) = Document::parse(xml) else {
-        items.fallback();
-        return;
+    let recovered;
+    let project = match Document::parse(xml) {
+        Ok(project) => project,
+        Err(error) => {
+            items.metadata.error = Some(error.to_string());
+            items.fallback();
+            recovered = recovery::prefix(xml, error.pos());
+            let Ok(project) = Document::parse(&recovered) else {
+                return;
+            };
+            project
+        }
     };
+    // A malformed suffix may re-include any removed file. Recovered
+    // additions are possible members, never proof that an alias is active.
+    let incomplete = items.metadata.error.is_some();
     // Only implicit SDK imports wrap the project body.
     let root = project.root_element();
     let implicit = attribute(root, "Sdk").is_some()
@@ -41,16 +62,17 @@ pub(super) fn apply(
                 && attribute(node, "Sdk").is_some()
         });
     if implicit {
-        items.sdk_props(false);
+        items.sdk_props(incomplete);
     }
-    items.document(&project, directory, false);
+    items.document(&project, directory, incomplete);
     items.files.append(&mut items.defaults);
     if implicit {
-        items.inherited("Directory.Build.targets", items.targets, false);
+        items.inherited("Directory.Build.targets", items.targets, incomplete);
     }
 }
 
 struct Items<'a> {
+    metadata: &'a mut Metadata,
     directory: &'a Path,
     inventory: &'a [PathBuf],
     sources: Option<&'a SourceStore>,
@@ -87,8 +109,7 @@ impl Items<'_> {
         self.props = None;
         self.targets = None;
         // A later import may add an earlier removal back into Compile.
-        self.files
-            .extend(super::default_compile_files(self.inventory, self.directory));
+        self.possible(super::default_compile_files(self.inventory, self.directory));
     }
 
     fn import(&mut self, path: PathBuf, conditional: bool) {
@@ -158,40 +179,6 @@ impl Items<'_> {
                 })
             {
                 self.compile(item, uncertain);
-            }
-        }
-    }
-
-    fn compile(&mut self, item: Node<'_, '_>, uncertain: bool) {
-        let directory = self.directory;
-        let inventory = self.inventory;
-        let files = &mut self.files;
-        // XML decoding must precede MSBuild list splitting. For example,
-        // the semicolon in R&amp;D belongs to a single path component.
-        let paths = |name| {
-            attribute(item, name)
-                .into_iter()
-                .flat_map(|list| list.split(';'))
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .flat_map(|value| compile_patterns::expand(directory, value, inventory))
-        };
-        // Exclusions affect only this Include, never earlier additions.
-        let excluded: BTreeSet<_> = paths("Exclude").collect();
-        if attribute(item, "Include")
-            .is_some_and(|value| ["$(", "@(", "%("].iter().any(|token| value.contains(token)))
-        {
-            files.extend(
-                super::default_compile_files(inventory, directory)
-                    .into_iter()
-                    .filter(|file| !excluded.contains(file)),
-            );
-        }
-        files.extend(paths("Include").filter(|file| !excluded.contains(file)));
-        // Unknown build conditions cannot prove that a file was removed.
-        if !uncertain {
-            for path in paths("Remove") {
-                files.remove(&path);
             }
         }
     }
