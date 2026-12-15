@@ -1,0 +1,20 @@
+tests:
+  swift:
+    packages: [suite]
+  dotnet:
+    projects:
+      managed:
+        project: managed/Checks.csproj
+        test: true
+        include: ["managed/**/*.cs"]
+testPlan:
+  swift:
+    environments:
+      pre-push:
+        groups:
+          - type: direct
+  dotnet:
+    environments:
+      pre-push:
+        groups:
+          - type: direct

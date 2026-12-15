@@ -1,11 +1,13 @@
 mod conditions;
 mod resolve;
 
-use super::types::{AttributeFacts, Import, MethodAttribute};
+use super::types::{AttributeFacts, AttributeUsage, Import};
 use resolve::candidates;
+pub(super) use resolve::resolve_project_attributes;
 use tree_sitter::Node;
 
 pub(super) struct AttributeFlags {
+    pub filter_blocker: Option<&'static str>,
     pub has_assembly: bool,
     pub is_support: bool,
     pub imports: AttributeFacts,
@@ -21,17 +23,42 @@ pub(super) fn collect_attribute_flags(source: &str) -> AttributeFlags {
         .expect("tree-sitter-c-sharp produces a syntax tree");
     let is_support = !tree.root_node().has_error();
     let mut local_symbols = false;
+    let mut filter_blocker = (!is_support).then_some("Incomplete C# syntax tree");
     let mut has_assembly = false;
     let mut imports = AttributeFacts::default();
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
+        if node.kind() == "base_list"
+            || (node.kind() == "using_directive" && node.child_by_field_name("name").is_some())
+        {
+            crate::codebase::lang_frontends::native_bases::collect(
+                node,
+                source,
+                &mut imports.possible_bases,
+            );
+        }
         match node.kind() {
             "preproc_define" | "preproc_undef" => local_symbols = true,
+            "class_declaration" => {
+                let mut cursor = node.walk();
+                if node.named_children(&mut cursor).any(|child| {
+                    child.kind() == "base_list"
+                        || (child.kind() == "modifier" && &source[child.byte_range()] == "abstract")
+                }) {
+                    filter_blocker = Some("Inherited tests may run under another class");
+                }
+            }
             "using_directive" => {
-                if let Some(import) = using_import(node, source) {
+                if let Some(mut import) = using_import(node, source) {
                     if node.child(0).is_some_and(|token| token.kind() == "global") {
                         imports.globals.push(import);
                     } else if let Some(scope) = node.parent() {
+                        // An inactive alias can hide setup, while a possible test
+                        // spelling alone cannot justify a class filter.
+                        import.speculative = !import.conditions.is_empty();
+                        if import.speculative && import.alias.is_some() {
+                            filter_blocker.get_or_insert("Conditional C# alias binding");
+                        }
                         imports.local.push((scope.byte_range(), import));
                     }
                 }
@@ -43,23 +70,25 @@ pub(super) fn collect_attribute_flags(source: &str) -> AttributeFlags {
                     .any(|tok| tok.kind() == "assembly")
                 {
                     has_assembly = true;
+                    filter_blocker = Some("Assembly attributes can affect other classes");
                 }
             }
             "attribute" => {
                 if let Some(name) = node.child_by_field_name("name") {
-                    let normalized = attribute_name(name, source);
-                    let method = node
-                        .parent()
-                        .and_then(|list| list.parent())
-                        .is_some_and(|owner| owner.kind() == "method_declaration");
-                    if method {
-                        let last = name.child_by_field_name("name").unwrap_or(name);
-                        imports.methods.push(MethodAttribute {
-                            offset: node.start_byte(),
-                            name: normalized,
-                            verbatim: source[last.byte_range()].starts_with('@'),
-                        });
-                    }
+                    let owner = node.parent().and_then(|list| list.parent());
+                    let usages = match owner.map(|owner| owner.kind()) {
+                        Some("method_declaration") => &mut imports.methods,
+                        // A preprocessor branch can wrap just the attribute list.
+                        // Keep possible setup attributes even when the owner is unclear.
+                        _ => &mut imports.non_methods,
+                    };
+                    let last = name.child_by_field_name("name").unwrap_or(name);
+                    usages.push(AttributeUsage {
+                        owner: method_owner(node, source),
+                        offset: node.start_byte(),
+                        name: attribute_name(name, source),
+                        verbatim: source[last.byte_range()].starts_with('@'),
+                    });
                 }
             }
             _ => {}
@@ -77,10 +106,23 @@ pub(super) fn collect_attribute_flags(source: &str) -> AttributeFlags {
         }
     }
     AttributeFlags {
+        filter_blocker,
         has_assembly,
         is_support,
         imports,
     }
+}
+
+fn method_owner(attribute: Node<'_>, source: &str) -> Option<String> {
+    let method = attribute.parent()?.parent()?;
+    let class = method.parent()?.parent()?;
+    if class.kind() != "class_declaration" {
+        return None;
+    }
+    let name = identifier(&source[class.child_by_field_name("name")?.byte_range()]);
+    name.chars()
+        .all(|c| c.is_alphanumeric() || c == '_')
+        .then(|| name.to_owned())
 }
 
 fn identifier(name: &str) -> &str {
@@ -128,37 +170,28 @@ fn using_import(node: Node<'_>, source: &str) -> Option<Import> {
     })
 }
 
-pub(super) fn resolve_project_attributes(facts: &mut super::DotnetFactMap) {
-    // Linked sources can run in any compiling project. Keep pending names
-    // available for every membership and only ever clear the support flag.
-    for (project, paths) in &facts.files_by_project {
-        let owner = facts.projects.get(project);
-        let globals: Vec<_> = paths
-            .iter()
-            .filter_map(|path| facts.files.get(path))
-            .flat_map(|file| {
-                file.attributes
-                    .globals
-                    .iter()
-                    .filter_map(move |import| conditions::active(import, owner, &file.path))
-            })
-            .collect();
-        for path in paths {
-            if let Some(file) = facts.files.get_mut(path) {
-                resolve_pending(file, &globals);
-            }
-        }
-    }
-}
-
 pub(super) fn resolve_pending(file: &mut super::DotnetFileFacts, globals: &[Import]) {
     let facts = &file.attributes;
+    // Class attributes can use aliases declared later in the traversal or in another file.
+    if facts.non_methods.iter().any(|usage| {
+        candidates(usage, &facts.local, globals)
+            .iter()
+            .any(|target| resolve::is_setup_fixture(target))
+    }) {
+        file.filter_blocker = Some("NUnit setup can affect other classes");
+    }
     for usage in &facts.methods {
         let targets = candidates(usage, &facts.local, globals);
         if targets.iter().any(|target| resolve::is_test(target)) {
             file.has_test_methods = true;
             file.is_support = false;
-            break;
+        }
+        // A second class can use a custom test attribute. Once a file is
+        // runnable, include every attributed method owner in its filter.
+        if let Some(owner) = &usage.owner {
+            file.test_classes.insert(owner.clone());
+        } else {
+            file.filter_blocker = Some("Unresolved C# test method owner");
         }
     }
 }
