@@ -27,7 +27,12 @@ pub(super) use types::{
     drop_known_type, invalidate_possible_domain_cascade, matches_type_or_array,
 };
 
-pub(super) fn apply(state: &mut SchemaState, event: &Event, at: &SchemaProvenance) {
+pub(super) fn apply(
+    state: &mut SchemaState,
+    event: &Event,
+    at: &SchemaProvenance,
+    known_path: bool,
+) {
     match event {
         Event::CreateUnmodeledType { name } => {
             state.dropped_type_names.remove(&creation_key(state, name));
@@ -63,19 +68,24 @@ pub(super) fn apply(state: &mut SchemaState, event: &Event, at: &SchemaProvenanc
             name,
             if_exists,
             cascade,
-        } => types::drop(state, name, *if_exists, *cascade, at),
+        } => types::drop(state, name, *if_exists, *cascade, event, at),
         Event::CreateFunction(create) => {
             let (schema, name) = creation_key(state, &create.target.name);
+            let signature = create.target.argument_types.as_deref().unwrap_or(&[]);
             let key = SchemaFunctionKey {
                 schema,
                 name,
-                argument_types: canonical_arguments(
-                    state,
-                    create.target.argument_types.as_deref().unwrap_or(&[]),
-                ),
+                argument_types: canonical_arguments(state, signature),
             };
             let previous = state.functions.get(&key);
-            if previous.is_none() || create.replace {
+            // A fresh CREATE can restore a lost identity only when both its
+            // namespace and argument types select this exact overload.
+            if previous.is_none()
+                || create.replace
+                || (previous.is_some_and(|function| !function.has_proven_identity())
+                    && super::routine_gaps::replacement_keys(state, &create.target, known_path)
+                        .is_some_and(|keys| keys.as_slice() == std::slice::from_ref(&key)))
+            {
                 let comment = previous
                     .filter(|function| function.has_proven_identity())
                     .and_then(|function| function.comment.clone());

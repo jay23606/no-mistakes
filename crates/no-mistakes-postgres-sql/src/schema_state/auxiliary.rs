@@ -24,7 +24,8 @@ impl SchemaEnum {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaView {
-    /// Original identity creation, which can precede a replacement definition.
+    #[serde(skip)]
+    pub(crate) cascade_step: Option<usize>,
     #[serde(skip)]
     pub(crate) creation_step: Option<usize>,
     // A later SET SCHEMA can only follow the view present at definition.
@@ -84,7 +85,6 @@ pub struct SchemaView {
     pub(crate) function_dependencies: BTreeSet<SchemaFunctionKey>,
     pub dependencies_complete: bool,
 }
-
 impl SchemaView {
     pub(crate) fn has_proven_identity(&self) -> bool {
         self.has_proven_presence() && !self.identity_uncertain

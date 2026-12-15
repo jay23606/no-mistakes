@@ -112,28 +112,29 @@ pub(super) fn replacement_keys(
 
 fn type_binding_is_known(state: &SchemaState, ty: &str, known_path: bool) -> bool {
     // Types use the full search path, including schemas beyond the creation namespace.
-    let Some(first) = state
-        .search_path
-        .first()
-        .filter(|schema| known_path && schema.as_str() != "$user")
-    else {
+    let Some(first) = state.search_path.first() else {
         return false;
     };
+    if !known_path || first == "$user" {
+        return false;
+    }
+    let identity = object_type_identity(ty, state, &state.search_path);
+    if let Some(key) = &identity {
+        let row = state.possibly_removed_tables.contains(key);
+        let enumeration = state.enums.get(key).is_some_and(|e| e.possibly_dropped);
+        if row || enumeration || state.uncertain_domains.contains(key) {
+            return false;
+        }
+    }
     state.search_path.len() == 1
         || catalog_argument_precedes_temp(state, ty)
-        || object_type_identity(ty, state, &state.search_path)
-            .is_some_and(|(owner, _)| owner == *first)
+        || identity.is_some_and(|(owner, _)| owner == *first)
 }
 
 fn catalog_argument_precedes_temp(state: &SchemaState, ty: &str) -> bool {
-    let catalog = state
-        .search_path
-        .iter()
-        .position(|schema| schema == "pg_catalog");
-    let temporary = state
-        .search_path
-        .iter()
-        .position(|schema| schema == "pg_temp");
+    let position = |name: &str| state.search_path.iter().position(|schema| schema == name);
+    let catalog = position("pg_catalog");
+    let temporary = position("pg_temp");
     named::builtin_argument_display(ty).is_some()
         && temporary.is_some_and(|temp| catalog.is_none_or(|catalog| catalog < temp))
         && named::catalog_type_is_first(
@@ -159,6 +160,9 @@ pub(super) fn argument_matches(
     }
     if !named::type_uses_search_path(raw) {
         return false;
+    }
+    if limit_path && type_binding_is_known(state, raw, true) {
+        return named::canonical_arguments(state, &[raw.to_owned()])[0] == bound;
     }
     let parts = crate::decoded_parts(bound);
     if crate::decoded_parts(raw).last() != parts.last() {

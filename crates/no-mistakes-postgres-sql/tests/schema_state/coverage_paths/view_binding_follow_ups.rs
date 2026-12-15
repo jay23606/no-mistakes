@@ -223,3 +223,137 @@ fn conditional_creation_can_reuse_a_vacated_view_name() {
     let child = state.relation("public", "child").unwrap();
     assert!(!child.view.as_ref().unwrap().has_proven_definition());
 }
+
+#[test]
+fn proven_object_cascades_retire_rename_destinations() {
+    let state = replay_review_fixture("replay-object-roots.sql");
+    for name in ["type_moved", "function_moved", "server_moved"] {
+        let table = state
+            .relation("public", name)
+            .unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(table.kind, SchemaRelationKind::Table, "{name}");
+        assert!(table.coverage.columns.is_proven(), "{name}");
+    }
+}
+
+#[test]
+fn possible_rename_between_cascade_and_retry_prevents_vacancy_proof() {
+    let state = replay_review_fixture("replay-changed-retry.sql");
+    let child = state.relation("public", "child_view").unwrap();
+    assert!(!child.view.as_ref().unwrap().has_proven_presence());
+}
+
+#[test]
+fn role_schema_can_shadow_cascade_sources() {
+    let mut mistaken = Vec::new();
+    for (fixture, name) in [
+        ("replay-shadowed-retry.sql", "child_view"),
+        ("replay-shadowed-objects.sql", "type_moved"),
+        ("replay-shadowed-objects.sql", "function_moved"),
+    ] {
+        let state = replay_review_fixture(fixture);
+        if state.relation("public", name).is_some_and(|table| {
+            table.kind == SchemaRelationKind::Table && table.coverage.columns.is_proven()
+        }) {
+            mistaken.push(name);
+        }
+    }
+    assert!(mistaken.is_empty(), "{mistaken:?}");
+}
+
+#[test]
+fn ambiguous_type_drop_retires_only_dependent_key_proofs() {
+    let state = replay_review_fixture("replay-shadowed-type-key.sql");
+    for name in ["items", "details"] {
+        let coverage = &state.relation("public", name).unwrap().coverage;
+        assert!(!coverage.columns.is_proven(), "{name}");
+        assert!(!coverage.constraints.is_proven());
+        assert!(!coverage.indexes.is_proven());
+    }
+    assert!(state
+        .relation("public", "control")
+        .unwrap()
+        .coverage
+        .constraints
+        .is_proven());
+}
+
+#[test]
+fn definite_function_create_after_shadowed_drop_has_fresh_identity() {
+    let state = replay_review_fixture("replay-shadowed-function.sql");
+    let function = state.functions.values().next().unwrap();
+    assert!(function.has_proven_identity());
+    assert!(function.comment.is_none());
+}
+
+#[test]
+fn role_schema_creation_cannot_replace_the_fallback_definition() {
+    let state = replay_review_fixture("replay-shadowed-recreate.sql");
+    let (_, function) = state
+        .functions
+        .iter()
+        .find(|(key, _)| key.schema == "public")
+        .unwrap();
+    assert!(!function.has_proven_identity());
+}
+
+#[test]
+fn catalog_qualified_signature_restores_identity_after_shadowed_drop() {
+    let state = replay_review_fixture("replay-money.sql");
+    let function = state.functions.values().next().unwrap();
+    assert!(function.has_proven_identity());
+    assert!(function.comment.is_none());
+}
+
+#[test]
+fn routine_recreation_uses_the_current_type_search_path() {
+    for (fixture, proven) in [
+        ("replay-status-shadow.sql", false),
+        ("replay-status.sql", true),
+    ] {
+        let state = replay_review_fixture(fixture);
+        let function = state.functions.values().next().unwrap();
+        assert_eq!(function.has_proven_identity(), proven, "{fixture}");
+        let view = state
+            .relation("public", "responses")
+            .unwrap()
+            .view
+            .as_ref()
+            .unwrap();
+        assert_eq!(view.has_proven_definition(), proven, "{fixture}");
+    }
+}
+
+#[test]
+fn conditional_type_drop_can_leave_a_view_bound_to_the_fallback_overload() {
+    let before = replay_review_fixture("replay-status-before.sql");
+    assert!(!before
+        .functions
+        .values()
+        .next()
+        .unwrap()
+        .has_proven_identity());
+    let state = replay_review_fixture("replay-status-fallback.sql");
+    let relation = state.relation("public", "responses").unwrap();
+    assert!(!relation.view.as_ref().unwrap().has_proven_definition());
+}
+
+#[test]
+fn conditional_replacement_preserves_the_other_category_overload() {
+    let state = replay_review_fixture("replay-overloads.sql");
+    assert_eq!(state.functions.len(), 3);
+    for (key, function) in &state.functions {
+        assert_eq!(
+            function.has_proven_definition(),
+            key.argument_types[1] == "public.category",
+            "{key:?}"
+        );
+    }
+}
+
+#[test]
+fn potentially_dropped_row_type_can_expose_the_fallback_overload() {
+    let state = replay_review_fixture("replay-row-overload.sql");
+    let function = state.functions.values().next().unwrap();
+    assert!(!function.has_proven_definition());
+}

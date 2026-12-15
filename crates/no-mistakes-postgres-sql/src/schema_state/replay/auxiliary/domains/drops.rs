@@ -96,10 +96,22 @@ pub(in crate::schema_state::replay::auxiliary) fn invalidate_possible_relation_b
         .filter(|domain| visited.domains.insert((*domain).clone()))
         .cloned()
         .collect();
+    invalidate_candidates(state, &direct, at, visited);
+}
+
+mod shadowed;
+pub(in crate::schema_state::replay::auxiliary) use shadowed::shadowed_type;
+
+fn invalidate_candidates(
+    state: &mut SchemaState,
+    direct: &BTreeSet<DomainKey>,
+    at: &SchemaProvenance,
+    visited: &mut named::CascadeVisited,
+) {
     let Some(first) = direct.first() else {
         return;
     };
-    let possible = possible_cascade_targets(state, &direct);
+    let possible = possible_cascade_targets(state, direct);
     visited.domains.extend(possible.iter().cloned());
     named::invalidate_domain_type_routines_in(state, &possible, true, at, visited);
     type_references::invalidate_domain_view_removals_in(

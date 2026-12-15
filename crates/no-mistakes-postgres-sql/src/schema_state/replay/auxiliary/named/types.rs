@@ -14,6 +14,7 @@ pub(super) fn drop(
     name: &SqlQualifiedName,
     if_exists: bool,
     cascade: bool,
+    event: &crate::schema_state::SqlSchemaAuxiliaryEvent,
     at: &SchemaProvenance,
 ) {
     let key = qualified_type_identity(
@@ -42,6 +43,12 @@ pub(super) fn drop(
         }
         return;
     };
+    if name.schema.is_none()
+        && super::super::super::possible_tables::earlier_untracked_binding(state, &key.0, &key.1)
+    {
+        super::super::domains::shadowed_type(state, key, event, cascade, at);
+        return;
+    }
     drop_known_type(state, key, cascade, at);
 }
 
@@ -85,7 +92,7 @@ pub(in crate::schema_state::replay::auxiliary) fn drop_known_type(
     };
     let views = super::super::type_references::view_dependents(state, removed, matches_column);
     if !views.is_empty() {
-        super::super::views::cascade_relation_dependents(state, &views, at, false);
+        super::super::views::cascade_relation_dependents(state, &views, at, true);
     }
     super::super::type_columns::drop(state, matches_column, at);
     array_candidates::invalidate(
