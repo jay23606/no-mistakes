@@ -143,6 +143,60 @@ fn vitest_precision_fixtures_match_snapshot_and_strict_mode() {
     let mut reports = serde_json::Map::new();
     for (sub, changed, expect_fallback, expect_selected) in [
         (
+            "star-binding",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-diamond",
+            "backend/good.test.mts",
+            false,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-namespace",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-default",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-ambiguous",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-explicit",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-local",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-getter",
+            "backend/good.test.mts",
+            true,
+            vec!["backend/good.test.mts"],
+        ),
+        (
+            "star-method",
+            "backend/good.test.mts",
+            false,
+            vec!["backend/good.test.mts"],
+        ),
+        (
             "imported-getter-spread",
             "backend/good.mock.test.mts",
             true,
@@ -181,10 +235,12 @@ fn vitest_precision_fixtures_match_snapshot_and_strict_mode() {
         assert_eq!(selected, expect_selected, "{sub}");
         reports.insert(sub.to_owned(), report);
 
+        let strict = run_vitest_plan(sub, changed, &["--unresolved-config", "error"]);
         if expect_fallback {
-            let strict = run_vitest_plan(sub, changed, &["--unresolved-config", "error"]);
             assert!(!strict.status.success(), "{sub} should fail strict mode");
             assert!(strict.stdout.is_empty(), "{sub}");
+        } else {
+            assert!(strict.status.success(), "{sub}: {strict:?}");
         }
     }
     insta::assert_snapshot!(
