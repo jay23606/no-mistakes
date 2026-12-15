@@ -105,6 +105,15 @@ fn append_rule(
     tolerate_source_failure: bool,
 ) -> Result<()> {
     let (policy, explicit_policy) = policy;
+    let applied = if rule_id == super::postgres_generated_column_predicates::RULE_ID {
+        let schema = paths
+            .iter()
+            .map(|path| facts.postgres_schema_file(path))
+            .collect::<Result<Vec<_>>>()?;
+        no_mistakes_postgres_rules::generated_column_predicates::applied_moves(&schema)
+    } else {
+        Default::default()
+    };
     for path in paths {
         let file = if tolerate_source_failure {
             // These scans tolerate recorded source failures but still reject missing fact demand.
@@ -116,7 +125,7 @@ fn append_rule(
             facts.postgres_schema_file(path)?
         };
         let rel = relative_slash_path(root, path);
-        append_diagnostics(file, &rel, rule_id, policy, explicit_policy, output);
+        append_diagnostics(file, &rel, rule_id, policy, explicit_policy, output, applied.get(path.as_path()));
     }
     Ok(())
 }

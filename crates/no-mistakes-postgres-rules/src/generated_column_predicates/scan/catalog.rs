@@ -5,12 +5,10 @@ use no_mistakes_rule_kernel::finding::RuleFinding;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod live;
+pub use live::applied_moves;
 pub(super) use live::LiveEntry;
 mod tracked;
-pub(super) use live::{
-    has_temporary_tables, has_tracked_temporary_tables, live_columns_and_temp_prefixes,
-    TemporaryCursor,
-};
+pub(super) use live::{has_tracked_temporary_tables, replay_schema, TemporaryCursor};
 pub(super) use tracked::tracked_columns;
 
 #[derive(Clone)]
@@ -132,3 +130,16 @@ mod ownership_tests;
 
 #[cfg(test)]
 mod namespace_tests;
+
+pub(super) fn unhandled_failures<'a>(
+    file: &'a no_mistakes_postgres_engine::SqlStatementFileFacts,
+    moves: Option<&'a BTreeSet<(usize, usize)>>,
+) -> impl Iterator<Item = (super::SqlFactSite, usize)> + 'a {
+    file.parse_failure_sites().filter(move |(site, _)| {
+        let super::SqlFactSite::ParseFailure(index) = site else {
+            return true;
+        };
+        let failure = &file.parse_failures[*index];
+        !moves.is_some_and(|sites| sites.contains(&(failure.line, failure.column)))
+    })
+}

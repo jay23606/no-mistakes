@@ -28,6 +28,7 @@ pub(super) fn permanent_target<'a>(
     was_dropped: impl Fn(&str) -> bool,
 ) -> Option<Cow<'a, str>> {
     match event {
+        SqlTableSchemaEvent::SetSchema { .. } => None,
         SqlTableSchemaEvent::Create {
             relation_key,
             temporary: true,
@@ -80,6 +81,28 @@ pub(super) fn permanent_target<'a>(
                 temporary.remove(bare);
             }
             None
+        }
+    }
+}
+
+impl super::MigrationChanges<'_> {
+    pub(super) fn record_guarded_create(
+        &mut self,
+        event: &SqlTableSchemaEvent,
+        namespace: Option<&str>,
+    ) {
+        if let SqlTableSchemaEvent::Create {
+            relation_key,
+            creation_namespace,
+            temporary: false,
+            if_not_exists: true,
+            ..
+        } = event
+        {
+            if !relation_key.starts_with("pg_temp.") {
+                self.guarded_creates
+                    .insert(creation_key(relation_key, creation_namespace, namespace).into_owned());
+            }
         }
     }
 }

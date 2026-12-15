@@ -36,6 +36,7 @@ pub(crate) fn before_migrations<'a>(
                 name: column.name.as_str(),
                 generated: column.generated.is_some(),
                 generated_after_guard: None,
+                alternate_sources: Vec::new(),
                 generated_sources: Cow::Owned(
                     column
                         .generated_expression
@@ -77,6 +78,7 @@ pub(crate) fn before_migrations<'a>(
             temporary: false,
             identity: Default::default(),
             guarded_drop: false,
+            placements: Default::default(),
             possibly_dropped: false,
             creation_uncertain: false,
         });
@@ -98,6 +100,7 @@ pub(crate) fn before_migrations<'a>(
     tables.retain(|key, table| {
         changes.restore_baseline(key, table, !ambiguous.contains(relation_suffix_key(key)))
     });
+    changes.rewind_moves(&mut tables);
     let baseline_tables: BTreeSet<String> = tables
         .keys()
         .filter(|k| !k.starts_with("pg_temp.") && !changes.has_guarded_create(k))

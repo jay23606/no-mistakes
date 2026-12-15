@@ -38,6 +38,37 @@ pub(super) fn create<'a>(
         }
         return;
     }
+    if if_not_exists && !temporary {
+        if let Some(old) = tables.get_mut(&target).filter(|old| old.possibly_dropped) {
+            // The surviving and recreated definitions agree on these writes.
+            let same_order = complete
+                && old.has_known_order()
+                && old
+                    .columns
+                    .iter()
+                    .map(|c| c.name)
+                    .eq(columns.iter().map(|c| c.name.as_str()));
+            let same_shape = same_order
+                && old
+                    .columns
+                    .iter()
+                    .zip(columns)
+                    .all(|(old, new)| old.generated == new.is_generated);
+            if same_shape {
+                old.reconcile_sources(columns);
+            } else {
+                old.columns.retain(|prior| {
+                    prior.generated
+                        && columns
+                            .iter()
+                            .any(|new| new.is_generated && prior.name == new.name)
+                });
+                old.creation_uncertain = true;
+            }
+            old.possibly_dropped = false;
+            return;
+        }
+    }
     let creation_uncertain = !matches!(plan.guard, replay::Guard::Apply)
         || (if_not_exists && !temporary && tables.view_has_ambiguous_match(&target, bare));
     if !if_not_exists && !temporary {
@@ -63,6 +94,7 @@ pub(super) fn create<'a>(
                 plan.identity
             },
             guarded_drop: false,
+            placements: Default::default(),
             possibly_dropped: false,
             creation_uncertain,
         },
@@ -78,6 +110,9 @@ pub(super) fn add<'a>(
     table_if_exists: bool,
 ) {
     let Some(key) = replay::alter_key(&mut tables.relations, key, table_if_exists) else {
+        if let Some(entry) = tables.get_mut(relation_suffix_key(key)) {
+            entry.add_to_placements(key, &column, if_not_exists);
+        }
         return;
     };
     let entry = tables.entry(key.clone()).or_insert_with(|| LiveTable {
@@ -90,9 +125,12 @@ pub(super) fn add<'a>(
         temporary: key.starts_with("pg_temp."),
         identity: Identity::inferred(&key),
         guarded_drop: false,
+        placements: Default::default(),
         possibly_dropped: false,
         creation_uncertain: false,
     });
+    entry.select_placement(&key);
+    entry.add_to_placements(&key, &column, if_not_exists);
     if entry.creation_uncertain && if_not_exists {
         return;
     }
@@ -127,52 +165,5 @@ pub(super) fn add<'a>(
         }
         entry.columns.push(column);
     }
-}
-
-pub(super) fn drop_columns(
-    tables: &mut LiveTables<'_>,
-    key: &str,
-    columns: &[String],
-    cascade: bool,
-    guarded: bool,
-) {
-    let Some(key) = replay::alter_key(&mut tables.relations, key, guarded) else {
-        return;
-    };
-    if let Some(entry) = tables.get_mut(&key) {
-        let removed = replay::removed_columns(
-            columns,
-            cascade,
-            entry
-                .columns
-                .iter()
-                .map(|col| (col.name, col.generated_sources.as_ref())),
-        );
-        if cascade
-            && (!entry.complete
-                || entry
-                    .columns
-                    .iter()
-                    .any(|column| removed.contains(column.name)))
-        {
-            entry.complete = false;
-            entry.ordered = false;
-        }
-        entry
-            .columns
-            .retain(|column| !removed.contains(column.name));
-        for name in &removed {
-            entry.unreplayed_drops.remove(name.as_str());
-            if let Some(order) = entry.catalog_order.as_mut() {
-                std::sync::Arc::make_mut(order).remove(name.as_str());
-            }
-        }
-        for name in removed {
-            tables.retire_unresolved_add(&key, Some(&name));
-        }
-    } else {
-        for name in columns {
-            tables.retire_unresolved_add(&key, Some(name));
-        }
-    }
+    entry.reconcile_move();
 }

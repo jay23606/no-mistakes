@@ -1,14 +1,14 @@
 use super::LiveTable;
 use no_mistakes_postgres_engine::SqlTableSchemaEvent;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct TableChanges<'a> {
     events: Vec<(usize, &'a SqlTableSchemaEvent)>,
     pub(super) recreated: bool,
+    pub(super) moved_here: bool,
     added: BTreeMap<&'a str, Addition>,
     pub(super) table_dropped: bool,
-    dropped_preexisting: BTreeSet<&'a str>,
     // Whether the first drop could remove a column that predates the migrations.
     first_drop: BTreeMap<&'a str, bool>,
 }
@@ -23,30 +23,48 @@ enum Addition {
 impl<'a> TableChanges<'a> {
     pub(super) fn push(&mut self, ordinal: usize, event: &'a SqlTableSchemaEvent) {
         self.events.push((ordinal, event));
-        self.record(event);
+        self.record(event, false);
     }
 
-    pub(super) fn with_alias(&self, alias: &Self) -> Self {
-        let mut events: Vec<_> = self.events.iter().chain(&alias.events).copied().collect();
-        events.sort_unstable_by_key(|(ordinal, _)| *ordinal);
+    pub(super) fn with_alias(&self, alias: &Self, unique: bool) -> Self {
+        let exact = self.events.iter().map(|&(n, event)| (n, event, true));
+        let bare = alias.events.iter().map(|&(n, event)| (n, event, false));
+        let mut events: Vec<_> = exact.chain(bare).collect();
+        events.sort_unstable_by_key(|(ordinal, _, _)| *ordinal);
         let mut changes = Self::default();
-        for (_, event) in events {
-            changes.record(event);
+        for (ordinal, event, qualified) in events {
+            // A qualified drop ends the old lifetime even if a later bare
+            // addition could refer to several schemas.
+            if qualified || unique {
+                changes.push(ordinal, event);
+            } else if let SqlTableSchemaEvent::AddColumn {
+                column,
+                table_if_exists: true,
+                ..
+            } = event
+            {
+                if changes.first_drop.contains_key(column.name.as_str()) {
+                    // The final definition can belong to the new lifetime.
+                    // A possible replacement cannot prove the old definition.
+                    changes.record(event, true);
+                }
+            }
         }
         changes
     }
 
-    fn record(&mut self, event: &'a SqlTableSchemaEvent) {
+    fn record(&mut self, event: &'a SqlTableSchemaEvent, ambiguous_add: bool) {
         if self.table_dropped && !matches!(event, SqlTableSchemaEvent::Create { .. }) {
             return;
         }
         match event {
+            SqlTableSchemaEvent::SetSchema { .. } => {}
             SqlTableSchemaEvent::AddColumn {
                 column,
                 if_not_exists,
                 ..
             } => {
-                if *if_not_exists {
+                if *if_not_exists || ambiguous_add {
                     let addition = if column.is_generated {
                         Addition::GuardedGenerated
                     } else {
@@ -61,7 +79,6 @@ impl<'a> TableChanges<'a> {
                 for name in columns.iter().map(String::as_str) {
                     let may_predate = self.added.remove(name) != Some(Addition::Required);
                     self.first_drop.entry(name).or_insert(may_predate);
-                    self.dropped_preexisting.extend(may_predate.then_some(name));
                 }
             }
             SqlTableSchemaEvent::Create { .. } => {
@@ -82,8 +99,10 @@ impl<'a> TableChanges<'a> {
                 map.remove(name);
             }
         }
-        for &name in &self.dropped_preexisting {
-            table.unreplayed_drops.entry(name).or_default();
+        for (&name, &may_predate) in &self.first_drop {
+            if may_predate {
+                table.unreplayed_drops.entry(name).or_default();
+            }
         }
         table.columns.retain_mut(|column| {
             let Some(addition) = self.added.get(column.name) else {

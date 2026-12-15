@@ -1,3 +1,4 @@
+mod transient;
 use super::super::tracked::{tracked_extras_for_temp, tracked_for_table};
 use super::super::{ColumnIndex, LiveTable, Tracked};
 use super::permanent::{replay_file_events, ReplayEvent, ReplayEventKind};
@@ -5,6 +6,7 @@ use super::{apply_event, create, LiveEntry};
 use crate::generated_column_predicates::CompiledOptions;
 use no_mistakes_postgres_engine::{generated_replay, SqlSchemaFileFacts};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(in super::super::super) fn has_temporary_tables(file: &SqlSchemaFileFacts) -> bool {
     file.table_events
@@ -17,6 +19,9 @@ pub(in super::super::super) fn has_tracked_temporary_tables(
     file: &SqlSchemaFileFacts,
     opts: &CompiledOptions,
 ) -> bool {
+    if super::permanent::has_moves(file) && transient::tracks_permanent(permanent, file, opts) {
+        return true;
+    }
     if !has_temporary_tables(file) {
         return false;
     }
@@ -43,6 +48,9 @@ pub(in super::super::super) struct TemporaryCursor<'a> {
     tracked_by_table: BTreeMap<String, Vec<Tracked>>,
     tracked: Vec<Tracked>,
     tracked_dirty: bool,
+    moves: bool,
+    transient: Vec<&'a super::SqlTableSchemaEvent>,
+    permanent: Option<Arc<(Vec<Tracked>, ColumnIndex)>>,
 }
 
 impl<'a> TemporaryCursor<'a> {
@@ -60,11 +68,16 @@ impl<'a> TemporaryCursor<'a> {
             file,
             opts,
             events: replay_file_events(file),
+            moves: super::permanent::has_moves(file),
+            permanent: None,
+            transient: Vec::new(),
             next_event: 0,
             tables,
             temp_keys: BTreeSet::new(),
             columns: ColumnIndex {
-                live_permanent: Some(live_permanent),
+                // For moves, the permanent index is rebuilt at the query position,
+                // including any transient DDL that will later roll back.
+                live_permanent: (!super::permanent::has_moves(file)).then_some(live_permanent),
                 ..ColumnIndex::default()
             },
             tracked_by_table: BTreeMap::new(),
@@ -74,12 +87,16 @@ impl<'a> TemporaryCursor<'a> {
     }
 
     pub(in super::super::super) fn advance_before(&mut self, pos: (usize, usize)) {
+        if self.moves && !self.file.rolled_back_table_events.is_empty() {
+            self.advance_transient(pos);
+        }
         while let Some(event) = self.events.get(self.next_event).copied() {
             if event.pos >= pos {
                 break;
             }
             self.next_event += 1;
             self.step(event);
+            self.permanent = None;
         }
     }
 
@@ -102,6 +119,11 @@ impl<'a> TemporaryCursor<'a> {
         match event.kind {
             ReplayEventKind::Table(table_event) => {
                 if let Some(key) = apply_event(&mut self.tables, table_event, self.file) {
+                    if matches!(table_event, super::SqlTableSchemaEvent::SetSchema { .. }) {
+                        if let Some(permanent) = &mut self.columns.live_permanent {
+                            permanent.retain(|name| self.tables.contains_key(name));
+                        }
+                    }
                     changed.push(key);
                 }
             }

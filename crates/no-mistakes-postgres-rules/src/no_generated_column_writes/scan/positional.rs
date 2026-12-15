@@ -29,6 +29,7 @@ pub(super) enum UnprovenWrite {
     Positional,
     UnknownWidth,
     CreationNamespace,
+    SchemaMove,
     SearchPath,
     GuardedColumn,
 }
@@ -82,6 +83,9 @@ trigger-maintained column can be ruled out, or set unanalyzableSql: ignore"
 source width is unknown; name the columns explicitly so a generated or \
 trigger-maintained column can be ruled out, or set unanalyzableSql: ignore"
         ),
+        UnprovenWrite::SchemaMove => format!(
+            "{file}:{line}: a later SET SCHEMA leaves the definition of `{table}` uncertain at this write; specify the source schema and table definition or set unanalyzableSql: ignore"
+        ),
         UnprovenWrite::CreationNamespace => format!(
             "{file}:{line}: write to `{table}` cannot be checked because the catalog does not establish whether CREATE TABLE IF NOT EXISTS ran; specify the table schema in the catalog and migration, or set unanalyzableSql: ignore"
         ),
@@ -89,7 +93,7 @@ trigger-maintained column can be ruled out, or set unanalyzableSql: ignore"
             "{file}:{line}: write to `{table}` may assign a generated or trigger-maintained column because search_path leaves the table schema unresolved; qualify the table name or set unanalyzableSql: ignore"
         ),
         UnprovenWrite::GuardedColumn => format!(
-            "{file}:{line}: write to `{table}` cannot be checked because a later ADD COLUMN IF NOT EXISTS leaves whether the column is already generated uncertain; remove the guard or set unanalyzableSql: ignore"
+            "{file}:{line}: write to `{table}` cannot be checked because a later guarded ADD COLUMN leaves the earlier generated status uncertain; supply the earlier column definition or set unanalyzableSql: ignore"
         ),
     };
     RuleFinding {
@@ -120,6 +124,7 @@ fn advisory(
         subcheck: match reason {
             UnprovenWrite::Positional | UnprovenWrite::UnknownWidth => "positional-column-order",
             UnprovenWrite::CreationNamespace
+            | UnprovenWrite::SchemaMove
             | UnprovenWrite::SearchPath
             | UnprovenWrite::GuardedColumn => "generated-write",
         }
@@ -142,6 +147,9 @@ fn advisory(
             UnprovenWrite::UnknownWidth => format!(
                 "an explicit column list is required for `{table}` because its source width is unknown"
             ),
+            UnprovenWrite::SchemaMove => format!(
+                "a later SET SCHEMA leaves the earlier definition of `{table}` uncertain"
+            ),
             UnprovenWrite::CreationNamespace => format!(
                 "the catalog does not establish whether CREATE TABLE IF NOT EXISTS ran for `{table}`"
             ),
@@ -149,7 +157,7 @@ fn advisory(
                 format!("search_path leaves the schema of write target `{table}` unresolved")
             }
             UnprovenWrite::GuardedColumn => format!(
-                "a later ADD COLUMN IF NOT EXISTS leaves generated status uncertain for `{table}`"
+                "a later guarded ADD COLUMN leaves generated status uncertain for `{table}`"
             ),
         }],
     }

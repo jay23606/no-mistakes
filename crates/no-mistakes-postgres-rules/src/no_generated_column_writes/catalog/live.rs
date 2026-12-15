@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+mod drops;
 mod events;
 mod ops;
+mod placements;
 mod tables;
 pub(super) mod views;
 use events::apply_file;
-pub(crate) use tables::{LiveTables, UnresolvedAdd};
+pub(crate) use tables::{Boundary, LiveTables, PendingMove, UnresolvedAdd};
 pub(in super::super) use views::{count_preceding as preceding_view_events, has_view_events};
 
 pub(super) struct Creation<'a> {
@@ -24,11 +26,12 @@ pub(super) struct Creation<'a> {
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct LiveColumn<'a> {
     pub(super) name: &'a str,
     pub(super) generated: bool,
     pub(super) generated_after_guard: Option<bool>,
+    pub(super) alternate_sources: Vec<&'a [String]>,
     pub(super) generated_sources: Cow<'a, [String]>,
 }
 
@@ -38,6 +41,7 @@ impl<'a> From<&'a SqlColumnMetadata> for LiveColumn<'a> {
             name: &column.name,
             generated: column.is_generated,
             generated_after_guard: None,
+            alternate_sources: Vec::new(),
             generated_sources: Cow::Borrowed(&column.generated_source_columns),
         }
     }
@@ -48,6 +52,7 @@ pub(crate) struct LiveTable<'a> {
     pub(super) name: &'a str,
     pub(super) columns: Vec<LiveColumn<'a>>,
     pub(in super::super) guarded_drop: bool,
+    pub(super) placements: BTreeMap<placements::Placement, Vec<LiveColumn<'a>>>,
     pub(super) complete: bool,
     pub(super) ordered: bool,
     pub(super) catalog_order: Option<Arc<BTreeMap<&'a str, usize>>>,
@@ -58,6 +63,35 @@ pub(crate) struct LiveTable<'a> {
     pub(in super::super) identity: Identity,
     pub(in super::super) possibly_dropped: bool,
     pub(in super::super) creation_uncertain: bool,
+}
+
+impl<'a> LiveTable<'a> {
+    // Guarded recreation can change dependencies without changing writability.
+    // Save the alternatives until a cascade actually separates the definitions.
+    pub(super) fn reconcile_sources(&mut self, columns: &'a [SqlColumnMetadata]) {
+        for (prior, new) in self.columns.iter_mut().zip(columns) {
+            let sources = new.generated_source_columns.as_slice();
+            if prior.generated_sources.as_ref() != sources
+                && !prior.alternate_sources.contains(&sources)
+            {
+                prior.alternate_sources.push(sources);
+            }
+        }
+    }
+
+    pub(super) fn divergent_cascade(
+        &self,
+        removed: &std::collections::BTreeSet<String>,
+        explicit: &[String],
+    ) -> bool {
+        self.columns.iter().any(|column| {
+            !explicit.iter().any(|name| name == column.name)
+                && column.alternate_sources.iter().any(|sources| {
+                    removed.contains(column.name)
+                        != sources.iter().any(|name| removed.contains(name))
+                })
+        })
+    }
 }
 
 impl Relation for LiveTable<'_> {
@@ -78,6 +112,7 @@ impl Relation for LiveTable<'_> {
 impl LiveTable<'_> {
     pub(crate) fn is_complete(&self) -> bool {
         !self.creation_uncertain
+            && !self.guarded_drop
             && self.complete
             && self.guards_applied()
             && self.unreplayed_drops.is_empty()
@@ -85,6 +120,7 @@ impl LiveTable<'_> {
 
     pub(super) fn has_known_order(&self) -> bool {
         !self.creation_uncertain
+            && (!self.guarded_drop || self.placements.is_empty() || self.moved_layouts())
             && self.ordered
             && self.guards_applied()
             && self.unreplayed_drops.is_empty()

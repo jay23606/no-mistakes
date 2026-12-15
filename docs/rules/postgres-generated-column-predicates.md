@@ -2,6 +2,13 @@
 
 ## Why and when
 
+A static `ALTER TABLE ... SET SCHEMA` moves the table with its generated
+columns intact. After the move, an unqualified reference can reach a different
+table with the same name earlier in the search path. Moving a table to its
+current schema leaves it unchanged. If replay cannot resolve the source or
+a different table occupies the destination, the statement remains subject to
+the configured unanalyzable SQL policy.
+
 A virtual generated timestamp has no btree of its own, and a stored copy needs
 a second index. Filtering or sorting on `created_at` when it is
 `uuid_extract_timestamp(id)` cannot use the primary-key index. Comparing or

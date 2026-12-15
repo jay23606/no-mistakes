@@ -1,4 +1,4 @@
-use super::ops::{add, create, drop_columns};
+use super::ops::{add, create};
 use super::replay;
 use super::tables::table_events_for_limit;
 use super::{views, Creation, LiveColumn, LiveTables};
@@ -38,6 +38,7 @@ pub(super) fn apply_file<'a>(
                     name: &column.column_name,
                     generated: column.is_generated,
                     generated_after_guard: None,
+                    alternate_sources: Vec::new(),
                     generated_sources: Cow::default(),
                 },
                 false,
@@ -51,7 +52,7 @@ pub(super) fn apply_file<'a>(
         .schema_events
         .iter()
         .filter(|event| {
-            views::is_view_event(event)
+            views::history_event(event)
                 && limit.is_none_or(|(line, column)| event.precedes_write(line, column))
         })
         .collect();
@@ -80,6 +81,7 @@ pub(super) fn apply_file<'a>(
         } else {
             let event = view_events[v_idx];
             v_idx += 1;
+            tables.advance_moves(super::Boundary::Rename(event));
             views::apply_event(tables, file, event, &mut temp_active);
         }
     }
@@ -117,6 +119,31 @@ fn apply_event<'a>(
                 namespace: &replay::creation_namespace(file, event, creation_namespace),
             },
         ),
+        SqlTableSchemaEvent::SetSchema {
+            relation_key,
+            schema,
+            if_exists,
+            ..
+        } => {
+            tables.advance_moves(super::Boundary::Move(event));
+            if let Some((destination, moved)) = replay::move_table(
+                &mut tables.relations,
+                scope,
+                tables.namespace.as_deref(),
+                relation_key,
+                schema,
+                *if_exists,
+            ) {
+                if moved {
+                    tables
+                        .get_mut(&destination)
+                        .expect("moved relation")
+                        .moved_from(relation_key);
+                }
+            } else {
+                tables.unresolved_move(relation_key, schema, scope);
+            }
+        }
         SqlTableSchemaEvent::AddColumn {
             relation_key,
             unqualified_table,
@@ -130,6 +157,7 @@ fn apply_event<'a>(
                 relation_key,
                 Some((&column.name, column.is_generated)),
                 *if_not_exists,
+                *table_if_exists,
             ) {
                 add(
                     tables,
@@ -152,19 +180,7 @@ fn apply_event<'a>(
             cascade,
             ..
         } => {
-            if let Some(key) = tables.column_target(scope, relation_key, None, false) {
-                tables.note_guarded_drop(&key, *if_exists, false);
-                drop_columns(tables, &key, columns, *cascade, *if_exists);
-                if relation_suffix_key(relation_key) != relation_key {
-                    for col in columns {
-                        tables.retire_unresolved_add(relation_key, Some(col));
-                    }
-                }
-            } else {
-                for col in columns {
-                    tables.retire_unresolved_add(relation_key, Some(col));
-                }
-            }
+            super::drops::apply_columns(tables, scope, relation_key, columns, *cascade, *if_exists);
         }
         SqlTableSchemaEvent::Drop {
             if_exists,
@@ -172,20 +188,7 @@ fn apply_event<'a>(
             on_commit_only,
             ..
         } => {
-            if let Some(key) = replay::mutation_key(
-                &tables.relations,
-                scope,
-                tables.namespace.as_deref(),
-                relation_key,
-            )
-            .and_then(|key| {
-                tables.note_guarded_drop(&key, *if_exists, true);
-                replay::drop_table(&mut tables.relations, &key, *on_commit_only, *if_exists)
-            }) {
-                tables.retire_unresolved_add(&key, None);
-            } else if !*on_commit_only {
-                tables.unresolved_drop(relation_key, scope);
-            }
+            super::drops::drop_table(tables, scope, relation_key, *on_commit_only, *if_exists);
         }
     }
 }

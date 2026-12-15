@@ -1,4 +1,6 @@
+mod moves;
 use super::LiveTable;
+pub(crate) use moves::{Boundary, PendingMove};
 use no_mistakes_postgres_engine::{SqlSchemaFileFacts, SqlTableSchemaEvent};
 use no_mistakes_postgres_sql::idents::relation_suffix_key;
 use no_mistakes_postgres_sql::types::SqlCreationNamespace;
@@ -34,13 +36,13 @@ pub(crate) struct UnresolvedAdd {
     pub(crate) generated: bool,
     pub(crate) replayed_bare: bool,
 }
-
 #[derive(Clone, Default)]
 pub(crate) struct LiveTables<'a> {
     pub(in super::super::super) namespace: Option<String>,
     pub(in super::super) relations: BTreeMap<String, LiveTable<'a>>,
     pub(in super::super::super) occupied_views: BTreeSet<String>,
     pub(in super::super) ordered_view_schemas: BTreeMap<String, Vec<String>>,
+    pub(crate) pending_sources: Vec<PendingMove<'a>>,
     pub(crate) unresolved_adds: Vec<UnresolvedAdd>,
 }
 
@@ -77,9 +79,25 @@ impl LiveTables<'_> {
         key: &'a str,
         add: Option<(&str, bool)>,
         guarded: bool,
+        table_guarded: bool,
     ) -> Option<std::borrow::Cow<'a, str>> {
         let target =
             super::replay::mutation_key(&self.relations, scope, self.namespace.as_deref(), key);
+        // Only a surviving peer could be the ambient role schema.
+        let target = target.filter(|name| {
+            !table_guarded
+                || name != key
+                || relation_suffix_key(key) != key
+                || self.contains_key(key)
+                || !self
+                    .relations
+                    .keys()
+                    .any(|peer| relation_suffix_key(peer) == key)
+                || self.contains_key(&format!(
+                    "{}.{key}",
+                    self.namespace.as_deref().unwrap_or("public")
+                ))
+        });
         if target.is_some() || relation_suffix_key(key) != key {
             return target;
         }
@@ -89,7 +107,7 @@ impl LiveTables<'_> {
         let replayed_bare = !guarded
             && matches!(scope, None | Some(SqlCreationNamespace::Ambient))
             && self.contains_key(key);
-        self.record_unresolved_mutation(scope, key, add, replayed_bare);
+        self.record_unresolved_mutation(scope, key, add, replayed_bare, (guarded, table_guarded));
         replayed_bare.then_some(std::borrow::Cow::Borrowed(key))
     }
 
@@ -99,11 +117,13 @@ impl LiveTables<'_> {
         bare: &str,
         add: Option<(&str, bool)>,
         replayed_bare: bool,
+        (guarded, table_guarded): (bool, bool),
     ) {
         let schemas = match scope {
             Some(SqlCreationNamespace::Ordered(schemas)) => Some(schemas.clone()),
             _ => None,
         };
+        let mut retired_schemas = BTreeSet::new();
         for (key, table) in &mut self.relations {
             if key.starts_with("pg_temp.") || relation_suffix_key(key) != bare {
                 continue;
@@ -114,7 +134,21 @@ impl LiveTables<'_> {
                     .any(|schema| key == &format!("{schema}.{bare}"))
             });
             if matches_schema {
-                table.ordered = false;
+                if guarded
+                    && key != bare
+                    && table.is_complete()
+                    && add.is_some_and(|(name, _)| {
+                        table
+                            .columns
+                            .iter()
+                            .any(|col| col.name == name && col.generated_after_guard.is_none())
+                    })
+                {
+                    retired_schemas.insert(key[..key.len() - bare.len() - 1].to_owned());
+                    continue;
+                }
+                // ADD can only append. DROP may shift the existing prefix.
+                table.ordered &= table_guarded && add.is_some();
                 table.complete = false;
             }
         }
@@ -122,50 +156,13 @@ impl LiveTables<'_> {
             self.unresolved_adds.push(UnresolvedAdd {
                 bare: bare.to_owned(),
                 schemas,
-                retired_schemas: BTreeSet::new(),
+                retired_schemas,
                 column: column.to_owned(),
                 generated,
                 replayed_bare,
             });
         }
     }
-    pub(super) fn note_guarded_drop(&mut self, key: &str, guarded: bool, whole_table: bool) {
-        if !guarded || self.relations.contains_key(key) {
-            return;
-        }
-        let bare = relation_suffix_key(key);
-        if let Some(table) = self.relations.get_mut(bare) {
-            if table
-                .identity
-                .ordered_path()
-                .is_some_and(|path| path.iter().any(|schema| key == format!("{schema}.{bare}")))
-            {
-                table.possibly_dropped |= whole_table;
-                table.ordered &= whole_table;
-                table.complete = false;
-                table.guarded_drop = true;
-            }
-        }
-    }
-
-    pub(super) fn unresolved_drop(&mut self, key: &str, scope: Option<&SqlCreationNamespace>) {
-        if relation_suffix_key(key) != key {
-            self.retire_unresolved_add(key, None);
-            return;
-        }
-        if matches!(scope, Some(SqlCreationNamespace::Ordered(_))) {
-            // An ordered lookup already checked every candidate.
-            return;
-        }
-        for (name, table) in &mut self.relations {
-            if !name.starts_with("pg_temp.") && relation_suffix_key(name) == key {
-                // A qualified write can only succeed on a surviving table.
-                // Keep its definition until a guarded CREATE can replace it.
-                table.possibly_dropped = true;
-            }
-        }
-    }
-
     pub(super) fn retire_unresolved_add(&mut self, resolved_key: &str, column: Option<&str>) {
         let bare = relation_suffix_key(resolved_key);
         if bare == resolved_key || resolved_key.starts_with("pg_temp.") {

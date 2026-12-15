@@ -1,17 +1,26 @@
-use super::super::live::{ordered_schema, LiveTable, LiveTables};
+use super::super::live::{ordered_schema, LiveTable, LiveTables, PendingMove};
 use no_mistakes_postgres_engine::{SqlSchemaFileFacts, SqlTableSchemaEvent};
 use no_mistakes_postgres_sql::idents::relation_suffix_key;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod moves;
+mod ordered;
 mod table;
 mod targets;
+mod transfers;
 use table::TableChanges;
 use targets::{creation_key, permanent_target};
 
 #[derive(Default)]
 pub(super) struct MigrationChanges<'a> {
     exact: BTreeMap<String, TableChanges<'a>>,
+    pending_sources: Vec<PendingMove<'a>>,
+    refills: BTreeMap<String, &'a SqlTableSchemaEvent>,
+    moves: Vec<moves::Transfer<'a>>,
+    cleared: BTreeMap<String, usize>,
+    vacated: BTreeSet<String>,
     guarded_creates: BTreeSet<String>,
+    possible_drops: BTreeSet<String>,
 }
 
 impl<'a> MigrationChanges<'a> {
@@ -22,41 +31,120 @@ impl<'a> MigrationChanges<'a> {
     ) -> Self {
         let mut changes = Self::default();
         let mut temporary = BTreeSet::new();
-        let events = ordered_schema(schema)
+        let files = ordered_schema(schema);
+        let transfers = transfers::Transfers::collect(&files);
+        let events = files
             .into_iter()
             .flat_map(|file| file.table_events.iter().map(move |event| (file, event)));
+        let (mut visible, possible) =
+            moves::initial_names(events.clone().rev(), catalog, namespace);
         for (ordinal, (file, event)) in events.enumerate() {
-            if let SqlTableSchemaEvent::Create {
-                relation_key,
-                creation_namespace,
-                temporary: false,
-                if_not_exists: true,
-                ..
-            } = event
-            {
-                if !relation_key.starts_with("pg_temp.") {
-                    changes.guarded_creates.insert(
-                        creation_key(relation_key, creation_namespace, namespace).into_owned(),
-                    );
-                }
-            }
+            changes.record_guarded_create(event, namespace);
             let scope = event
                 .search_path()
                 .or_else(|| file.search_path_before(event.position()));
+            if let SqlTableSchemaEvent::SetSchema {
+                relation_key,
+                schema,
+                if_exists,
+                ..
+            } = event
+            {
+                if let Some(pair) =
+                    moves::identities(relation_key, schema, scope, namespace, &visible)
+                {
+                    let uncertain = changes.ordered_candidates(
+                        relation_key,
+                        scope,
+                        &visible,
+                        transfers.required(&pair.0, ordinal, catalog),
+                        &pair,
+                    );
+                    if let Some(uncertain) = uncertain {
+                        for key in uncertain {
+                            changes.pending(event, key);
+                        }
+                    } else {
+                        let renamed = transfers.renamed(&pair.0, ordinal, &changes);
+                        let proven = transfers.proven(&pair, &changes, catalog, ordinal);
+                        changes.record_move(
+                            (ordinal, event),
+                            pair,
+                            (*if_exists && !proven, renamed),
+                            possible[ordinal],
+                            &mut visible,
+                        );
+                    }
+                } else {
+                    let bare = relation_suffix_key(relation_key);
+                    let schema = no_mistakes_postgres_sql::idents::relation_part_key(schema);
+                    if visible.contains(&format!("{schema}.{bare}")) {
+                        changes.pending(event, relation_key.clone());
+                    }
+                }
+                continue;
+            }
             if let Some(key) = permanent_target(
                 event,
                 scope,
                 namespace,
                 &mut temporary,
+                |key| visible.contains(key) || changes.drop_candidate(event, scope, key),
                 |key| {
-                    catalog.contains_key(key)
-                        || changes
-                            .exact
-                            .get(key)
-                            .is_some_and(|table| table.recreated && !table.table_dropped)
+                    changes.possible_drops.contains(key)
+                        || changes.vacated.contains(key)
+                        || changes.was_dropped(key, namespace)
                 },
-                |key| changes.was_dropped(key, namespace),
             ) {
+                // Bind ambient column changes at their statement, before a
+                // later DROP or move changes which namesakes are visible.
+                let key = if relation_suffix_key(&key) == key
+                    && matches!(
+                        event,
+                        SqlTableSchemaEvent::AddColumn { .. }
+                            | SqlTableSchemaEvent::DropColumn { .. }
+                    ) {
+                    let owner = namespace.unwrap_or("public");
+                    let candidate = format!("{owner}.{key}");
+                    if visible.contains(&candidate)
+                        && !visible
+                            .iter()
+                            .any(|peer| peer != &candidate && relation_suffix_key(peer) == key)
+                    {
+                        std::borrow::Cow::Owned(candidate)
+                    } else {
+                        key
+                    }
+                } else {
+                    key
+                };
+                // A guarded bare ADD may have skipped a table outside the
+                // ambient path. Never attach it by final suffix alone.
+                if matches!(
+                    event,
+                    SqlTableSchemaEvent::AddColumn {
+                        table_if_exists: true,
+                        ..
+                    }
+                ) && relation_suffix_key(&key) == key
+                    && !visible.contains(key.as_ref())
+                {
+                    let owner = namespace.unwrap_or("public");
+                    let qualified = format!("{owner}.{key}");
+                    if !visible.contains(&qualified) {
+                        continue;
+                    }
+                }
+                if matches!(event, SqlTableSchemaEvent::Create { .. }) {
+                    changes.refills.remove(key.as_ref());
+                    changes.possible_drops.remove(key.as_ref());
+                    changes.vacated.remove(key.as_ref());
+                    visible.insert(key.to_string());
+                } else if matches!(event, SqlTableSchemaEvent::Drop { .. }) {
+                    changes.cleared.insert(key.to_string(), ordinal);
+                    changes.retire_drop(scope, &key, event, &visible);
+                    visible.remove(key.as_ref());
+                }
                 changes
                     .exact
                     .entry(key.into_owned())
@@ -97,13 +185,14 @@ impl<'a> MigrationChanges<'a> {
     ) -> bool {
         let bare = relation_suffix_key(key);
         let exact = self.exact.get(key).filter(|_| bare != key || unique_suffix);
-        let alias = self
-            .exact
-            .get(bare)
-            .filter(|_| unique_suffix && bare != key);
+        // A bare table that ended in DROP cannot be the surviving catalog
+        // relation, even when only one qualified name remains.
+        let alias = self.exact.get(bare).filter(|history| {
+            !history.table_dropped && (unique_suffix || exact.is_some()) && bare != key
+        });
         // Both names can describe the same column lifetime when the suffix is unique.
         match (exact, alias) {
-            (Some(exact), Some(alias)) => exact.with_alias(alias).restore(table),
+            (Some(exact), Some(alias)) => exact.with_alias(alias, unique_suffix).restore(table),
             (Some(changes), None) | (None, Some(changes)) => changes.restore(table),
             (None, None) => true,
         }
