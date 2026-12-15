@@ -1,7 +1,7 @@
 use super::{SchemaProvenance, SchemaState, SqlSchemaEvent, SqlSchemaEventKind as Kind};
 use crate::migration_order::cmp_sql_rel;
 use crate::types::SqlSchemaFileFacts;
-use steps::Step;
+use steps::{invalidate_uncertain_temp_shadow, Step};
 mod alter;
 mod apply_constraints;
 mod apply_table;
@@ -113,7 +113,7 @@ fn apply_event<'a>(
         }
     );
     if !ctx.uncertain_temp_names.is_empty() {
-        steps::invalidate_uncertain_temp_shadow(state, ctx, &event.kind, &provenance);
+        invalidate_uncertain_temp_shadow(state, ctx, &event.kind, tx.is_active(), &provenance);
     }
     if guards::skip_event(state, &event.kind, tx.unknown_path, &provenance) {
         return;
@@ -166,13 +166,9 @@ fn apply_event<'a>(
         Kind::BeginTransaction => tx.begin(state, ctx),
         Kind::DiscardSession => {
             tx.set_search_path(state, &[], true, false, steps::default_search_path);
-            steps::discard_temporary(state);
-            ctx.uncertain_temp_names.clear();
+            steps::discard_temp_in_tx(state, ctx, tx);
         }
-        Kind::DiscardTemp { conditional: false } => {
-            steps::discard_temporary(state);
-            ctx.uncertain_temp_names.clear();
-        }
+        Kind::DiscardTemp { conditional: false } => steps::discard_temp_in_tx(state, ctx, tx),
         Kind::DiscardTemp { conditional: true } => {
             steps::invalidate_temporary(state, ctx, &provenance);
         }
@@ -195,6 +191,6 @@ fn apply_event<'a>(
         Kind::ValidateConstraint { table, name, only } => {
             pending.defer_validation(table, name, *only)
         }
-        _ => dispatch::apply_object_event(state, event, ctx, &provenance, tx.unknown_path),
+        _ => dispatch::apply_object_event(state, event, ctx, tx, &provenance),
     }
 }

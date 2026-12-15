@@ -3,27 +3,6 @@ use crate::schema_state::model::SchemaProvenance;
 use crate::schema_state::SchemaState;
 use std::collections::BTreeMap;
 
-pub(in crate::schema_state::replay) fn sync_do_scope(
-    active_do: &mut Option<usize>,
-    order: &[usize],
-    state: &mut SchemaState,
-    ctx: &mut ReplayContext,
-    tx: &mut TxState,
-) -> bool {
-    let step_do = (order.len() >= 2 && order[0] != usize::MAX).then(|| order[0]);
-    if *active_do == step_do {
-        return false;
-    }
-    if active_do.take().is_some() {
-        tx.end_implicit_do(state, ctx);
-    }
-    if let Some(do_ordinal) = step_do {
-        *active_do = Some(do_ordinal);
-        tx.begin_implicit_do(state, ctx);
-    }
-    true
-}
-
 struct SavedSearchPath {
     schemas: Vec<String>,
     explicit: bool,
@@ -37,7 +16,7 @@ pub(in crate::schema_state::replay) struct TxState {
     saved_search_path: Option<SavedSearchPath>,
     rollback_snapshot: Option<(SchemaState, ReplayContext, bool)>,
     pub(in crate::schema_state::replay) unknown_path: bool,
-    commit_drop_tables: BTreeMap<(String, String), SchemaProvenance>,
+    commit_drop_tables: BTreeMap<(String, String), (bool, SchemaProvenance)>,
 }
 
 impl TxState {
@@ -49,12 +28,38 @@ impl TxState {
         &mut self,
         key: (String, String),
         provenance: SchemaProvenance,
+        possible: bool,
     ) {
-        self.commit_drop_tables.insert(key, provenance);
+        if possible {
+            self.commit_drop_tables
+                .entry(key)
+                .or_insert((true, provenance));
+        } else {
+            self.commit_drop_tables.insert(key, (false, provenance));
+        }
     }
 
     pub(in crate::schema_state::replay) fn clear_commit_drop(&mut self, key: &(String, String)) {
         self.commit_drop_tables.remove(key);
+    }
+
+    pub(in crate::schema_state::replay) fn retain_live_commit_drops(
+        &mut self,
+        state: &SchemaState,
+    ) {
+        self.commit_drop_tables
+            .retain(|key, _| state.relations.contains_key(key));
+    }
+
+    pub(in crate::schema_state::replay) fn relocate_commit_drop(
+        &mut self,
+        old: &(String, String),
+        new: (String, String),
+    ) {
+        self.commit_drop_tables.remove(&new);
+        if let Some(entry) = self.commit_drop_tables.remove(old) {
+            self.commit_drop_tables.insert(new, entry);
+        }
     }
 
     pub(in crate::schema_state::replay) fn begin(
@@ -84,7 +89,7 @@ impl TxState {
     pub(in crate::schema_state::replay) fn end_implicit_do(
         &mut self,
         state: &mut SchemaState,
-        ctx: &ReplayContext,
+        ctx: &mut ReplayContext,
     ) {
         if self.implicit_do {
             self.commit(state, ctx, false);
@@ -94,13 +99,19 @@ impl TxState {
     pub(in crate::schema_state::replay) fn commit(
         &mut self,
         state: &mut SchemaState,
-        ctx: &ReplayContext,
+        ctx: &mut ReplayContext,
         chain: bool,
     ) {
         self.restore_local_path(state);
-        for (key, provenance) in std::mem::take(&mut self.commit_drop_tables) {
+        for (key, (possible, provenance)) in std::mem::take(&mut self.commit_drop_tables) {
             if state.relations.contains_key(&key) {
-                super::super::apply_table::drop_resolved_key(state, key, false, &provenance);
+                super::super::apply_table::apply_commit_drop(
+                    state,
+                    ctx,
+                    key,
+                    possible,
+                    &provenance,
+                );
             }
         }
         self.active = chain;

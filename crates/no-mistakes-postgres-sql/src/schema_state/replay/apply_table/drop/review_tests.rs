@@ -2,12 +2,12 @@ use super::{drop_table, is_proven_absent};
 use crate::migration::extract_migration_facts;
 use crate::{SchemaProvenance, SchemaState};
 
-fn replay(sql: &str) -> SchemaState {
+pub(super) fn replay(sql: &str) -> SchemaState {
     let facts = extract_migration_facts(sql);
     SchemaState::from_named_files(&[("01.sql", &facts)])
 }
 
-fn dropped(state: &SchemaState, schema: &str, name: &str) -> bool {
+pub(super) fn dropped(state: &SchemaState, schema: &str, name: &str) -> bool {
     state
         .dropped_tables
         .contains_key(&(schema.into(), name.into()))
@@ -201,17 +201,4 @@ fn unknown_path_unqualified_create_suppresses_persistent_drop() {
         "DO $$ BEGIN IF pg_is_in_recovery() THEN CREATE TEMP TABLE staging (id int); END IF; END $$; ALTER TABLE staging RENAME TO orders; DROP TABLE orders;",
     );
     assert!(!dropped(&renamed, "public", "orders"));
-}
-
-#[test]
-fn parent_cascade_removes_an_uncertain_descendant_with_no_remaining_replacement() {
-    let sql = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/postgres/schema-supplement/foreign-partition/drop-overlapping-inheritance-replacement.sql"
-    ));
-    let state = replay(sql);
-    for table in ["archive_parent", "archive_child", "events_archive"] {
-        assert!(state.relation("public", table).is_none(), "{table}");
-        assert!(dropped(&state, "public", table), "{table}");
-    }
 }
