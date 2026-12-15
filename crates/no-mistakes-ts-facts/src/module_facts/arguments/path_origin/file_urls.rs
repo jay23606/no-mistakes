@@ -1,6 +1,6 @@
 //! File URL projection and the subset whose components can prove containment.
 use super::super::PathValueKind;
-use super::{PathOrigin, Projector};
+use super::{PathAnchor, PathOrigin, Projector};
 use oxc_ast::{ast::*, AstKind};
 
 impl<'a> Projector<'a, '_> {
@@ -42,12 +42,8 @@ impl<'a> Projector<'a, '_> {
             return false;
         };
         self.binding_symbol(id).map_or(id.name == "URL", |symbol| {
-            self.node_url_import(symbol, "URL")
+            self.node_url_binding(symbol, Some("URL"))
         })
-    }
-
-    fn node_url_import(&self, symbol: oxc_semantic::SymbolId, export: &str) -> bool {
-        self.node_url_binding(symbol, Some(export))
     }
 
     fn node_url_binding(&self, symbol: oxc_semantic::SymbolId, export: Option<&str>) -> bool {
@@ -103,7 +99,7 @@ impl<'a> Projector<'a, '_> {
         match call.callee.get_inner_expression() {
             Expression::Identifier(id) => self
                 .binding_symbol(id)
-                .is_some_and(|symbol| self.node_url_import(symbol, name)),
+                .is_some_and(|symbol| self.node_url_binding(symbol, Some(name))),
             Expression::StaticMemberExpression(member) if member.property.name == name => {
                 matches!(member.object.get_inner_expression(), Expression::Identifier(id)
                     if self.binding_symbol(id).is_some_and(|symbol| self.node_url_binding(symbol, None)))
@@ -112,35 +108,77 @@ impl<'a> Projector<'a, '_> {
         }
     }
 
+    fn path_input<'b>(
+        &mut self,
+        expr: &'b Expression<'a>,
+        depth: usize,
+    ) -> Option<&'b Expression<'a>> {
+        if depth >= 16 {
+            return None;
+        }
+        let inner = expr.get_inner_expression();
+        if let Expression::Identifier(id) = inner {
+            if let Some(init) = self.const_init(id) {
+                return self.path_input(init, depth + 1);
+            }
+        }
+        Some(inner)
+    }
+
+    // Node dirname preserves the file: scheme. Only conversion makes that
+    // directory usable as a filesystem anchor.
+    pub(super) fn module_directory(
+        &mut self,
+        call: &CallExpression<'a>,
+        name: &str,
+        inner: &Expression<'a>,
+        depth: usize,
+    ) -> Option<PathOrigin> {
+        if !matches!(name, "dirname" | "fileURLToPath") {
+            return None;
+        }
+        let input = self.path_input(inner, depth)?;
+        if name == "dirname" && meta_property(input, "url") {
+            return Some(PathOrigin::unknown());
+        }
+        if name != "fileURLToPath" || !self.node_url_conversion(call, name) {
+            return None;
+        }
+        let Expression::CallExpression(dir) = input else {
+            return None;
+        };
+        let callee = dir.callee.get_inner_expression();
+        let [arg] = dir.arguments.as_slice() else {
+            return None;
+        };
+        let dirname = matches!(callee, Expression::Identifier(id) if id.name == "dirname")
+            || matches!(callee, Expression::StaticMemberExpression(m) if m.property.name == "dirname");
+        (dirname
+            && self.node_path_helper(callee, "dirname", &dir.arguments)
+            && meta_property(self.path_input(arg.as_expression()?, depth + 1)?, "url")
+            && self.module_meta_paths_stable())
+        .then(|| PathOrigin::anchored(PathAnchor::Module))
+    }
+
     pub(super) fn module_file_reference(
         &mut self,
         expression: &Expression<'a>,
         depth: usize,
     ) -> bool {
-        if depth >= 16 {
-            return false;
-        }
-        let direct_file = meta_property(expression, "filename") || meta_property(expression, "url");
-        match expression.get_inner_expression() {
-            Expression::Identifier(id) => {
-                (id.name == "__filename"
+        match self.path_input(expression, depth) {
+            None => false,
+            Some(Expression::Identifier(id)) => {
+                id.name == "__filename"
                     && self.binding_symbol(id).is_none()
-                    && self.commonjs_paths_stable())
-                    || self
-                        .const_init(id)
-                        .is_some_and(|init| self.module_file_reference(init, depth + 1))
+                    && self.commonjs_paths_stable()
             }
-            Expression::CallExpression(call) => {
-                let [arg] = call.arguments.as_slice() else {
-                    return false;
-                };
+            Some(Expression::CallExpression(call)) => {
                 self.node_url_conversion(call, "fileURLToPath")
-                    && arg
-                        .as_expression()
-                        .is_some_and(|arg| meta_property(arg, "url"))
+                    && matches!(call.arguments.first().and_then(Argument::as_expression),
+                        Some(arg) if meta_property(arg, "url"))
                     && self.module_meta_paths_stable()
             }
-            _ => direct_file && self.module_meta_paths_stable(),
+            Some(input) => meta_property(input, "filename") && self.module_meta_paths_stable(),
         }
     }
 }
