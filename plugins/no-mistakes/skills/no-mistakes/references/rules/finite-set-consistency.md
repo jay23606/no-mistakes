@@ -79,8 +79,12 @@ Use max effort. Both extractors require `file` and `target`. Set
 matches are removed after prefix transforms and before `minSize`. Excluding
 a member only from the union makes it stale if it appears in the registry.
 Add missing values, remove stale ones, and replace computed keys, spreads
-or dynamic values with literal entries. An unresolved declaration is a
-finding. Other objects and local bindings do not contribute.
+or dynamic values with literal entries. An unresolved declaration or unsupported
+member is unanalyzable. The default `report` fails the check. Set
+`options.unanalyzable: advise` to surface it as an advisory. Even with
+`ignore`, incomplete sets cannot establish a comparison or a minimum size.
+A missing source file still makes the check incomplete. Restore the file or
+correct the configured path. Other objects and local bindings do not contribute.
 
 ## Valid example
 
