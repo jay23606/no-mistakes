@@ -1,0 +1,1300 @@
+---
+source: crates/no-mistakes/tests/common/check_json_snapshot.rs
+---
+{
+  "bare": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "queries.sql",
+          "line": 11,
+          "message": "queries.sql:11: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 27,
+          "message": "queries.sql:27: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 3,
+          "message": "queries.sql:3: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 33,
+          "message": "queries.sql:33: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(converted) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 39,
+          "message": "queries.sql:39: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(moved) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 53,
+          "message": "queries.sql:53: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 55,
+          "message": "queries.sql:55: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "commit": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "comments.sql",
+          "line": 31,
+          "message": "PostgreSQL schema replay could not verify postgres-required-comments: an earlier search_path entry may shadow the comment target. Use static DDL or supply a catalog with the missing schema evidence.",
+          "rule": "postgres-required-comments",
+          "sourceLine": "COMMENT ON TABLE history IS 'history';",
+          "target": "unanalyzable"
+        },
+        {
+          "file": "comments.sql",
+          "line": 32,
+          "message": "PostgreSQL schema replay could not verify postgres-required-comments: an earlier search_path entry may shadow the comment target. Use static DDL or supply a catalog with the missing schema evidence.",
+          "rule": "postgres-required-comments",
+          "sourceLine": "COMMENT ON COLUMN history.id IS 'identifier';",
+          "target": "unanalyzable"
+        }
+      ],
+      "warnings": [
+        "postgres-required-comments skipped checks with incomplete migration evidence; supply --connection-env or schemaCatalogPath to resolve unknown facts"
+      ]
+    }
+  },
+  "copy": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "copy.sql",
+          "line": 27,
+          "message": "copy.sql:27: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.copied;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "copy.sql",
+          "line": 35,
+          "message": "copy.sql:35: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "copy.sql",
+          "line": 41,
+          "message": "copy.sql:41: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "copy.sql",
+          "line": 5,
+          "message": "copy.sql:5: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.copied_flags;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "count": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "checked.sql",
+          "line": 16,
+          "message": "checked.sql:16: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(selected) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "checked.sql",
+          "line": 29,
+          "message": "checked.sql:29: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(visible) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "checked.sql",
+          "line": 35,
+          "message": "checked.sql:35: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(visible) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "checked.sql",
+          "line": 4,
+          "message": "checked.sql:4: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "checked.sql",
+          "line": 40,
+          "message": "checked.sql:40: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(visible) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "checked.sql",
+          "line": 43,
+          "message": "checked.sql:43: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(visible) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "checked.sql",
+          "line": 47,
+          "message": "checked.sql:47: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(visible) FROM public.reused;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 10,
+          "message": "session.sql:10: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 107,
+          "message": "session.sql:107: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.committed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 114,
+          "message": "session.sql:114: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.committed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 20,
+          "message": "session.sql:20: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 25,
+          "message": "session.sql:25: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 26,
+          "message": "session.sql:26: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM parent;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 31,
+          "message": "session.sql:31: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 41,
+          "message": "session.sql:41: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 44,
+          "message": "session.sql:44: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 58,
+          "message": "session.sql:58: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 6,
+          "message": "session.sql:6: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.existing;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 67,
+          "message": "session.sql:67: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.sub;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 74,
+          "message": "session.sql:74: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.existing;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 80,
+          "message": "session.sql:80: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 84,
+          "message": "session.sql:84: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 88,
+          "message": "session.sql:88: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.renamed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 94,
+          "message": "session.sql:94: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(total) FROM public.reused;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "guards": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "guards.sql",
+          "line": 13,
+          "message": "guards.sql:13: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "guards.sql",
+          "line": 17,
+          "message": "guards.sql:17: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 13,
+          "message": "later.sql:13: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flagged) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 19,
+          "message": "later.sql:19: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flagged) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 25,
+          "message": "later.sql:25: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 31,
+          "message": "later.sql:31: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 39,
+          "message": "later.sql:39: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 45,
+          "message": "later.sql:45: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 6,
+          "message": "later.sql:6: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flagged) FROM public.orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "later.sql",
+          "line": 7,
+          "message": "later.sql:7: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "identities": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "identities.sql",
+          "line": 4,
+          "message": "identities.sql:4: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "identities.sql",
+          "line": 9,
+          "message": "identities.sql:9: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.orders;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "missing": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "comments.sql",
+          "line": 1,
+          "message": "comments.sql: column:items.active: boolean column name does not match ^is_",
+          "rule": "postgres-column-naming",
+          "sourceLine": "CREATE TABLE public.items (active boolean);",
+          "target": "column:items.active"
+        },
+        {
+          "file": "comments.sql",
+          "line": 1,
+          "message": "comments.sql: table:items: table has no COMMENT ON TABLE. Add COMMENT ON TABLE with at least 1 characters so agents know what the object is for.",
+          "rule": "postgres-required-comments",
+          "sourceLine": "CREATE TABLE public.items (active boolean);",
+          "target": "table:items"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "pending": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "queries.sql",
+          "line": 101,
+          "message": "queries.sql:101: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 108,
+          "message": "queries.sql:108: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 117,
+          "message": "queries.sql:117: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 129,
+          "message": "queries.sql:129: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(fresh) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 140,
+          "message": "queries.sql:140: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 149,
+          "message": "queries.sql:149: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 156,
+          "message": "queries.sql:156: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 169,
+          "message": "queries.sql:169: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 192,
+          "message": "queries.sql:192: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 200,
+          "message": "queries.sql:200: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 207,
+          "message": "queries.sql:207: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 214,
+          "message": "queries.sql:214: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 22,
+          "message": "queries.sql:22: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 221,
+          "message": "queries.sql:221: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 229,
+          "message": "queries.sql:229: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(other) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 237,
+          "message": "queries.sql:237: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(flag) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 244,
+          "message": "queries.sql:244: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 27,
+          "message": "queries.sql:27: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.inherited;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 3,
+          "message": "queries.sql:3: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 35,
+          "message": "queries.sql:35: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.staging;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 4,
+          "message": "queries.sql:4: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.inherited;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 40,
+          "message": "queries.sql:40: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archive;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 45,
+          "message": "queries.sql:45: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 53,
+          "message": "queries.sql:53: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 58,
+          "message": "queries.sql:58: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 6,
+          "message": "queries.sql:6: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 65,
+          "message": "queries.sql:65: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 7,
+          "message": "queries.sql:7: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.inherited;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 76,
+          "message": "queries.sql:76: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 9,
+          "message": "queries.sql:9: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.base;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 90,
+          "message": "queries.sql:90: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.free;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "present": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "comments.sql",
+          "line": 1,
+          "message": "comments.sql: column:items.active: boolean column name does not match ^is_",
+          "rule": "postgres-column-naming",
+          "sourceLine": "CREATE TABLE public.items (active boolean);",
+          "target": "column:items.active"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "public": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "session.sql",
+          "line": 10,
+          "message": "session.sql:10: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 107,
+          "message": "session.sql:107: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.committed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 114,
+          "message": "session.sql:114: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.committed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 18,
+          "message": "session.sql:18: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 20,
+          "message": "session.sql:20: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 22,
+          "message": "session.sql:22: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 24,
+          "message": "session.sql:24: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 25,
+          "message": "session.sql:25: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 26,
+          "message": "session.sql:26: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM parent;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 31,
+          "message": "session.sql:31: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 41,
+          "message": "session.sql:41: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 44,
+          "message": "session.sql:44: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 58,
+          "message": "session.sql:58: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 6,
+          "message": "session.sql:6: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.existing;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 67,
+          "message": "session.sql:67: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.sub;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 74,
+          "message": "session.sql:74: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.existing;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 80,
+          "message": "session.sql:80: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 84,
+          "message": "session.sql:84: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 88,
+          "message": "session.sql:88: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.renamed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 94,
+          "message": "session.sql:94: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(total) FROM public.reused;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "retired": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "retired.sql",
+          "line": 4,
+          "message": "retired.sql:4: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "shadow": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "queries.sql",
+          "line": 12,
+          "message": "queries.sql:12: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 17,
+          "message": "queries.sql:17: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 2,
+          "message": "queries.sql:2: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 22,
+          "message": "queries.sql:22: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 25,
+          "message": "queries.sql:25: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.items;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 27,
+          "message": "queries.sql:27: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 3,
+          "message": "queries.sql:3: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 34,
+          "message": "queries.sql:34: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 40,
+          "message": "queries.sql:40: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM orders;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "queries.sql",
+          "line": 6,
+          "message": "queries.sql:6: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM items;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "supplement": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "migration.sql",
+          "line": 6,
+          "message": "migration.sql:6: COUNT may include false values. Pending DDL leaves the column type uncertain at this statement. Verify the type before counting.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM analyst.flags;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  },
+  "unobserved": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "comments.sql",
+          "line": 1,
+          "message": "comments.sql: column:items.active: boolean column name does not match ^is_",
+          "rule": "postgres-column-naming",
+          "sourceLine": "CREATE TABLE public.items (active boolean);",
+          "target": "column:items.active"
+        },
+        {
+          "file": "comments.sql",
+          "line": 7,
+          "message": "PostgreSQL schema replay could not verify postgres-required-comments: an earlier search_path entry may shadow the comment target. Use static DDL or supply a catalog with the missing schema evidence.",
+          "rule": "postgres-required-comments",
+          "sourceLine": "COMMENT ON TABLE items IS 'possible';",
+          "target": "unanalyzable"
+        }
+      ],
+      "warnings": [
+        "postgres-required-comments skipped checks with incomplete migration evidence; supply --connection-env or schemaCatalogPath to resolve unknown facts"
+      ]
+    }
+  },
+  "unspecified": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "session.sql",
+          "line": 10,
+          "message": "session.sql:10: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 107,
+          "message": "session.sql:107: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.committed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 114,
+          "message": "session.sql:114: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.committed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 18,
+          "message": "session.sql:18: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 20,
+          "message": "session.sql:20: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 22,
+          "message": "session.sql:22: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 24,
+          "message": "session.sql:24: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 25,
+          "message": "session.sql:25: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 26,
+          "message": "session.sql:26: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM parent;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 31,
+          "message": "session.sql:31: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 41,
+          "message": "session.sql:41: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 44,
+          "message": "session.sql:44: COUNT may include false values. The session search_path could shadow the boolean column. Qualify the table or supply defaultSearchPath and catalog evidence.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM child;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 58,
+          "message": "session.sql:58: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 6,
+          "message": "session.sql:6: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.existing;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 67,
+          "message": "session.sql:67: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.sub;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 74,
+          "message": "session.sql:74: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.existing;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 80,
+          "message": "session.sql:80: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 84,
+          "message": "session.sql:84: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(active) FROM public.archived;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 88,
+          "message": "session.sql:88: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(enabled) FROM public.renamed_flags;",
+          "target": "count-boolean-expression"
+        },
+        {
+          "file": "session.sql",
+          "line": 94,
+          "message": "session.sql:94: COUNT(boolean expression) counts both true and false values. Use COUNT(*) FILTER (WHERE ...) to count true values.",
+          "rule": "postgres-sql-shape-policy",
+          "sourceLine": "SELECT COUNT(total) FROM public.reused;",
+          "target": "count-boolean-expression"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

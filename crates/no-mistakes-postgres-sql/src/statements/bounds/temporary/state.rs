@@ -38,7 +38,9 @@ pub(super) struct State {
     pub on_commit_drop: BTreeSet<String>,
     pub temp_first: bool,
     pub earlier_schemas: Option<Vec<String>>,
+    // An empty path marks RESET or DEFAULT for COUNT evidence only.
     pub search_path: Option<Vec<String>>,
+    pub unknown_path: bool,
     pub local_path: Option<path::Snapshot>,
 }
 impl Default for State {
@@ -57,6 +59,7 @@ impl Default for State {
             temp_first: true,
             earlier_schemas: None,
             search_path: None,
+            unknown_path: false,
             local_path: None,
         }
     }
@@ -143,7 +146,13 @@ impl State {
         self.remove(removed, cascade);
     }
     pub fn commit(&mut self) {
-        self.pending_ddl = Default::default();
+        let ddl = &mut self.pending_ddl;
+        for change in &ddl.changes[ddl.committed_len..] {
+            if let Some(rename) = &change.rename {
+                rename.committed.get_or_init(|| ());
+            }
+        }
+        ddl.committed_len = ddl.changes.len();
         let removed = std::mem::take(&mut self.on_commit_drop);
         self.remove(removed, true);
     }

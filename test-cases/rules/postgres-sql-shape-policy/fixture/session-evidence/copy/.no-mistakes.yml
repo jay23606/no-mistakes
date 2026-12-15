@@ -1,0 +1,11 @@
+postgresCatalog:
+  schema: public
+  sqlInclude: [base.sql, copy.sql]
+rules:
+  - rule: postgres-sql-shape-policy
+    scope: repository
+    options:
+      executorNames: []
+      defaultSearchPath: [public]
+      sqlInclude: [base.sql, copy.sql]
+      bannedShapes: [count-boolean-expression]

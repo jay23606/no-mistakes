@@ -1,0 +1,152 @@
+mod guarded;
+use super::{relation_part_key, relation_suffix_key, CatalogTable, PendingDdl, SchemaCatalog};
+use no_mistakes_postgres_sql::statement_facts::ColumnAction;
+mod targets;
+use guarded::GuardedAdd;
+
+pub(super) enum ColumnType<'a> {
+    Source(&'a str),
+    Known(bool),
+    PossibleBoolean,
+    Unknown(Option<&'a str>),
+}
+
+pub(super) fn last_change<'a>(
+    catalog: &SchemaCatalog,
+    table: &CatalogTable,
+    read_name: &str,
+    column: &str,
+    pending: &'a PendingDdl,
+    defaults: &[String],
+    file: &str,
+) -> Option<ColumnType<'a>> {
+    // A schema-less catalog can return a bare key for a qualified read.
+    let bare = relation_suffix_key(read_name) == read_name;
+    let mut name = std::borrow::Cow::Borrowed(if bare { table.name.as_str() } else { read_name });
+    let mut uncertain = false;
+    let mut unknown_column_type = false;
+    let mut source = None;
+    let mut saved = None;
+    let replayed = catalog.replayed_file(file);
+    let mut guarded = GuardedAdd::new(replayed);
+    let start = if replayed { pending.committed_len } else { 0 };
+    // A guarded read can need an earlier committed declaration. Stop at
+    // the transaction boundary for ordinary reads, as before.
+    let mut changes = pending.changes.iter().rev().peekable();
+    while changes.len() > start || guarded.active() {
+        let Some(change) = changes.next() else { break };
+        let wanted = source.unwrap_or(column);
+        if !guarded.relevant(change, wanted) {
+            continue;
+        }
+        let owner = super::binding::binding(catalog, change, defaults);
+        let Some(definite) = targets::target(
+            catalog,
+            guarded.relation(catalog, table, &name),
+            &name,
+            change,
+            owner,
+            bare && pending.implicit_path,
+            !(replayed && guarded.active()),
+        ) else {
+            continue;
+        };
+        if change.action == ColumnAction::GuardedAdd {
+            guarded.record(change, definite);
+            continue;
+        }
+        if guarded.may_survive(change, definite, &name) {
+            // The added branch is integer. Check the surviving branch too.
+            uncertain = true;
+            continue;
+        }
+        if let Some(origin) = guarded.copy_source(change, definite) {
+            name = origin.into();
+            continue;
+        }
+        if let Some(result) = guarded.boundary(change, wanted, definite, unknown_column_type) {
+            return Some(result);
+        }
+        if let Some(rename) = &change.rename {
+            if change.column.is_none() {
+                if !definite {
+                    return Some(ColumnType::Unknown(saved));
+                }
+                // RENAME emits adjacent source and destination records. The
+                // source frees the old name only for an independent lookup.
+                changes.next_if(|paired| paired.action == ColumnAction::RenameSource);
+                guarded.follow();
+                name = match owner {
+                    Some(schema) if relation_suffix_key(&rename.source) == rename.source => {
+                        format!("{}.{}", relation_part_key(schema), rename.source).into()
+                    }
+                    _ => rename.source.as_str().into(),
+                };
+                continue;
+            }
+            if !definite {
+                uncertain = true;
+                if table
+                    .columns
+                    .iter()
+                    .any(|c| c.name == source.unwrap_or(column) && c.data_type == "boolean")
+                {
+                    return Some(ColumnType::PossibleBoolean);
+                }
+            }
+            source = Some(rename.source.as_str());
+            if !replayed || rename.committed.get().is_none() {
+                saved = source;
+            } else if !table
+                .columns
+                .iter()
+                .any(|candidate| candidate.name == column)
+            {
+                // The replay path and rule path can bind different tables.
+                uncertain = true;
+                saved = source;
+            }
+            continue;
+        }
+        if let Some(result) = mutation(change, definite, &mut uncertain, &mut unknown_column_type) {
+            return Some(result);
+        }
+    }
+    if let Some(result) = guarded.catalog(
+        catalog,
+        table,
+        &name,
+        source.unwrap_or(column),
+        unknown_column_type,
+    ) {
+        return Some(result);
+    }
+    if uncertain {
+        Some(ColumnType::Unknown(saved))
+    } else {
+        saved.map(ColumnType::Source)
+    }
+}
+
+fn mutation(
+    change: &no_mistakes_postgres_sql::statement_facts::PendingChange,
+    definite: bool,
+    uncertain: &mut bool,
+    unknown_column_type: &mut bool,
+) -> Option<ColumnType<'static>> {
+    // An ambiguous mutation may have missed this table. Keep looking for
+    // an earlier boolean addition or conversion absent from the catalog.
+    match (definite, change.boolean) {
+        (true, Some(value)) if !*uncertain => return Some(ColumnType::Known(value)),
+        (_, Some(true)) => return Some(ColumnType::PossibleBoolean),
+        // A possible integer write cannot undo a definite integer type.
+        // A later unknown column type can, even for an integer catalog entry.
+        (true, Some(false)) if !*unknown_column_type => return Some(ColumnType::Known(false)),
+        (true, Some(false)) => return Some(ColumnType::PossibleBoolean),
+        _ => {
+            *unknown_column_type |= change.column.is_some() && change.boolean.is_none();
+            *uncertain = true;
+        }
+    }
+    None
+}

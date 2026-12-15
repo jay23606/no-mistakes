@@ -1,0 +1,18 @@
+SET search_path TO analyst, public;
+CREATE TABLE IF NOT EXISTS items (active integer);
+RESET search_path;
+SELECT COUNT(active) FROM items;
+CREATE TABLE analyst.orders (active integer);
+ALTER TABLE IF EXISTS analyst.missing RENAME TO orders;
+SELECT COUNT(active) FROM orders;
+SET search_path TO public, analyst;
+BEGIN;
+ALTER TABLE orders ALTER COLUMN active TYPE integer USING active::integer;
+SELECT COUNT(active) FROM public.orders;
+ROLLBACK;
+SELECT COUNT(active) FROM public.orders;
+RESET search_path;
+BEGIN;
+ALTER TABLE orders ALTER COLUMN active TYPE bigint;
+SELECT COUNT(active) FROM public.orders;
+ROLLBACK;
