@@ -41,3 +41,6 @@ impl FileClassification {
         self.target_file
     }
 }
+
+#[cfg(test)]
+mod test_support;

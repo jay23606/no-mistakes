@@ -128,4 +128,12 @@ impl no_mistakes_ts_analysis::source_access::SourceAccess for SourceStore {
     fn parse_json_path(&self, path: &Path) -> super::JsonParseOutcome {
         SourceStore::parse_json_path(self, path)
     }
+
+    fn contains_visible_path(&self, path: &Path) -> Option<bool> {
+        Some(
+            self.inventory
+                .classification_for_path(path)
+                .is_some_and(super::super::FileClassification::target_is_file),
+        )
+    }
 }
