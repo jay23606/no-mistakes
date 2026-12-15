@@ -1,4 +1,5 @@
 include!("extract_bounded_chunk_carries.rs");
+include!("extract_bounded_chunk_branches.rs");
 
 impl<'a> ChunkCalls<'_, 'a> {
     fn batch_offsets(mut self, body: &Statement<'a>) -> Vec<u32> {
@@ -16,7 +17,7 @@ impl<'a> ChunkCalls<'_, 'a> {
             // An enclosing binding or a var can still hold an item at the next
             // loop entry. Replay with those bindings until they stop growing.
             self.offsets.clear();
-            self.invalidated.clear();
+            self.invalidated = ChunkInvalidations::default();
             self.item_objects.clear();
             self.mutable_items.clear();
             self.values.clear();
@@ -47,7 +48,7 @@ impl<'a> ChunkCalls<'_, 'a> {
             object_origin,
         });
         let value = self.argument(init);
-        if value == ChunkValue::Independent {
+        if value == ChunkValue::Independent && self.alias_binding(init).is_none() {
             return;
         }
         let mut tracked = self.alias_binding(init).cloned().unwrap_or(ChunkBinding {
@@ -56,6 +57,11 @@ impl<'a> ChunkCalls<'_, 'a> {
             aliases: FxHashSet::default(),
             contained: FxHashSet::default(),
             value,
+            scalar_elements: matches!(self.collector.bounded_value(self.array),
+                Some(BoundedValue::Array { scalar_elements: true }))
+                && matches!(init.get_inner_expression(), Expression::CallExpression(call)
+                    if matches!(&call.callee, Expression::StaticMemberExpression(member)
+                        if self.is_slice(call, member))),
             counter_snapshot: matches!(crate::syntax_helpers::unwrap_ts_wrappers(init),
                 Expression::Identifier(id) if id.name == self.counter),
         });
@@ -69,6 +75,9 @@ impl<'a> ChunkCalls<'_, 'a> {
             Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
                 | Expression::TaggedTemplateExpression(_) =>
             {
+                self.retained_origins(init, false, &mut tracked.contained);
+            }
+            member if member.as_member_expression().is_some() => {
                 self.retained_origins(init, false, &mut tracked.contained);
             }
             _ => {}
@@ -85,45 +94,6 @@ impl<'a> ChunkCalls<'_, 'a> {
         };
         self.values.get(id.name.as_str())
     }
-
-    fn invalidate_references(&mut self, expression: &Expression<'_>, include_members: bool) {
-        for name in cursor_plain_references(expression, include_members) {
-            if let Some(binding) = self.values.get(name.as_str()) {
-                self.invalidated.extend(binding.retained_origins(false));
-            }
-        }
-    }
-
-    fn read_only_map_result(&self, call: &CallExpression<'_>) -> Option<ChunkValue> {
-        let Expression::StaticMemberExpression(member) = &call.callee else {
-            return None;
-        };
-        let [argument] = call.arguments.as_slice() else {
-            return None;
-        };
-        if call.optional || member.optional || member.property.name != "map" {
-            return None;
-        }
-        let mapper = argument.as_expression()?;
-        if !bounded_callback_hides_source(mapper) {
-            return None;
-        }
-        if self.argument(&member.object) != ChunkValue::Batch {
-            return None;
-        }
-        mapper_value(mapper, self.collector, &self.values)
-    }
-
-    fn visit_chunk_assignment(
-        &mut self,
-        assignment: &AssignmentExpression<'a>,
-        statement_block: Option<oxc_span::Span>,
-    ) {
-        walk::walk_assignment_expression(self, assignment);
-        crate::hooks::record_work("ts_facts.chunk_assignments", 1);
-        self.track_mutable_assignment(assignment, statement_block);
-        self.invalidate_references(&assignment.right, false);
-    }
 }
 
 impl<'a> Visit<'a> for ChunkCalls<'_, 'a> {
@@ -139,14 +109,48 @@ impl<'a> Visit<'a> for ChunkCalls<'_, 'a> {
         self.visit_chunk_assignment(assignment, None);
     }
 
+    // A missing property can select an item even when the RHS is an empty literal.
+    fn visit_assignment_target_with_default(
+        &mut self,
+        target: &oxc_ast::ast::AssignmentTargetWithDefault<'a>,
+    ) {
+        walk::walk_assignment_target_with_default(self, target);
+        if self.argument(&target.init) != ChunkValue::Independent {
+            self.invalidate_references(&target.init, false);
+            extract_value_flow::root_targets::for_each_root(&target.binding, |name, offset| {
+                self.mark_assigned_item(name, offset);
+            });
+        }
+    }
+
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        property: &oxc_ast::ast::AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        walk::walk_assignment_target_property_identifier(self, property);
+        if let Some(init) = &property.init {
+            if self.argument(init) != ChunkValue::Independent {
+                self.invalidate_references(init, false);
+                self.mark_assigned_item(property.binding.name.as_str(), property.binding.span.start);
+            }
+        }
+    }
+
+    fn visit_conditional_expression(&mut self, expr: &oxc_ast::ast::ConditionalExpression<'a>) {
+        self.visit_expression(&expr.test);
+        self.alternatives(
+            |arm| arm.visit_expression(&expr.consequent),
+            |arm| arm.visit_expression(&expr.alternate),
+        );
+    }
+
     fn visit_if_statement(&mut self, statement: &oxc_ast::ast::IfStatement<'a>) {
         self.visit_expression(&statement.test);
         if let Some(alternate) = &statement.alternate {
-            let after_test = self.invalidated.clone();
-            self.visit_statement(&statement.consequent);
-            let after_consequent = std::mem::replace(&mut self.invalidated, after_test);
-            self.visit_statement(alternate);
-            self.invalidated.extend(after_consequent);
+            self.alternatives(
+                |arm| arm.visit_statement(&statement.consequent),
+                |arm| arm.visit_statement(alternate),
+            );
         } else {
             self.visit_statement(&statement.consequent);
         }

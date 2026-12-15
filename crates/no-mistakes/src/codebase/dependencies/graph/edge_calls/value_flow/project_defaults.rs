@@ -69,10 +69,29 @@ pub(in super::super) fn project_defaults(
         else {
             continue;
         };
-        for &(_, _, slot) in ranges {
+        // Two defaults can select different fields of the same argument.
+        for (index_in_owner, range) in ranges.iter().enumerate() {
+            let slot = range.slot;
+            let path = &range.path;
             let argument = flow.invocation_argument(&site.file, call, slot);
+            let argument = if path.is_empty() {
+                argument
+            } else {
+                let mut value = argument.unwrap_or(FlowValue::Undefined);
+                for (key, fallback) in path {
+                    if value.is_undefined() {
+                        let Some(expr) = fallback else {
+                            value = FlowValue::Unknown;
+                            break;
+                        };
+                        value = flow.value(file, expr);
+                    }
+                    value = flow.member(value, key);
+                }
+                Some(value)
+            };
             if argument.as_ref().is_none_or(FlowValue::is_undefined)
-                || (matches!(argument, Some(FlowValue::Unknown))
+                || (path.is_empty() && matches!(argument, Some(FlowValue::Unknown))
                     && file.as_ref() == site.file.as_path()
                     && direct_method_default(&index, site, call, *owner, slot))
             {
@@ -83,7 +102,7 @@ pub(in super::super) fn project_defaults(
                     .entry((site.offset, site.invocation)).or_default()
                     .entry(site.source_callee.clone()).or_default()
                     .entry(file.to_path_buf()).or_default()
-                    .insert((*owner, slot));
+                    .insert((*owner, index_in_owner));
             }
         }
     }
