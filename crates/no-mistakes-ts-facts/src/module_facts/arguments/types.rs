@@ -55,6 +55,8 @@ pub struct PathOrigin {
     pub dynamic: bool,
     /// Proven trailing components after an unknown prefix.
     pub known_join_suffix: usize,
+    /// Leading parent steps of a module-rooted glob whose array boundedness proof was lost.
+    pub module_glob_parents: Option<usize>,
     /// Literal cwd prefix length. Even an empty prefix can carry an environment or parameter anchor.
     pub glob_cwd_len: Option<usize>,
     /// Component boundaries depend on the path separator.
@@ -64,6 +66,16 @@ pub struct PathOrigin {
     pub unsafe_glob_segments: bool,
     pub unsafe_node_glob_segments: bool,
     pub inexact_components: bool,
+    /// URL decoding or truncation can change components this projection omitted.
+    pub opaque_url_components: bool,
+    /// A URL query or fragment that only a verified file-URL conversion discards.
+    pub url_query_or_fragment: bool,
+    /// A separator-free pattern may be interpreted as a recursive basename match.
+    pub glob_match_base: bool,
+    /// The projected path text is known to contain a component separator.
+    pub has_path_separator: bool,
+    /// The projected path text is known to end in a component separator.
+    pub trailing_path_separator: bool,
     /// Native dirname of a caller-supplied parameter whose parent is still unknown.
     pub parameter_parent: bool,
     pub glob_array_pattern: super::GlobArrayPattern,

@@ -17,12 +17,18 @@ impl PathOrigin {
             segments: Vec::new(),
             dynamic: true,
             known_join_suffix: 0,
+            module_glob_parents: None,
             glob_cwd_len: None,
             ambiguous_segments: false,
             raw_parent_steps: false,
             unsafe_glob_segments: false,
             unsafe_node_glob_segments: false,
             inexact_components: false,
+            opaque_url_components: false,
+            url_query_or_fragment: false,
+            glob_match_base: false,
+            has_path_separator: false,
+            trailing_path_separator: false,
             parameter_parent: false,
             glob_array_pattern: GlobArrayPattern::None,
             env: None,
@@ -65,6 +71,8 @@ impl PathOrigin {
         origin.dynamic = parts.next().is_some();
         origin.inexact_components = origin.dynamic;
         origin.ambiguous_segments = text.contains('\\');
+        origin.has_path_separator = text.contains(['/', '\\']);
+        origin.trailing_path_separator = text.ends_with('/') || text.ends_with('\\');
         origin.unsafe_node_glob_segments = !Self::is_simple_node_glob(text);
         origin.unsafe_glob_segments = origin.unsafe_node_glob_segments || text.contains(['(', ')']);
         origin
@@ -75,6 +83,13 @@ impl PathOrigin {
         self.known_join_suffix = 0;
         for atom in &mut self.alternatives {
             atom.mark_inexact();
+        }
+    }
+
+    pub(super) fn clear_url_query_or_fragment(&mut self) {
+        self.url_query_or_fragment = false;
+        for atom in &mut self.alternatives {
+            atom.clear_url_query_or_fragment();
         }
     }
 
@@ -100,6 +115,7 @@ impl PathOrigin {
             && self.param.is_some()
             && self.segments.is_empty();
         self.known_join_suffix = 0;
+        self.trailing_path_separator = false;
         if self.segments.last().is_some_and(|last| last != "..") {
             self.segments.pop();
         } else if self.anchor == PathAnchor::Temp
@@ -133,6 +149,11 @@ impl PathOrigin {
         self.unsafe_glob_segments |= tail.unsafe_glob_segments;
         self.unsafe_node_glob_segments |= tail.unsafe_node_glob_segments;
         self.inexact_components |= tail.inexact_components;
+        self.opaque_url_components |= tail.opaque_url_components;
+        self.url_query_or_fragment |= tail.url_query_or_fragment;
+        self.glob_match_base |= tail.glob_match_base;
+        self.has_path_separator |= tail.has_path_separator;
+        self.trailing_path_separator = tail.trailing_path_separator;
         if (self.getter.is_some()
             || self.environment().is_some()
             || self.anchor == PathAnchor::Temp)
