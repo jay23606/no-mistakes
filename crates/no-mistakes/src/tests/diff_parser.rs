@@ -81,35 +81,41 @@ impl DiffFile {
 
 #[cfg(test)]
 pub(crate) fn parse_unified_diff(diff_text: &str) -> Vec<DiffFile> {
-    parse_unified_diff_checked(diff_text).expect("inline unified diff contains a malformed path")
+    parse_unified_diff_checked(diff_text).expect("invalid inline unified diff")
 }
 
 pub(crate) fn parse_unified_diff_checked(diff_text: &str) -> Result<Vec<DiffFile>> {
     let mut parser = DiffStreamParser::new();
+    let mut preamble = Vec::new();
+    let mut saw_git_header = false;
     for line in diff_text.lines() {
+        if !saw_git_header && line.starts_with("diff --git ") {
+            saw_git_header = true;
+            preamble::validate_preamble(&preamble)?;
+        } else if !saw_git_header {
+            preamble.push(line);
+        } else if preamble::is_combined_diff_header(line) {
+            anyhow::bail!(preamble::MISSING_HEADER);
+        }
         parser.push_line(line);
     }
-    parser.finish_checked()
+    let files = parser
+        .finish_checked()
+        .context("provided unified diff contains a malformed path")?;
+    if files.is_empty() && !diff_text.trim().is_empty() {
+        anyhow::bail!(preamble::MISSING_HEADER);
+    }
+    Ok(files)
 }
 
-/// Incremental (push-based) unified-diff parser. Lets a streaming producer
-/// (e.g. `git diff` piped a chunk at a time, see `invocation::child::stream`)
-/// feed one line at a time without buffering the whole patch in memory, while
-/// producing the exact same [`DiffFile`] records as [`parse_unified_diff`].
-/// [`parse_unified_diff`] itself is just this parser fed every line of a
-/// fully-materialized `&str` — the state machine below is the single source
-/// of truth for both call shapes.
+/// Shared line parser for streamed Git output and caller-supplied patches.
 pub(crate) struct DiffStreamParser {
     results: Vec<DiffFile>,
     current: Option<PendingDiffFile>,
     path_error: Option<String>,
 }
 
-/// Per-`diff --git` block accumulator. Mirrors the locals of the old
-/// pull-parser's outer-loop body, just carried across `push_line` calls
-/// instead of within one loop iteration. `minus_path`/`plus_path` are owned
-/// (not borrowed `&str`) because a streaming caller's line buffer may not
-/// outlive a single `push_line` call.
+/// Each Git block owns its paths because the caller can reuse the line buffer.
 struct PendingDiffFile {
     old_path: Option<PathBuf>,
     new_path: PathBuf,
@@ -159,8 +165,6 @@ impl DiffStreamParser {
             }
             return;
         }
-        // Lines before the first `diff --git ` header are ignored, matching
-        // the old pull-parser's `if !line.starts_with(...) { continue }`.
         if let Some(pending) = self.current.as_mut() {
             pending.push_line(line);
         }
@@ -392,6 +396,7 @@ pub(crate) fn run_diff_command(command: &str, root: &Path) -> Result<String> {
 }
 
 mod paths;
+mod preamble;
 
 #[cfg(all(test, any(nm_shard_all, nm_shard_1)))]
 #[path = "diff_parser/tests.rs"]
