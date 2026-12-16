@@ -297,6 +297,7 @@ fn postgres_supplement_operator_drift_check_json_snapshot() {
         &[
             ("indexes", root.clone(), root.join("operator-indexes.yml")),
             ("mixed", root.clone(), root.join("operator-mixed.yml")),
+            ("prior", root.clone(), root.join("operator-prior.yml")),
         ],
         &[],
         &["--catalog-conflicts", "error"],
@@ -310,6 +311,13 @@ fn postgres_supplement_operator_drift_check_json_snapshot() {
     let mixed = reports["mixed"]["report"]["incomplete"].to_string();
     assert!(mixed.contains("public.sales.early"));
     assert!(mixed.contains("public.sales.wide"));
+    assert!(!mixed.contains("public.sales.unrelated"));
+    assert!(!mixed.contains("public.sales.late"));
+    assert!(!mixed.contains("public.sales.narrow"));
+    let prior = reports["prior"]["report"]["incomplete"].to_string();
+    assert!(prior.contains("public.sales.unrelated"));
+    assert!(prior.contains("public.sales.wide"));
+    assert!(!prior.contains("public.sales.late"));
 }
 
 #[test]
@@ -338,6 +346,7 @@ fn postgres_supplement_text_proof_check_json_snapshot() {
             ("text", root.clone(), root.join("text-proof.yml")),
             ("keys", root.clone(), root.join("keys.yml")),
             ("hidden", root.clone(), root.join("hidden.yml")),
+            ("join-path", root.clone(), root.join("join-path.yml")),
             ("ownership", root.clone(), root.join("ownership.yml")),
         ],
         &[],
