@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "workspace_deps_parse.rs"]
 mod parse;
-pub(in super::super) use parse::dep_entries;
+pub(in super::super) use parse::{binds_std, dep_entries};
 use parse::{detect_build_script, find_workspace_root, parse_ws_dep, resolve_dep_dirs};
 
 #[derive(Clone, Default)]
@@ -34,6 +34,8 @@ pub struct WorkspaceDepGraph {
     pub reverse_deps: FxHashMap<PathBuf, Vec<PathBuf>>,
     pub workspace_manifests: PathSet,
     pub ambiguous_dependencies: PathSet,
+    pub empty_virtual_workspaces: PathSet,
+    pub dependency_overrides: bool,
 }
 
 impl WorkspaceDepGraph {
@@ -51,8 +53,16 @@ impl WorkspaceDepGraph {
             if raw.get("patch").is_some() {
                 patches.insert(dir.clone(), parse::local_patches(dir, raw));
             }
+            // Overrides can redirect version-only dependencies to local crates
+            // without adding a path edge to the workspace graph.
+            graph.dependency_overrides |=
+                raw.get("patch").is_some() || raw.get("replace").is_some();
             if let Some(ws) = raw.get("workspace") {
-                graph.workspace_manifests.insert(dir.join("Cargo.toml"));
+                let manifest = crate::config::resolve(dir, Path::new("Cargo.toml"));
+                if parse::empty_virtual(raw, ws) {
+                    graph.empty_virtual_workspaces.insert(manifest.clone());
+                }
+                graph.workspace_manifests.insert(manifest);
                 if let Some(deps) = ws.get("dependencies").and_then(toml::Value::as_table) {
                     let map = deps
                         .iter()
@@ -87,7 +97,7 @@ impl WorkspaceDepGraph {
                         RustPackageMeta {
                             name: name.to_string(),
                             library_name,
-                            manifest_path: dir.join("Cargo.toml"),
+                            manifest_path: crate::config::resolve(dir, Path::new("Cargo.toml")),
                             build_script: detect_build_script(dir, pkg, files),
                             proc_macro,
                             dep_aliases: fx_map(),
@@ -105,6 +115,11 @@ impl WorkspaceDepGraph {
             let ws_root = find_workspace_root(dir, raw, &graph.workspace_manifests);
             let root = ws_root.as_ref().unwrap_or(dir);
             let ws_map = workspace_deps.get(root);
+            if let Some(root) = &ws_root {
+                graph
+                    .empty_virtual_workspaces
+                    .remove(&crate::config::resolve(root, Path::new("Cargo.toml")));
+            }
             let mut aliases = fx_map();
             for (alias_key, spec) in dep_entries(raw) {
                 let candidates = resolve_dep_dirs(
