@@ -18,6 +18,7 @@ pub(super) struct Flow<'a> {
     pub(super) track_throws: bool,
     pub(super) replaying_finalizer: bool,
     pub(super) replaying_loop: bool,
+    pub(super) object_constants: FxHashSet<String>,
     pub(super) write_counts: FxHashMap<String, u32>,
 }
 
@@ -66,21 +67,19 @@ impl Flow<'_> {
         active: &mut Vec<Hold>,
         exits: &mut Exits,
     ) -> bool {
-        if let Some((name, arguments_may_throw, point)) = release_point(stmt) {
-            if let Statement::ExpressionStatement(expr) = stmt {
-                invalidate_expression_writes(&mut self.write_counts, active, &expr.expression);
-            }
-            // Argument evaluation precedes release and can throw with the checkout held.
-            let at = if arguments_may_throw {
-                if self.track_throws {
-                    exits.add(Exit::Throw, active, stmt.span().start);
-                }
+        if let Some((name, call)) = release_point(stmt) {
+            let at = if self.release_arguments(active, name, call, exits) {
                 extend(active, stmt.span().end);
-                point
+                call.span.end - 1
             } else {
                 stmt.span().start
             };
             close_name(active, name, at, self.owner, self.out);
+            // The method runs after all stores. Only the receiver's checkout
+            // has been discharged if this invocation throws.
+            if self.track_throws && !active.is_empty() {
+                exits.add(Exit::Throw, active, call.span.end);
+            }
             return true;
         }
         let initialized_guard = matches!(stmt, Statement::IfStatement(branch) if initialized_guard_read(&branch.test, active));
@@ -101,6 +100,9 @@ impl Flow<'_> {
             | Statement::BreakStatement(_)
             | Statement::ContinueStatement(_) => {
                 extend(active, stmt.span().end);
+                if let Statement::ThrowStatement(thrown) = stmt {
+                    invalidate_expression_writes(&mut self.write_counts, active, &thrown.argument);
+                }
                 flush(active, self.owner, self.out);
                 exits.add(Exit::from_statement(stmt), active, stmt.span().end);
                 active.clear();
@@ -133,6 +135,16 @@ impl Flow<'_> {
             }
             let end = item.span.end;
             if let Some(init) = &item.init {
+                if decl.kind.is_const()
+                    && matches!(
+                        crate::syntax_helpers::unwrap_ts_wrappers(init),
+                        oxc_ast::ast::Expression::ObjectExpression(_)
+                    )
+                {
+                    if let oxc_ast::ast::BindingPattern::BindingIdentifier(id) = &item.id {
+                        self.object_constants.insert(id.name.to_string());
+                    }
+                }
                 self.bind_declaration(&item.id, init, active, exits, end);
             } else {
                 extend(active, end);
@@ -171,3 +183,5 @@ pub(super) fn may_throw(stmt: &Statement<'_>) -> bool {
 #[cfg(test)]
 #[path = "extract_held_client_flow_tests.rs"]
 mod flow_tests;
+
+include!("extract_held_client_release_arguments.rs");

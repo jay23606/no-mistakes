@@ -57,6 +57,7 @@ pub(super) fn identifier_written_before(writes: &[Vec<String>], expr: &Expressio
 #[derive(Default)]
 struct WriteVisitor {
     names: Vec<String>,
+    hoisted: Vec<String>,
 }
 
 impl<'a> Visit<'a> for WriteVisitor {
@@ -91,7 +92,49 @@ impl<'a> Visit<'a> for WriteVisitor {
             ),
             _ => return,
         };
-        self.iife_writes(params, body, expression, name);
+        self.iife_writes(call, params, body, expression, name);
+    }
+
+    fn visit_statement(&mut self, statement: &oxc_ast::ast::Statement<'a>) {
+        let locals = match statement {
+            oxc_ast::ast::Statement::BlockStatement(block) => {
+                super::extract_held_client_flow::statement_locals(&block.body)
+            }
+            _ => super::extract_held_client_flow_control::loop_head::names(statement),
+        };
+        self.scoped(locals, |visitor| walk::walk_statement(visitor, statement));
+    }
+
+    fn visit_catch_clause(&mut self, clause: &oxc_ast::ast::CatchClause<'a>) {
+        let names = clause
+            .param
+            .iter()
+            .flat_map(|p| p.pattern.get_binding_identifiers())
+            .map(|id| id.name.as_str())
+            .collect();
+        self.scoped(names, |visitor| walk::walk_catch_clause(visitor, clause));
+    }
+
+    fn visit_static_block(&mut self, block: &oxc_ast::ast::StaticBlock<'a>) {
+        // Static blocks execute immediately but own their var declarations.
+        let mut nested = Self::default();
+        walk::walk_static_block(&mut nested, block);
+        let locals = super::extract_held_client_flow::statement_locals(&block.body);
+        self.names.extend(
+            nested
+                .names
+                .into_iter()
+                .filter(|name| !nested.hoisted.contains(name) && !locals.contains(&name.as_str())),
+        );
+    }
+
+    fn visit_variable_declaration(&mut self, decl: &oxc_ast::ast::VariableDeclaration<'a>) {
+        if decl.kind.is_var() {
+            for item in &decl.declarations {
+                self.hoisted.extend(super::binding_names(&item.id));
+            }
+        }
+        walk::walk_variable_declaration(self, decl);
     }
 
     fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
@@ -109,57 +152,48 @@ pub(super) fn capture_operand_writes(
         Expression::AssignmentExpression(assign) => &assign.right,
         other => other,
     };
-    let writes = written_identifiers(nested);
-    let captured = (!writes.is_empty()
-        && matches!(unwrap_ts_wrappers(nested), Expression::ArrayExpression(_)))
-    .then(|| active.to_vec());
-    for name in writes {
-        for hold in active.iter_mut() {
-            hold.names.retain(|alias| alias != &name);
+    if let Expression::ArrayExpression(array) = unwrap_ts_wrappers(nested) {
+        let mut captured = None;
+        for item in &array.elements {
+            use oxc_ast::ast::ArrayExpressionElement;
+            let value = match item {
+                ArrayExpressionElement::SpreadElement(spread) => &spread.argument,
+                _ => match item.as_expression() {
+                    Some(value) => value,
+                    None => continue,
+                },
+            };
+            let writes = written_identifiers(value);
+            if !writes.is_empty() {
+                captured.get_or_insert_with(|| active.to_vec());
+                detach_writes(active, value, writes);
+            }
         }
+        return captured;
     }
-    captured
+    detach_writes(active, nested, written_identifiers(nested));
+    None
 }
 
-impl WriteVisitor {
-    // Call arguments have already run in the caller. Only writes from the
-    // invoked body that escape its local bindings can change caller aliases.
-    fn iife_writes<'a>(
-        &mut self,
-        params: &FormalParameters<'a>,
-        body: Option<&FunctionBody<'a>>,
-        expression: Option<&Expression<'a>>,
-        name: Option<&str>,
-    ) {
-        let mut nested = Self::default();
-        let mut locals = crate::fx::FxHashSet::default();
-        locals.extend(name);
-        for id in params
-            .items
-            .iter()
-            .flat_map(|p| p.pattern.get_binding_identifiers())
-            .chain(
-                params
-                    .rest
-                    .iter()
-                    .flat_map(|p| p.rest.argument.get_binding_identifiers()),
-            )
+// A direct copy from a still-live alias preserves that checkout. Check the
+// source after earlier elements, never against the initial snapshot.
+fn detach_writes(active: &mut [Hold], value: &Expression<'_>, writes: Vec<String>) {
+    let source = match unwrap_ts_wrappers(value) {
+        Expression::AssignmentExpression(assign)
+            if assign.operator == oxc_ast::ast::AssignmentOperator::Assign
+                && matches!(assign.left, AssignmentTarget::AssignmentTargetIdentifier(_)) =>
         {
-            locals.insert(id.name.as_str());
+            unwrap_ts_wrappers(&assign.right).get_identifier_reference()
         }
-        if let Some(body) = body {
-            locals.extend(super::extract_held_client_flow::statement_locals(
-                &body.statements,
-            ));
-            walk::walk_function_body(&mut nested, body);
-        } else if let Some(expression) = expression {
-            nested.visit_expression(expression);
+        _ => None,
+    };
+    for name in writes {
+        for hold in active.iter_mut() {
+            if !source.is_some_and(|id| hold.names.iter().any(|alias| alias == id.name.as_str())) {
+                hold.names.retain(|alias| alias != &name);
+            }
         }
-        self.names.extend(
-            nested
-                .names
-                .into_iter()
-                .filter(|name| !locals.contains(name.as_str())),
-        );
     }
 }
+
+include!("extract_held_client_invoked.rs");
