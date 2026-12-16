@@ -2,8 +2,13 @@ use super::{disable_directives, NamedDisableDirective};
 use crate::codebase::rules::test_no_duplicate_bodies;
 use std::path::Path;
 
+#[path = "host_tree_comments.rs"]
+mod host_tree_comments;
 #[path = "rust_docs.rs"]
 mod rust_docs;
+#[path = "rust_scan.rs"]
+mod rust_scan;
+use host_tree_comments::host_comments;
 
 /// Audit only comments in the host language, never documentation examples or literals.
 pub(crate) fn audit_directives_for_path(
@@ -22,14 +27,17 @@ pub(crate) fn audit_directives_for_path(
         return ordinary(disable_directives(&markdown_comments(source), false));
     }
     if extension.eq_ignore_ascii_case("rs") {
-        let (comments, blocks) = rust_comments(source);
-        let mut found = ordinary(disable_directives(&comments, false));
-        found.extend(
-            rust_docs::directives(&comments, source, &blocks)
-                .into_iter()
-                .map(|item| (item, true)),
-        );
-        return found;
+        return rust_scan::directives(source);
+    }
+    let host = if extension.eq_ignore_ascii_case("rb") {
+        Some(tree_sitter_ruby::LANGUAGE.into())
+    } else if extension.eq_ignore_ascii_case("sh") || extension.eq_ignore_ascii_case("bash") {
+        Some(tree_sitter_bash::LANGUAGE.into())
+    } else {
+        None
+    };
+    if let Some(comments) = host.and_then(|language| host_comments(source, &language)) {
+        return ordinary(disable_directives(&comments, false));
     }
     let mut directives = disable_directives(source, true);
     if let Some(javascript) = javascript {
@@ -82,117 +90,4 @@ fn markdown_comments(source: &str) -> String {
         }
     }
     String::from_utf8(output).expect("mask preserves UTF-8")
-}
-
-pub(super) fn rust_comments(source: &str) -> (String, Vec<std::ops::Range<usize>>) {
-    let mut docs = Vec::new();
-    let bytes = source.as_bytes();
-    let mut output = bytes.to_vec();
-    mask(&mut output);
-    let mut index = 0;
-    let preamble = source.trim_start_matches('\u{FEFF}');
-    if preamble.starts_with("#!") && !preamble.starts_with("#![") {
-        let start = source.len() - preamble.len();
-        output[start..start + 2].copy_from_slice(b"#!");
-        index = start + preamble.find('\n').unwrap_or(preamble.len());
-    }
-    while index < bytes.len() {
-        if bytes[index..].starts_with(b"//") {
-            let start = index;
-            index += bytes[index..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .unwrap_or(bytes.len() - index);
-            output[start..index].copy_from_slice(&bytes[start..index]);
-        } else if bytes[index..].starts_with(b"/*") {
-            let start = index;
-            let doc = bytes[index..].starts_with(b"/*!")
-                || (bytes[index..].starts_with(b"/**")
-                    && !bytes[index..].starts_with(b"/***")
-                    && !bytes[index..].starts_with(b"/**/"));
-            // Keep the outer framing so a license header is still a comment
-            // before a file directive; nested framing stays masked.
-            output[index..index + 2].copy_from_slice(b"/*");
-            index += 2;
-            let mut depth = 1;
-            while index < bytes.len() && depth > 0 {
-                if bytes[index..].starts_with(b"/*") {
-                    depth += 1;
-                    index += 2;
-                } else if bytes[index..].starts_with(b"*/") {
-                    depth -= 1;
-                    if depth == 0 {
-                        output[index..index + 2].copy_from_slice(b"*/");
-                    }
-                    index += 2;
-                } else {
-                    index += 1;
-                }
-            }
-            if doc {
-                docs.push(start..index);
-            }
-        } else if let Some(end) = rust_literal_end(bytes, index) {
-            index = end;
-        } else {
-            index += 1;
-        }
-    }
-    (
-        String::from_utf8(output).expect("mask preserves UTF-8"),
-        docs,
-    )
-}
-
-fn rust_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes[start] == b'r' {
-        let hashes = bytes[start + 1..]
-            .iter()
-            .take_while(|byte| **byte == b'#')
-            .count();
-        let quote = start + 1 + hashes;
-        if bytes.get(quote) == Some(&b'"') {
-            let mut end = quote + 1;
-            while end < bytes.len() {
-                if bytes[end] == b'"'
-                    && bytes
-                        .get(end + 1..end + 1 + hashes)
-                        .is_some_and(|tail| tail.iter().all(|byte| *byte == b'#'))
-                {
-                    return Some(end + 1 + hashes);
-                }
-                end += 1;
-            }
-            return Some(bytes.len());
-        }
-    }
-    let quote = bytes[start];
-    if !matches!(quote, b'"' | b'\'') {
-        return None;
-    }
-    // A Rust lifetime has no closing apostrophe after its identifier.
-    if quote == b'\''
-        && bytes
-            .get(start + 1)
-            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_' || *byte >= 128)
-    {
-        let length = bytes[start + 1..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_' || **byte >= 128)
-            .count();
-        if bytes.get(start + 1 + length) != Some(&b'\'') {
-            return None;
-        }
-    }
-    let mut end = start + 1;
-    while end < bytes.len() {
-        if bytes[end] == b'\\' {
-            end = (end + 2).min(bytes.len());
-        } else if bytes[end] == quote {
-            return Some(end + 1);
-        } else {
-            end += 1;
-        }
-    }
-    Some(bytes.len())
 }
