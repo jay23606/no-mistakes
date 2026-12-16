@@ -87,7 +87,7 @@ impl<'a> Evaluation<'a> {
     ) {
         let opts = self.opts;
         for call in &file.calls {
-            if opts.fail_unanalyzable && call.is_unanalyzable() {
+            if self.has_permanent_columns() && opts.fail_unanalyzable && call.is_unanalyzable() {
                 emit(sql_finding(
                     rel,
                     call.line.max(1) as usize,
@@ -107,6 +107,11 @@ impl<'a> Evaluation<'a> {
         mut advise: impl FnMut(SqlObligationVerdict),
     ) {
         let opts = self.opts;
+        let schema_file = self.schema_by_path.get(file.path.as_path()).copied();
+        // Historical columns activate native migrations only.
+        if schema_file.is_none() && !self.has_permanent_columns() {
+            return;
+        }
         if opts.fail_unanalyzable && file.parse_failed {
             for (site, line) in
                 catalog::unhandled_failures(file, self.applied.get(file.path.as_path()))
@@ -122,19 +127,13 @@ impl<'a> Evaluation<'a> {
                 );
             }
         }
-        let schema_file = self.schema_by_path.get(file.path.as_path()).copied();
-        let mut temp_cursor = schema_file
-            .filter(|file_facts| self.temp_prefixes.contains_key(file_facts.path.as_path()))
-            .map(|file_facts| {
-                catalog::TemporaryCursor::with_permanent(
-                    self.temp_prefixes
-                        .get(file_facts.path.as_path())
-                        .cloned()
-                        .unwrap_or_default(),
-                    file_facts,
-                    opts,
-                )
-            });
+        let mut temp_cursor = schema_file.and_then(|schema| {
+            let prefix = self.temp_prefixes.get(schema.path.as_path())?;
+            Some(
+                catalog::TemporaryCursor::with_permanent(prefix.clone(), schema, opts)
+                    .at_position(),
+            )
+        });
         let mut uses: Vec<_> = file
             .selects
             .iter()

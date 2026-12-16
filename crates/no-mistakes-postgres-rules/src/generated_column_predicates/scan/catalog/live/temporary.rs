@@ -19,7 +19,7 @@ pub(in super::super::super) fn has_tracked_temporary_tables(
     file: &SqlSchemaFileFacts,
     opts: &CompiledOptions,
 ) -> bool {
-    if super::permanent::has_moves(file) && transient::tracks_permanent(permanent, file, opts) {
+    if permanent.is_some() && transient::tracks_permanent(permanent, file, opts) {
         return true;
     }
     if !has_temporary_tables(file) {
@@ -59,11 +59,7 @@ impl<'a> TemporaryCursor<'a> {
         file: &'a SqlSchemaFileFacts,
         opts: &'a CompiledOptions,
     ) -> Self {
-        let live_permanent: BTreeSet<String> = tables
-            .keys()
-            .filter(|key| !key.starts_with("pg_temp."))
-            .cloned()
-            .collect();
+        let live_permanent = tables.keys().cloned().collect();
         Self {
             file,
             opts,
@@ -75,8 +71,6 @@ impl<'a> TemporaryCursor<'a> {
             tables,
             temp_keys: BTreeSet::new(),
             columns: ColumnIndex {
-                // For moves, the permanent index is rebuilt at the query position,
-                // including any transient DDL that will later roll back.
                 live_permanent: (!super::permanent::has_moves(file)).then_some(live_permanent),
                 ..ColumnIndex::default()
             },
@@ -84,6 +78,16 @@ impl<'a> TemporaryCursor<'a> {
             tracked: Vec::new(),
             tracked_dirty: false,
         }
+    }
+
+    pub(in super::super::super) fn at_position(mut self) -> Self {
+        // An early report may create scratch tables before the deployed
+        // schema appears in path order. Keep its completed permanent index.
+        if !self.tables.is_empty() || super::permanent::starts_history(self.file) {
+            self.moves = true;
+            self.columns.live_permanent = None;
+        }
+        self
     }
 
     pub(in super::super::super) fn advance_before(&mut self, pos: (usize, usize)) {
