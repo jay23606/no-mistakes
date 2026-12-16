@@ -30,14 +30,21 @@ pub(crate) fn generate_configured_plan_with_prepared(
         forced_fallback,
         discovered_tests,
         prepared,
-        timing,
+        mut timing,
     } = inputs;
+    // Early Cargo fallbacks need the same manifest targets, without module filters.
+    let cargo_view = (framework == TestFramework::Cargo).then(|| {
+        let (graph, _) = graph::prepared_graph(prepared, timing.as_deref_mut())?;
+        build_cargo_plan_view(args, root, config, graph, discovered_tests, changed_files)
+    }).transpose()?;
     let early_outcome = crate::perf_trace::trace("tests_plan.fallback", || -> Result<_> {
         let env = configured_environment(args, framework, config)?;
-        let all_tests = discovered_tests.tests.clone();
+        // A possible Cargo host must not suppress a configured trigger for source edits.
+        let fallback_tests = cargo_view.as_ref().map_or(discovered_tests, |view| &view.unfiltered_discovered);
+        let all_tests = fallback_tests.tests.clone();
         let vitest_setup_warnings =
             vitest_setup_fallback::framework_warnings(framework, root, prepared.vitest_projects());
-        let all_test_set: HashSet<PathBuf> = all_tests.iter().cloned().collect();
+        let all_test_set: HashSet<PathBuf> = discovered_tests.tests.iter().cloned().collect();
         let effective_limit = override_limit(env.limit.as_ref(), args);
         let has_global_limit = effective_limit.is_some();
         let dependency_triggers = dependency_triggers(
@@ -53,7 +60,7 @@ pub(crate) fn generate_configured_plan_with_prepared(
         }) {
             let mut plan = fallback_plan(root, &all_tests, request);
             plan.warnings.extend(vitest_setup_warnings);
-            attach_targets(&mut plan, root, discovered_tests);
+            attach_targets(&mut plan, root, fallback_tests);
             plan.warnings.extend(prepared.tsconfig_warnings());
             return Ok(Ok(plan));
         }
@@ -71,9 +78,6 @@ pub(crate) fn generate_configured_plan_with_prepared(
     };
 
     let (graph, json_assets) = graph::prepared_graph(prepared, timing)?;
-    let cargo_view = (framework == TestFramework::Cargo)
-        .then(|| build_cargo_plan_view(args, root, config, graph, discovered_tests, changed_files))
-        .transpose()?;
     let discovered_tests = cargo_view
         .as_ref()
         .map_or(discovered_tests, |view| &view.filtered_discovered);
