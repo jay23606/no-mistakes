@@ -226,6 +226,33 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
         {
           "file": "src/checkouts.ts",
           "import": "fetch",
+          "line": 111,
+          "message": "This awaited call runs while a pooled client is checked out. Move it outside the transaction or release the client first.",
+          "rule": "postgres-held-client-imported-calls",
+          "sourceLine": "await fetch(\"https://example.invalid/shadowed-leak\");",
+          "target": "external-call"
+        },
+        {
+          "file": "src/checkouts.ts",
+          "import": "fetch",
+          "line": 149,
+          "message": "This awaited call runs while a pooled client is checked out. Move it outside the transaction or release the client first.",
+          "rule": "postgres-held-client-imported-calls",
+          "sourceLine": "await fetch(\"https://example.invalid/while-leak\");",
+          "target": "external-call"
+        },
+        {
+          "file": "src/checkouts.ts",
+          "import": "fetch",
+          "line": 185,
+          "message": "This awaited call runs while a pooled client is checked out. Move it outside the transaction or release the client first.",
+          "rule": "postgres-held-client-imported-calls",
+          "sourceLine": "await fetch(\"https://example.invalid/release-argument-leak\");",
+          "target": "external-call"
+        },
+        {
+          "file": "src/checkouts.ts",
+          "import": "fetch",
           "line": 32,
           "message": "This awaited call runs while a pooled client is checked out. Move it outside the transaction or release the client first.",
           "rule": "postgres-held-client-imported-calls",
