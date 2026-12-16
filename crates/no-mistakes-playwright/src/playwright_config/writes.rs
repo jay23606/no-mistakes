@@ -109,7 +109,27 @@ pub(super) fn filter_bindings<'a>(
         super::ast_nav::default_export_object(program, bindings).map(|(object, _)| object.span);
     writes.invalidate(profile);
     for symbol in scope.iter_bindings_in(scope.root_scope_id()) {
-        if !scope.symbol_redeclarations(symbol).is_empty() {
+        // Bare var and type declarations do not change the runtime value.
+        let mut initialized = false;
+        if scope.symbol_redeclarations(symbol).iter().any(|decl| {
+            if !decl.flags.is_value() {
+                return false;
+            }
+            match semantic.nodes().kind(decl.declaration) {
+                oxc_ast::AstKind::VariableDeclarator(var) => {
+                    // Loop heads assign on each iteration without an initializer.
+                    use oxc_span::GetSpan;
+                    let head = match semantic.nodes().ancestor_kinds(decl.declaration).nth(1) {
+                        Some(oxc_ast::AstKind::ForOfStatement(stmt)) => Some(stmt.left.span()),
+                        Some(oxc_ast::AstKind::ForInStatement(stmt)) => Some(stmt.left.span()),
+                        _ => None,
+                    };
+                    head.is_some_and(|span| span.contains_inclusive(var.span))
+                        || (var.init.is_some() && std::mem::replace(&mut initialized, true))
+                }
+                _ => true,
+            }
+        }) {
             writes.invalid.insert(symbol, Mutation::Write);
         }
     }

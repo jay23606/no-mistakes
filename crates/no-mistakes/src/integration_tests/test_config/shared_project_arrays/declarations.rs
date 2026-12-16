@@ -40,13 +40,16 @@ pub(in crate::integration_tests::test_config) fn named_export_options<T>(
         if let Some(import) = ctx.imports.get(&local).cloned() {
             return Some((ops.imported_options)(&import, ctx));
         }
-        return None;
+        // A matching runtime export shadows export * even when its factory
+        // was filtered. Only an absent name may fall through to star lookup.
+        return Some(Ok(Vec::new()));
     }
     None
 }
 
 pub(in crate::integration_tests::test_config) fn declaration_options<T>(
     declaration: &Declaration<'_>,
+    require_stable: bool,
     exported: &str,
     ctx: &mut Context<'_, '_>,
     ops: &DeclarationOps<T>,
@@ -54,6 +57,14 @@ pub(in crate::integration_tests::test_config) fn declaration_options<T>(
     match declaration {
         Declaration::VariableDeclaration(declaration) => {
             for declarator in &declaration.declarations {
+                // Direct exports must respect the same filtered environment as aliases.
+                if require_stable
+                    && binding_name(&declarator.id) == Some(exported)
+                    && declarator.init.is_some()
+                    && !ctx.bindings.contains_key(exported)
+                {
+                    return Some(Ok(Vec::new()));
+                }
                 if let Some(options) = declarator_options(declarator, exported, ctx, ops) {
                     return Some(options);
                 }
@@ -64,7 +75,12 @@ pub(in crate::integration_tests::test_config) fn declaration_options<T>(
             if function.id.as_ref().map(|id| id.name.as_str()) == Some(exported)
                 && function.body.is_some() =>
         {
-            Some(default_function_options(function.body.as_deref(), ctx, ops))
+            let body = if require_stable {
+                ctx.functions.get(exported).copied()
+            } else {
+                function.body.as_deref()
+            };
+            Some(default_function_options(body, ctx, ops))
         }
         _ => None,
     }

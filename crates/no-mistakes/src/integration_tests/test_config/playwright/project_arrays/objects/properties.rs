@@ -134,7 +134,10 @@ pub(super) fn merge_property(
         Some("testDir") => {
             // A later spread or declaration can replace an unreadable directory.
             options.directory_accessor = None;
-            options.directory_unknown = false;
+            // Only imported modules are in the active import stack. A local
+            // dynamic testDir must still give the caller its strict diagnostic.
+            options.directory_unknown = ctx.seen.contains(ctx.path)
+                && matches!(value, Expression::Identifier(id) if ctx.reassigned.contains(id.name.as_str()));
             let directory = shared::required_string(value, ctx.source, "testDir");
             options.directory_error = directory.as_ref().err().map(ToString::to_string);
             options.test_dir = directory.ok();
