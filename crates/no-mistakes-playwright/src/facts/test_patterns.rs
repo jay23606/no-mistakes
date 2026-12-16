@@ -15,6 +15,17 @@ pub struct Patterns {
 }
 
 impl Patterns {
+    pub fn project_ignore(root: Option<Self>, project: Option<Self>, fallback: bool) -> Self {
+        // A project may override root ignores. Only use the effective value
+        // for rejection, preserving the existing resolved catalog projection.
+        if fallback {
+            return project.or(root).unwrap_or_default();
+        }
+        let mut values = root.unwrap_or_default();
+        values.extend(project.unwrap_or_default());
+        values
+    }
+
     pub fn opaque_spread(span: oxc_span::Span, source: &str, path: &Path, key: &str) -> Self {
         let line = source[..span.start as usize]
             .bytes()
@@ -112,10 +123,32 @@ impl Patterns {
 }
 
 /// Extra matching information alongside the legacy public string-glob fields.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PatternOptions {
     pub test_match: Patterns,
     pub test_ignore: Patterns,
+}
+
+impl PatternOptions {
+    /// With no testDir, any relative glob or unknown alternative may include
+    /// the file. A literal ignore regex alone is enough to exclude it.
+    pub fn may_match(&self, path: &Path) -> bool {
+        let Some(native) = path.to_str() else {
+            return true;
+        };
+        self.may_match_paths(native, &super::paths::slash_path(path))
+    }
+
+    pub fn may_match_paths(&self, native: &str, portable: &str) -> bool {
+        let matches = |patterns: &Patterns| {
+            patterns.regexes.iter().any(|regex| {
+                regex.is_match(native) || (native != portable && regex.is_match(portable))
+            })
+        };
+        let include = &self.test_match;
+        (!include.globs.is_empty() || !include.warnings.is_empty() || matches(include))
+            && !matches(&self.test_ignore)
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -111,4 +111,5 @@ pub(crate) type ConfigProject = no_mistakes_rules_testing::vitest_project_merge:
     crate::codebase::playwright_facts::test_patterns::PatternWarning,
     VitestSetupDependency,
     DeclaredDeadlines,
+    crate::codebase::playwright_facts::test_patterns::PatternOptions,
 >;
