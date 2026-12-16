@@ -4,7 +4,7 @@ use crate::facts::{
     DynamoOpKind, DynamoOperationFact, DynamoPaginationState as Pagination,
     DynamoRetryState as Retry, StaticValue,
 };
-use crate::flow_index::{Binding, FlowIndex, Loop, Response};
+use crate::flow_index::{Binding, FlowIndex, Loop, Response, ITEMS, KEYS};
 
 pub(crate) fn has_any(text: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|p| text.contains(p))
@@ -37,6 +37,8 @@ impl FlowIndex {
                 )
             }
             DynamoOpKind::Query | DynamoOpKind::Scan => {
+                fact.ambiguous_pagination_response =
+                    response.ambiguous_items && !matches!(fact.limit, StaticValue::Known(1));
                 fact.pagination = if fact.in_loop
                     && response
                         .cursor
@@ -44,14 +46,16 @@ impl FlowIndex {
                         .is_some_and(|key| scope.reaches(key, Binding::Token(call)))
                 {
                     pagination(scope.bounded)
-                } else if returned
-                    || matches!(fact.limit, StaticValue::Known(1))
-                    || (token && !matches!(fact.limit, StaticValue::Unknown))
-                {
+                } else if matches!(fact.limit, StaticValue::Known(1)) {
+                    Pagination::SinglePageExplicit
+                } else if response.definite_items_return {
+                    fact.ambiguous_pagination_response = false;
+                    Pagination::ContinuationTokenDropped
+                } else if returned || (token && !matches!(fact.limit, StaticValue::Unknown)) {
                     Pagination::SinglePageExplicit
                 } else if token {
                     Pagination::ContinuationTokenHandled
-                } else if response.items || lost {
+                } else if lost || (response.items && !response.ambiguous_items) {
                     Pagination::ContinuationTokenDropped
                 } else {
                     Pagination::Unknown
@@ -110,7 +114,7 @@ fn retry_with_backoff(scope: &Loop, backoff: bool) -> Retry {
 
 impl Response {
     pub fn subset_retry(&self, scope: &Loop, call: usize) -> bool {
-        matches!(self.requests.as_slice(), [Some(id)] if !scope.child_writes.contains_key(id) && scope.reaches(id, Binding::Subset(call)))
+        matches!(self.requests.as_slice(), [Some(id)] if !scope.child_writes.contains_key(id) && scope.reaches(id, Binding::Subset(call, ITEMS | KEYS)))
     }
 
     pub fn full_batch(&self, scope: &Loop, call: usize) -> bool {

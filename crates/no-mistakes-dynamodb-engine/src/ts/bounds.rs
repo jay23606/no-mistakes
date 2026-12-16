@@ -59,7 +59,7 @@ fn cap(expr: &Expression<'_>, exit: bool, advances: &impl Fn(&str, bool) -> bool
     }
 }
 
-fn increment<'a>(expr: &'a Expression<'_>) -> Option<&'a str> {
+pub(super) fn increment<'a>(expr: &'a Expression<'_>) -> Option<&'a str> {
     match expr {
         Expression::UpdateExpression(step) if step.operator == UpdateOperator::Increment => {
             step.argument.get_identifier_name()
@@ -81,10 +81,7 @@ impl FlowIndex {
             self.visit_for_statement_init(init);
         }
         let outer = self.enter_loop(stmt.span.start as usize);
-        if let Some(test) = &stmt.test {
-            self.visit_expression(test);
-        }
-        self.visit_statement(&stmt.body);
+        self.visit_guarded_loop_body(stmt);
         if let Some(update) = &stmt.update {
             if let Some(paths) = self.batch_paths() {
                 // The update also runs after continue.

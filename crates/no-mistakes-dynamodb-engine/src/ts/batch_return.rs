@@ -1,50 +1,14 @@
 use super::control_flow::name;
 use super::literals::{prop_key_name, unwrap_ast};
-use crate::flow_index::{Binding, FlowIndex, Request};
+use crate::flow_index::{Binding, FlowIndex};
 use oxc_ast::ast::{Expression, ObjectPropertyKind, ReturnStatement};
 use rustc_hash::FxHashSet;
 
+mod guards;
+
+pub(super) use guards::LeftoversGuard;
+
 impl FlowIndex {
-    pub(super) fn leftovers_guard(&self, test: &Expression<'_>) -> Option<(Request, bool)> {
-        use oxc_syntax::operator::BinaryOperator::{StrictEquality, StrictInequality};
-        let (id, on_true) = match unwrap_ast(test) {
-            Expression::Identifier(id) => (id.name.to_string(), false),
-            Expression::UnaryExpression(expr) if expr.operator.is_not() => {
-                (name(&expr.argument)?, true)
-            }
-            Expression::BinaryExpression(expr)
-                if matches!(expr.operator, StrictEquality | StrictInequality) =>
-            {
-                let other = if self.absence_literal(&expr.right) {
-                    &expr.left
-                } else if self.absence_literal(&expr.left) {
-                    &expr.right
-                } else {
-                    return None;
-                };
-                (name(other)?, expr.operator == StrictEquality)
-            }
-            _ => return None,
-        };
-        Some((self.request(&id), on_true))
-    }
-
-    fn absence_literal(&self, expr: &Expression<'_>) -> bool {
-        match unwrap_ast(expr) {
-            Expression::NullLiteral(_) => true,
-            Expression::Identifier(id) => self.timers.global_undefined(id),
-            _ => false,
-        }
-    }
-
-    pub(super) fn apply_leftovers_guard(&mut self, guard: Option<&(Request, bool)>, branch: bool) {
-        if let Some((source, on_true)) = guard {
-            if let Some(paths) = self.batch_paths().filter(|_| *on_true == branch) {
-                paths.no_leftovers(source);
-            }
-        }
-    }
-
     pub(super) fn record_discarded_leftovers(&mut self) {
         let calls: FxHashSet<_> = self
             .batch_paths()
@@ -62,6 +26,16 @@ impl FlowIndex {
             .into_iter()
             .flat_map(|paths| paths.stripped_calls())
             .collect();
+        if stmt.argument.is_none() {
+            let calls: Vec<_> = self
+                .batch_paths()
+                .into_iter()
+                .flat_map(|paths| paths.observed_leftovers())
+                .collect();
+            for (call, fields) in calls {
+                self.calls.entry(call).or_default().bare_return_loss |= fields;
+            }
+        }
         if let Some(id) = stmt.argument.as_ref().and_then(name) {
             self.forward_subset(&id, &mut stripped);
         }
@@ -101,14 +75,14 @@ impl FlowIndex {
     }
 
     fn forward_subset(&mut self, id: &str, stripped: &mut FxHashSet<usize>) {
-        let Some(Binding::Subset(call)) = self.binding(id) else {
+        let Some(binding @ Binding::Subset(call, _)) = self.binding(id) else {
             return;
         };
         if self
             .calls
             .get(&call)
             .is_some_and(|response| response.chunk_request)
-            && self.proves_return_binding(id, Binding::Subset(call))
+            && self.proves_return_binding(id, binding)
             && stripped.remove(&call)
         {
             self.calls.entry(call).or_default().batch_forwarded = true;

@@ -1,14 +1,17 @@
+mod guards;
 mod proof;
 
 use super::{Binding, FlowIndex, Request};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Path {
     send: Option<usize>,
     before: FxHashMap<Request, Option<Binding>>,
     after: FxHashMap<Request, Option<Binding>>,
     stripped: FxHashSet<usize>,
+    observed_leftovers: bool,
+    absent_leftovers: u8,
     no_leftovers: FxHashSet<usize>,
     delayed_before: bool,
     delayed_after: bool,
@@ -43,6 +46,8 @@ pub(crate) struct BatchPaths {
     pub switches: Vec<Vec<Path>>,
     pub chunk: Option<Request>,
     pub guard: bool,
+    pub conditional_expression: bool,
+    pub truthy_at_entry: Option<Request>,
     pub labeled: bool,
     pub unsupported: bool,
     pub unproven_update: bool,
@@ -63,6 +68,8 @@ impl Default for BatchPaths {
             switches: Vec::new(),
             chunk: None,
             guard: false,
+            conditional_expression: false,
+            truthy_at_entry: None,
             labeled: false,
             unsupported: false,
             unproven_update: false,
@@ -84,6 +91,8 @@ impl BatchPaths {
     pub fn send(&mut self, call: usize) {
         for path in &mut self.live {
             self.unsupported |= path.send.replace(call).is_some();
+            path.observed_leftovers = false;
+            path.absent_leftovers = 0;
         }
     }
 
@@ -96,45 +105,12 @@ impl BatchPaths {
 
     // A finalizer can run on several paths with different receiver bindings.
     // An exiting path must not invalidate the subset on a continuing path.
-    pub fn write_subset(&mut self, id: &Request, source: &Request, call: usize) {
+    pub fn write_subset(&mut self, id: &Request, source: &Request, call: usize, field: u8) {
         for path in &mut self.live {
             let value = (path.value(source) == Some(Some(Binding::Call(call))))
-                .then_some(Binding::Subset(call));
+                .then_some(Binding::Subset(call, field));
             path.set(id, value);
         }
-    }
-
-    pub fn strip(&mut self, call: usize) {
-        for path in &mut self.live {
-            path.stripped.insert(call);
-        }
-    }
-
-    pub fn no_leftovers(&mut self, source: &Request) {
-        for path in &mut self.live {
-            if let Some(Some(Binding::Subset(call))) = path.value(source) {
-                if path.send == Some(call) {
-                    path.no_leftovers.insert(call);
-                }
-            }
-        }
-    }
-
-    pub fn drops_leftovers(&self, call: usize) -> bool {
-        self.live
-            .iter()
-            .chain(&self.continuing)
-            .any(|path| path.stripped.contains(&call) && !path.no_leftovers.contains(&call))
-    }
-
-    pub fn stripped_calls(&self) -> impl Iterator<Item = usize> + '_ {
-        self.live
-            .iter()
-            .flat_map(|path| path.stripped.difference(&path.no_leftovers).copied())
-    }
-
-    pub fn may_be_stripped(&self, call: usize) -> bool {
-        self.live.iter().any(|path| path.stripped.contains(&call))
     }
 
     pub fn proves_binding(&self, id: &Request, binding: Binding) -> bool {

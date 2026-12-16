@@ -117,11 +117,12 @@ impl FlowIndex {
             Expression::StaticMemberExpression(member) => name(&member.object),
             _ => None,
         };
-        if let (Some(Binding::Subset(call)), Some(source)) = (value, receiver) {
-            self.record_subset_read(target.name.as_str(), &source, call);
+        if let (Some(Binding::Subset(call, field)), Some(source)) = (value, receiver) {
+            self.record_subset_read(target.name.as_str(), &source, call, field);
         } else {
             self.record_assignment(target.name.as_str(), value, alias.as_deref());
         }
+        self.widen_nested_response_assignment(target.name.as_str(), value);
         // Overlay writes in conditional scopes so they cannot replace the binding on other paths.
         self.bind_value(target.name.to_string(), value);
     }

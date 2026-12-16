@@ -4,7 +4,7 @@ mod children;
 mod continuing;
 mod fields;
 
-pub(crate) use fields::Fields;
+pub(crate) use fields::{response_mask, subset_mask, Fields, CURSOR, ITEMS, KEYS};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -12,9 +12,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(crate) enum Binding {
     Written,
     Call(usize),
+    ResponseAlternatives(usize),
     PropertyKey(u8),
+    NumericConstant,
     Token(usize),
-    Subset(usize),
+    SavedItems(usize),
+    Subset(usize, u8),
 }
 
 // An inner pattern with the same spelling must not mutate the outer request.
@@ -23,6 +26,8 @@ pub(crate) type Request = (String, Option<usize>);
 #[derive(Default)]
 pub(crate) struct Response {
     pub items: bool,
+    pub ambiguous_items: bool,
+    pub definite_items_return: bool,
     pub token: bool,
     pub returned: bool,
     pub loss: fields::Loss,
@@ -31,6 +36,7 @@ pub(crate) struct Response {
     pub batch_forwarded: bool,
     pub chunk_request: bool,
     pub batch_lost: bool,
+    pub bare_return_loss: u8,
     pub requests: Vec<Option<Request>>,
     pub take: bool,
     pub fixed_request: bool,
@@ -76,11 +82,13 @@ struct ExitFrame {
 #[derive(Default)]
 pub(crate) struct FlowIndex {
     pub function_base: usize,
-    pub track_response_rhs: bool,
     pub mutations: FxHashMap<usize, fields::Fields>,
     pub setters: FxHashMap<usize, Request>,
     pub timers: crate::ts::delay::Timers,
     pub calls: FxHashMap<usize, Response>,
+    pub response_alternatives: Vec<(Binding, Option<Binding>)>,
+    pub visited_ambiguous_items: FxHashSet<usize>,
+    pub excluded_cursor_origin: Option<usize>,
     pub loops: FxHashMap<usize, Loop>,
     pub current: Option<usize>,
     pub labels: Vec<(String, usize)>,
@@ -147,7 +155,7 @@ impl FlowIndex {
 
     pub fn response_field(&self, key: usize, field: &str) -> Option<Binding> {
         let value = Binding::field(key, field)?;
-        if matches!(value, Binding::Subset(_))
+        if matches!(value, Binding::Subset(..))
             && self
                 .current
                 .and_then(|loop_key| self.loops.get(&loop_key))
@@ -177,9 +185,9 @@ impl Binding {
     pub fn field(key: usize, field: &str) -> Option<Self> {
         match field {
             "last_evaluated_key" | "LastEvaluatedKey" => Some(Self::Token(key)),
-            "unprocessed_items" | "unprocessed_keys" | "UnprocessedItems" | "UnprocessedKeys" => {
-                Some(Self::Subset(key))
-            }
+            "Items" => Some(Self::SavedItems(key)),
+            "unprocessed_items" | "UnprocessedItems" => Some(Self::Subset(key, ITEMS)),
+            "unprocessed_keys" | "UnprocessedKeys" => Some(Self::Subset(key, KEYS)),
             _ => None,
         }
     }

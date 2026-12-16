@@ -205,3 +205,37 @@ fn only_proven_skipped_defaults_drop_pagination_evidence() {
         ]
     );
 }
+
+#[test]
+fn short_circuit_assignment_uses_the_loop_guard_only_when_proven() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-cases/rules/dynamodb-access-safety/fixture/review-followups/retries.ts");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let facts = extract_file_facts(&path, "retries.ts", &source, &[]).unwrap();
+    assert_eq!(facts.operations[0].unprocessed, Batch::Discarded);
+    assert_eq!(facts.operations[2].unprocessed, Batch::RetriedFullBatch);
+    assert_eq!(
+        facts.operations[3].unprocessed,
+        Batch::HandledOnlyUnprocessed
+    );
+    assert_eq!(facts.operations[3].retry, Retry::BoundedWithBackoff);
+}
+
+#[test]
+fn guarded_requests_with_separate_updates_still_prove_subset_retries() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../test-cases/rules/dynamodb-access-safety/fixture/review-followups/review-retries.ts",
+    );
+    let source = std::fs::read_to_string(&path).unwrap();
+    let facts = extract_file_facts(&path, "review-retries.ts", &source, &[]).unwrap();
+    for index in [2, 5] {
+        assert_eq!(
+            facts.operations[index].unprocessed,
+            Batch::HandledOnlyUnprocessed
+        );
+        assert_eq!(facts.operations[index].retry, Retry::BoundedWithBackoff);
+    }
+    for index in [1, 4] {
+        assert_eq!(facts.operations[index].unprocessed, Batch::Discarded);
+    }
+}

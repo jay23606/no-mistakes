@@ -1,7 +1,12 @@
 mod branches;
+mod expressions;
 mod guarded_cursor;
+mod guards;
+mod identity_guard;
 mod join;
+mod joined_responses;
 mod response;
+mod returns;
 
 use crate::flow_index::FlowIndex;
 use oxc_ast::ast::{
@@ -26,9 +31,7 @@ impl<'a> Visit<'a> for FlowIndex {
 
     fn visit_function_body(&mut self, body: &oxc_ast::ast::FunctionBody<'a>) {
         let outer = self.current.take();
-        let track_response_rhs = std::mem::take(&mut self.track_response_rhs);
         walk::walk_function_body(self, body);
-        self.track_response_rhs = track_response_rhs;
         self.current = outer;
     }
 
@@ -91,7 +94,7 @@ impl<'a> Visit<'a> for FlowIndex {
             self.visit_variable_declarator(item);
             self.declare_response(item, decl.kind.is_var());
         }
-        self.remember_properties(decl);
+        self.remember_constants(decl);
     }
 
     fn visit_assignment_expression(&mut self, expr: &AssignmentExpression<'a>) {
@@ -120,12 +123,7 @@ impl<'a> Visit<'a> for FlowIndex {
     }
 
     fn visit_return_statement(&mut self, stmt: &ReturnStatement<'a>) {
-        self.return_response(stmt);
-        self.record_batch_return(stmt);
-        walk::walk_return_statement(self, stmt);
-        if let Some(paths) = self.batch_paths() {
-            paths.break_to(None);
-        }
+        self.visit_flow_return(stmt);
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
@@ -138,24 +136,25 @@ impl<'a> Visit<'a> for FlowIndex {
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'a>) {
-        if self.track_response_rhs {
-            self.visit_logical_arms(expr);
+        if self.tracks_expression_paths() {
+            let outcome = self.logical_outcomes(expr, false);
+            self.finish_expression(outcome);
         } else {
             walk::walk_logical_expression(self, expr);
         }
     }
 
     fn visit_conditional_expression(&mut self, expr: &ConditionalExpression<'a>) {
-        if self.track_response_rhs {
-            self.visit_conditional_arms(expr);
+        if self.tracks_expression_paths() {
+            let outcome = self.conditional_outcomes(expr, false);
+            self.finish_expression(outcome);
         } else {
             walk::walk_conditional_expression(self, expr);
         }
     }
 
     fn visit_if_statement(&mut self, stmt: &IfStatement<'a>) {
-        self.visit_expression(&stmt.test);
-        self.conditional(|flow| flow.visit_branches(stmt));
+        self.visit_if_flow(stmt);
     }
 
     fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {

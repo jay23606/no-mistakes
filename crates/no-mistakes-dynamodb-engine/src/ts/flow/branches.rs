@@ -1,11 +1,92 @@
-use super::super::{control_flow::name, literals::unwrap_ast};
-use crate::flow_index::Binding;
-use crate::flow_index::FlowIndex;
-use oxc_ast::ast::{ConditionalExpression, Expression, IfStatement, LogicalExpression, Statement};
+use super::super::{batch_return::LeftoversGuard, literals::unwrap_ast};
+use super::expressions::State;
+use crate::flow_index::{Binding, FlowIndex};
+use oxc_ast::ast::{Expression, IfStatement, Statement};
 use oxc_ast_visit::Visit;
-use oxc_syntax::operator::LogicalOperator;
+
+fn has_expression_paths(test: &Expression<'_>) -> bool {
+    matches!(
+        unwrap_ast(test),
+        Expression::LogicalExpression(_) | Expression::ConditionalExpression(_)
+    )
+}
 
 impl FlowIndex {
+    pub(super) fn tracks_expression_paths(&self) -> bool {
+        self.current.is_some()
+            || self.scopes[self.function_base..].iter().any(|scope| {
+                scope
+                    .values()
+                    .any(|binding| binding.is_some_and(Binding::is_response))
+            })
+    }
+
+    pub(super) fn visit_if_flow<'a>(&mut self, stmt: &IfStatement<'a>) {
+        if self.tracks_expression_paths()
+            && (has_expression_paths(&stmt.test) || self.has_joined_response())
+        {
+            self.conditional(|flow| flow.visit_expression_branches(stmt));
+        } else {
+            self.visit_expression(&stmt.test);
+            self.conditional(|flow| flow.visit_branches(stmt));
+        }
+    }
+
+    fn has_joined_response(&self) -> bool {
+        !self.response_alternatives.is_empty()
+            && self.scopes[self.function_base..].iter().any(|scope| {
+                scope
+                    .values()
+                    .any(|binding| matches!(binding, Some(Binding::ResponseAlternatives(_))))
+            })
+    }
+
+    fn visit_expression_branches<'a>(&mut self, stmt: &IfStatement<'a>) {
+        let guard = self.leftovers_guard(&stmt.test);
+        let mut test = self.expression_value(&stmt.test, false);
+        let on_false = self.false_outcome(&mut test);
+        let incoming = if test.truthy.is_some() && on_false.is_some() {
+            self.loop_arm_entry()
+        } else {
+            None
+        };
+        let mut consequent = self.expression_arm(test.truthy, stmt, &guard, true);
+        let first = self.finish_first_loop_arm(incoming);
+        let mut alternate = self.expression_arm(on_false, stmt, &guard, false);
+        self.join_loop_arms(stmt, first);
+        let then_returns = returns(&stmt.consequent);
+        let else_returns = stmt.alternate.as_ref().is_some_and(returns);
+        // Keep scope depth intact even after a fully terminal statement.
+        let outgoing = match (then_returns, else_returns) {
+            (true, false) => alternate.take().or_else(|| consequent.take()),
+            (false, true) => consequent.take().or_else(|| alternate.take()),
+            _ => self.join_expression_states(consequent, alternate),
+        };
+        if let Some(outgoing) = outgoing {
+            self.install_expression_state(outgoing);
+        }
+    }
+
+    fn expression_arm<'a>(
+        &mut self,
+        incoming: Option<State>,
+        stmt: &IfStatement<'a>,
+        guard: &LeftoversGuard,
+        consequent: bool,
+    ) -> Option<State> {
+        self.install_expression_state(incoming?);
+        self.apply_leftovers_guard(guard, consequent);
+        if consequent {
+            let excluded = self.excluded_origin_for_delete(stmt);
+            let previous = std::mem::replace(&mut self.excluded_cursor_origin, excluded);
+            self.arm(&stmt.consequent);
+            self.excluded_cursor_origin = previous;
+        } else if let Some(other) = &stmt.alternate {
+            self.arm(other);
+        }
+        Some(self.expression_state())
+    }
+
     fn arm<'a>(&mut self, stmt: &Statement<'a>) {
         self.push();
         self.visit_statement(stmt);
@@ -15,30 +96,24 @@ impl FlowIndex {
     pub(super) fn visit_branches<'a>(&mut self, stmt: &IfStatement<'a>) {
         // Start both arms with the same evidence, including the implicit else.
         let before = self.mutations.clone();
-        let incoming = self
-            .active()
-            .map(|scope| (scope.copies.clone(), scope.writes.clone()));
+        let incoming = self.loop_arm_entry();
         let paths = self.batch_entry();
         let guard = self.leftovers_guard(&stmt.test);
-        self.apply_leftovers_guard(guard.as_ref(), true);
+        self.apply_leftovers_guard(&guard, true);
+        let excluded = self.excluded_origin_for_delete(stmt);
+        let previous = std::mem::replace(&mut self.excluded_cursor_origin, excluded);
         self.arm(&stmt.consequent);
+        self.excluded_cursor_origin = previous;
         let consequent = self.batch_switch(paths);
-        self.apply_leftovers_guard(guard.as_ref(), false);
-        let first = incoming.and_then(|(copies, writes)| {
-            let scope = self.active()?;
-            let arm = std::mem::replace(&mut scope.copies, copies);
-            let first_writes = std::mem::replace(&mut scope.writes, writes.clone());
-            Some((arm, writes, first_writes))
-        });
+        let first = self.finish_first_loop_arm(incoming);
         let then_state = std::mem::replace(&mut self.mutations, before);
+        self.apply_leftovers_guard(&guard, false);
         let then_returns = returns(&stmt.consequent);
         if let Some(other) = &stmt.alternate {
             self.arm(other);
         }
         self.batch_join(consequent);
-        if let (Some(scope), Some((left, before, middle))) = (self.active(), first) {
-            scope.join_branches(stmt, left, before, middle);
-        }
+        self.join_loop_arms(stmt, first);
         if stmt.alternate.as_ref().is_some_and(returns) {
             self.mutations = then_state;
             return;
@@ -46,67 +121,6 @@ impl FlowIndex {
         if then_returns {
             return;
         }
-        self.join_mutations(then_state);
-    }
-
-    pub(super) fn visit_replacement_value<'a>(
-        &mut self,
-        object: &Expression<'a>,
-        fields: u8,
-        value: &Expression<'a>,
-    ) {
-        // Only a tracked response-field replacement needs this path split.
-        let previous = self.track_response_rhs;
-        self.track_response_rhs |= fields != 0
-            && matches!(
-                name(object).and_then(|id| self.binding(&id)),
-                Some(Binding::Call(_))
-            );
-        self.visit_expression(value);
-        self.track_response_rhs = previous;
-    }
-
-    pub(super) fn visit_logical_arms<'a>(&mut self, expr: &LogicalExpression<'a>) {
-        self.visit_expression(&expr.left);
-        let runs_right = match unwrap_ast(&expr.left) {
-            Expression::BooleanLiteral(value) => Some(match expr.operator {
-                LogicalOperator::And => value.value,
-                LogicalOperator::Or => !value.value,
-                LogicalOperator::Coalesce => false,
-            }),
-            Expression::NullLiteral(_) => Some(expr.operator != LogicalOperator::And),
-            _ => None,
-        };
-        match runs_right {
-            Some(true) => self.visit_expression(&expr.right),
-            Some(false) => {}
-            None => {
-                let skipped = self.mutations.clone();
-                let skipped_batch = self.batch_entry();
-                self.visit_expression(&expr.right);
-                self.batch_join(skipped_batch);
-                self.join_mutations(skipped);
-            }
-        }
-    }
-
-    pub(super) fn visit_conditional_arms<'a>(&mut self, expr: &ConditionalExpression<'a>) {
-        self.visit_expression(&expr.test);
-        if let Expression::BooleanLiteral(test) = unwrap_ast(&expr.test) {
-            self.visit_expression(if test.value {
-                &expr.consequent
-            } else {
-                &expr.alternate
-            });
-            return;
-        }
-        let before = self.mutations.clone();
-        let incoming = self.batch_entry();
-        self.visit_expression(&expr.consequent);
-        let consequent = self.batch_switch(incoming);
-        let then_state = std::mem::replace(&mut self.mutations, before);
-        self.visit_expression(&expr.alternate);
-        self.batch_join(consequent);
         self.join_mutations(then_state);
     }
 
