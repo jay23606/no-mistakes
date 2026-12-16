@@ -1,9 +1,8 @@
 use super::super::extract_model::{
     FileFacts, JobOptionFinding, JobOptionSite, RetentionValue, UnboundedRetentionPolicy,
 };
-use super::super::source::relative_string;
 use super::defaults::{resolved_default_queue_name, DefaultsIndex};
-use globset::GlobSet;
+use crate::boundary::Allowance;
 use no_mistakes_rule_kernel::config::queues::JobRetentionKey;
 use std::path::{Path, PathBuf};
 
@@ -24,17 +23,26 @@ pub(super) struct RetentionNote {
 }
 
 pub(super) fn judge_file_defaults(
-    root: &Path,
     path: &Path,
     file: &FileFacts,
     policy: &UnboundedRetentionPolicy,
-    allow: Option<&GlobSet>,
+    allow: &Allowance,
+    mut on_unknown: impl FnMut(usize),
 ) -> Vec<RetentionNote> {
-    if is_allowed(root, path, allow) {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     for defaults in &file.queue_defaults {
+        if policy
+            .require
+            .iter()
+            .any(|&key| match defaults.evidence.retention.get(key) {
+                Some(RetentionValue::Unknown) => true,
+                None => defaults.evidence.open,
+                _ => false,
+            })
+            && !allow.abstains()
+        {
+            on_unknown(defaults.line);
+        }
         let queue_name = resolved_default_queue_name(file, defaults);
         let false_keys = policy
             .require
@@ -42,7 +50,7 @@ pub(super) fn judge_file_defaults(
             .copied()
             .filter(|&key| defaults.evidence.retention.get(key) == Some(RetentionValue::Unbounded))
             .collect::<Vec<_>>();
-        if false_keys.is_empty() {
+        if false_keys.is_empty() || allow.suppresses() {
             continue;
         }
         out.push(RetentionNote {
@@ -64,15 +72,21 @@ pub(super) fn judge_file_defaults(
 }
 
 pub(super) fn judge_site(
-    root: &Path,
     path: &Path,
     site: &JobOptionSite,
     policy: &UnboundedRetentionPolicy,
-    allow: Option<&GlobSet>,
+    allow: &Allowance,
     defaults: &DefaultsIndex,
 ) -> SiteJudgment {
     let unresolved = site.binding.is_some() && site.queue_name.is_none();
-    if is_allowed(root, path, allow) || (unresolved && !defaults.has_unresolved_queue(path, site)) {
+    if unresolved && !defaults.has_unresolved_queue(path, site) {
+        if policy
+            .require
+            .iter()
+            .any(|&key| site.evidence.retention.get(key) != Some(RetentionValue::Bounded))
+        {
+            allow.abstains();
+        }
         return SiteJudgment::default();
     }
     let mut explicit_unbounded = Vec::new();
@@ -98,6 +112,15 @@ pub(super) fn judge_site(
             }
         }
     }
+    if (unknown_call_options || unknown_defaults) && allow.abstains() {
+        return SiteJudgment::default();
+    }
+    if allow.allowed() {
+        if !explicit_unbounded.is_empty() || !unset.is_empty() {
+            allow.suppresses();
+        }
+        return SiteJudgment::default();
+    }
     let finding = (!(explicit_unbounded.is_empty() && unset.is_empty())).then(|| RetentionNote {
         path: path.to_path_buf(),
         finding: JobOptionFinding {
@@ -119,22 +142,16 @@ pub(super) fn judge_site(
 }
 
 pub(super) fn covered_keys(
-    root: &Path,
-    path: &Path,
     policy: Option<&UnboundedRetentionPolicy>,
-    allow: Option<&GlobSet>,
+    allow: &Allowance,
 ) -> Vec<&'static str> {
     let Some(policy) = policy.filter(|policy| policy.is_enabled()) else {
         return Vec::new();
     };
-    if is_allowed(root, path, allow) {
+    if allow.allowed() {
         return Vec::new();
     }
     policy.require.iter().map(|key| key.as_str()).collect()
-}
-
-fn is_allowed(root: &Path, path: &Path, allow: Option<&GlobSet>) -> bool {
-    allow.is_some_and(|globset| globset.is_match(relative_string(root, path)))
 }
 
 fn format_keys(keys: &[JobRetentionKey]) -> String {

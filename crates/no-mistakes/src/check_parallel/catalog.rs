@@ -1,4 +1,4 @@
-use super::{run_domain_checks, DomainCheckInputs, DomainResults};
+use super::{run_selected_domains, DomainCheckInputs, DomainResults};
 use crate::check_runner::AnalysisOptions;
 use crate::check_tasks::CheckTask;
 use anyhow::Result;
@@ -20,6 +20,8 @@ pub fn run_domain_checks_with_catalogs(
     inputs: DomainCheckInputs<'_>,
     options: &AnalysisOptions,
 ) -> Result<DomainResults> {
+    let full_run = options.only.is_empty() && options.skip.is_empty();
+    let run_domain_checks = |inputs| run_selected_domains(inputs, full_run);
     let Some(projection) = catalog_checks(CatalogCheckInputs {
         root: inputs.root,
         config: inputs.config,

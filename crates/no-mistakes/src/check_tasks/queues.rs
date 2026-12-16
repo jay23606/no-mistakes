@@ -1,6 +1,7 @@
 use super::CheckTask;
 use anyhow::Result;
 use no_mistakes::codebase::check_facts::CheckFactMap;
+use no_mistakes::codebase::rules::allow_audit::QueueAuditResult;
 use no_mistakes::codebase::rules::{suppress_domain_findings_with_sources, SuppressionTarget};
 use no_mistakes::codebase::ts_source::SourceStore;
 use no_mistakes::config::v2::NoMistakesConfig;
@@ -14,20 +15,20 @@ pub fn run_queue_check(
     facts: &CheckFactMap,
     session: &no_mistakes::codebase::analysis_session::AnalysisSession,
     sources: &SourceStore,
-) -> Result<CheckTask<Vec<CheckFinding>>> {
+) -> Result<(CheckTask<Vec<CheckFinding>>, QueueAuditResult)> {
     let (result, duration) = no_mistakes::diagnostics::measure_if_enabled(
         "analysis.queues",
         no_mistakes::diagnostics::TimingKind::Parallel,
         || -> Result<_> {
             Ok(if enabled {
-                let report =
-                    no_mistakes::queue::analyze_project_with_prepared_facts_and_catalog_and_session(
+                let (report, audit) =
+                    no_mistakes::queue::analyze_project_with_prepared_facts_and_catalog_and_session_for_check(
                         root,
                         prepared_tsconfig_catalog,
                         config,
-                        &[],
                         facts,
                         session,
+                        sources,
                     )?;
                 let mut warnings = report
                     .diagnostics
@@ -48,21 +49,29 @@ pub fn run_queue_check(
                     },
                 );
                 let analysis_warnings = warnings.iter().map(format_aggregate_warning).collect();
-                (report.check, analysis_warnings, suppressed)
+                (report.check, analysis_warnings, suppressed, audit)
             } else {
-                (Vec::new(), Vec::new(), Vec::new())
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    QueueAuditResult::default(),
+                )
             })
         },
     );
-    let (findings, analysis_warnings, pre_suppressed) = result?;
-    Ok(CheckTask {
-        findings,
-        pre_suppressed,
-        react_suppression_targets: Vec::new(),
-        suppression_sources: Vec::new(),
-        advisories: Vec::new(),
-        analysis_warnings,
-        warning: None,
-        duration,
-    })
+    let (findings, analysis_warnings, pre_suppressed, audit) = result?;
+    Ok((
+        CheckTask {
+            findings,
+            pre_suppressed,
+            react_suppression_targets: Vec::new(),
+            suppression_sources: Vec::new(),
+            advisories: Vec::new(),
+            analysis_warnings,
+            warning: None,
+            duration,
+        },
+        audit,
+    ))
 }

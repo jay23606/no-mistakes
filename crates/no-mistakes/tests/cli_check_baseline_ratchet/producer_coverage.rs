@@ -189,7 +189,18 @@ fn baseline_ratchet_refresh_prunes_deleted_advisory_sources_in_scope() {
         let before = fs::read(&path).unwrap();
         fs::remove_file(root.join(file)).unwrap();
         let (status, skipped) = check(root, &["--config", excluded, "--write-baseline"]);
-        assert_eq!(status, 0, "{skipped}");
+        if kind == "advisory:queues-check" {
+            // Deleting the producer also leaves the alternate config's allowPaths unused.
+            assert_eq!(status, 1, "{skipped}");
+            assert_eq!(skipped["advisories"][0]["rule"], "unused-allow-entry");
+            assert_eq!(skipped["advisories"][0]["target"], file);
+            assert_eq!(
+                skipped["baselineRatchet"]["counts"]["advisory:unused-allow-entry"]["new"], 1,
+                "{skipped}"
+            );
+        } else {
+            assert_eq!(status, 0, "{skipped}");
+        }
         assert_eq!(fs::read(&path).unwrap(), before);
         let (status, stale) = check(root, &["--config", config]);
         assert_eq!(status, 1, "{stale}");
@@ -266,4 +277,35 @@ fn baseline_ratchet_prunes_removed_unused_allow_entries() {
         restored["baselineRatchet"]["counts"][kind]["new"], 1,
         "{restored}"
     );
+}
+
+#[test]
+fn queue_allow_paths_baseline_requires_complete_audit_after_removal() {
+    let original = fixture("queue-allow");
+    let saved = super::super::saved_fixture::materialize_path(&original);
+    let root = saved.path();
+    let kind = "advisory:unused-allow-entry";
+    let (status, initial) = check(root, &["--write-baseline"]);
+    assert_eq!(status, 0, "{initial}");
+    assert_eq!(initial["baselineRatchet"]["counts"][kind]["baselined"], 2);
+    // A second config shares the baseline but cannot retire the first config's entries.
+    let (status, other) = check(root, &["--config", "resolved.yml", "--write-baseline"]);
+    assert_eq!(status, 0, "{other}");
+    let (status, preserved) = check(root, &[]);
+    assert_eq!(status, 0, "{preserved}");
+    assert_eq!(preserved["baselineRatchet"]["counts"][kind]["baselined"], 2);
+    let config = root.join(".no-mistakes.yml");
+    fs::copy(root.join("resolved.yml"), &config).unwrap();
+    let (status, skipped) = check(root, &["--skip", "test-no-retries"]);
+    assert_eq!(status, 0, "{skipped}");
+    assert_eq!(skipped["baselineRatchet"]["stale"], json!([]));
+    let (status, stale) = check(root, &[]);
+    assert_eq!(status, 1, "{stale}");
+    assert_eq!(stale["baselineRatchet"]["counts"][kind]["stale"], 2);
+    let (status, refreshed) = check(root, &["--write-baseline"]);
+    assert_eq!(status, 0, "{refreshed}");
+    fs::copy(original.join(".no-mistakes.yml"), &config).unwrap();
+    let (status, restored) = check(root, &[]);
+    assert_eq!(status, 1, "{restored}");
+    assert_eq!(restored["baselineRatchet"]["counts"][kind]["new"], 2);
 }

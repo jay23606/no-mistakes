@@ -8,7 +8,7 @@ mod inputs;
 mod react_dispatch;
 pub use inputs::{DomainCheckInputs, DomainResults};
 
-pub fn run_domain_checks(inputs: DomainCheckInputs<'_>) -> DomainResults {
+fn run_selected_domains(inputs: DomainCheckInputs<'_>, audit_queues: bool) -> DomainResults {
     let observer = no_mistakes::diagnostics::current();
     let session = inputs.session;
     let root = inputs.root;
@@ -49,7 +49,7 @@ pub fn run_domain_checks(inputs: DomainCheckInputs<'_>) -> DomainResults {
             )
         });
 
-    let ((react, queues), (rules, (integration, (codebase, filesystem_rules)))) = rayon::join(
+    let ((react, queues), (mut rules, (integration, (codebase, filesystem_rules)))) = rayon::join(
         || {
             rayon::join(
                 || {
@@ -173,6 +173,18 @@ pub fn run_domain_checks(inputs: DomainCheckInputs<'_>) -> DomainResults {
             )
         },
     );
+    let queues = queues.map(|(task, audit)| {
+        if audit_queues && session.check_failures().is_empty() {
+            if let Ok(output) = &mut rules {
+                let audit = audit.complete(config);
+                output
+                    .suppression_sources
+                    .extend(std::iter::repeat_n(None, audit.len()));
+                output.findings.extend(audit);
+            }
+        }
+        task
+    });
     (
         react,
         queues,

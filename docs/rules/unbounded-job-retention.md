@@ -17,8 +17,13 @@ and aggregate `no-mistakes check` report `unbounded-job-retention` for:
 - A producer whose effective options (call options merged over queue
   `defaultJobOptions`) leave a required retention key unset.
 
-`true`, a non-negative number, or an object with a `count` or `age` property
-counts as bounded. The check emits a not-judged warning at the producer
+`true`, a non-negative number, or an object with a known numeric
+`count` or `age` counts as bounded. A later unknown spread can overwrite either
+key. For example, `{ count: 100, ...options }` leaves the bound uncertain,
+while `{ ...options, count: 100 }` establishes it. A write to a spread object makes its initial values
+uncertain, even when the binding uses `const`. The check warns at the queue
+constructor when a required default is uncertain, even if producers supply
+their own bounds. It emits a not-judged warning at the producer
 when a required retention value is unknown or a spread or computed property
 leaves that value uncertain. An explicit value after a spread can still prove
 the retention setting. A producer on a locally constructed queue reports
@@ -58,6 +63,14 @@ export async function enqueueOrder(id: string) {
   await ordersQueue.add("create", { id });
 }
 ```
+
+## Stale exceptions
+
+A complete aggregate check reports `unused-allow-entry` when an `allowPaths`
+glob suppresses no finding for this rule. A clean file can still match a
+glob after a fix. Keeping that exception would hide a future regression.
+Overlapping globs each count when they suppress the same finding.
+Partial checks leave the exceptions alone.
 
 ## Related rules
 
