@@ -179,3 +179,26 @@ fn keeps_escaping_called_eval_with_and_reassigned_closures_conservative() {
         facts.uncalled_closures
     );
 }
+
+#[test]
+fn many_closure_bindings_preserve_independent_uses() {
+    let source = include_str!("../../../../test-cases/uncalled-closures/fixture/many.ts");
+    let facts = extract_facts(source);
+    let expected: Vec<_> = source
+        .match_indices("() =>")
+        .skip(2)
+        .take(1998)
+        .map(|(offset, _)| offset as u32)
+        .collect();
+    assert_eq!(facts.uncalled_closures, expected);
+}
+
+#[test]
+fn harmless_reads_exempt_only_the_underlying_array() {
+    let length = include_str!("../../../../test-cases/uncalled-closures/fixture/length.ts");
+    let assertions = include_str!("../../../../test-cases/uncalled-closures/fixture/assertions.ts");
+    for (source, closure) in [(length, "() => 1"), (assertions, "() => \"\"")] {
+        let offset = source.find(closure).unwrap() as u32;
+        assert_eq!(extract_facts(source).uncalled_closures, [offset]);
+    }
+}
