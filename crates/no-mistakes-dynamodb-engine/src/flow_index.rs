@@ -1,5 +1,6 @@
 mod assignments;
 pub(crate) mod batch_paths;
+mod children;
 mod continuing;
 mod fields;
 
@@ -47,7 +48,11 @@ pub(crate) struct Loop {
     pub exits_after_update: bool,
     pub counted_update: Option<CountedUpdate>,
     parent: Option<usize>,
-    carried: Vec<(usize, FxHashMap<Request, Binding>)>,
+    pub child_writes: FxHashMap<Request, usize>,
+    conditional: usize,
+    pub alternatives: Vec<(oxc_span::Span, oxc_span::Span)>,
+    pub protected_depth: usize,
+    pub carried: Vec<(usize, FxHashMap<Request, Binding>)>,
     break_writes: FxHashMap<Request, Binding>,
     pub terminal: bool,
     pub copies: FxHashMap<Request, Binding>,
@@ -80,7 +85,8 @@ pub(crate) struct FlowIndex {
     pub current: Option<usize>,
     pub labels: Vec<(String, usize)>,
     pending: Vec<ExitFrame>,
-    cleanup: Vec<std::ops::Range<usize>>,
+    cleanup: Vec<(std::ops::Range<usize>, usize)>,
+    pub block_labels: Vec<(String, std::ops::Range<usize>)>,
     pub switch_loop: Option<usize>,
     declarations: Vec<FxHashMap<String, usize>>,
     pub scopes: Vec<FxHashMap<String, Option<Binding>>>,
@@ -150,18 +156,6 @@ impl FlowIndex {
             return None;
         }
         Some(value)
-    }
-
-    pub(super) fn record_copy_to(&mut self, request: Request, value: Binding) {
-        if let Some(frame) = self
-            .pending
-            .last_mut()
-            .filter(|f| Some(f.destination) == self.current)
-        {
-            frame.copies.insert(request, value);
-        } else if let Some(scope) = self.active() {
-            scope.copies.insert(request, value);
-        }
     }
 
     pub fn active(&mut self) -> Option<&mut Loop> {

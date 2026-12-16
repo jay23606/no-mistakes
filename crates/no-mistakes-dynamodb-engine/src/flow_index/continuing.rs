@@ -10,12 +10,20 @@ impl Loop {
             || self.carried.iter().any(|(_, edge)| edge.get(id) == subset)
     }
 
+    fn skipped(&self, at: usize, call: usize) -> bool {
+        at < call
+            || self.alternatives.iter().any(|(send, skip)| {
+                (send.start as usize..send.end as usize).contains(&call)
+                    && (skip.start as usize..skip.end as usize).contains(&at)
+            })
+    }
+
     pub fn reaches(&self, id: &Request, expected: Binding) -> bool {
         let mut edges = self
             .carried
             .iter()
             .filter(|(at, edge)| {
-                !matches!(expected, Binding::Subset(call) if *at < call && !edge.contains_key(id))
+                !matches!(expected, Binding::Subset(call) if self.skipped(*at, call) && !edge.contains_key(id))
             })
             .map(|(_, edge)| edge)
             .chain((!self.terminal).then_some(&self.copies))
@@ -81,59 +89,15 @@ impl FlowIndex {
         }
     }
 
-    // A nonempty finite child can update a request used by its parent.
-    // Preserve declaration identity after the child scope has been popped.
-    pub fn complete_child(&mut self, guaranteed: Option<&str>) {
-        let Some(key) = self.current else { return };
-        let child = &self.loops[&key];
-        let Some(parent) = child.parent else { return };
-        let falls_through = !child.terminal && child.first_continue.is_none();
-        let effects: Vec<_> = child
-            .break_writes
-            .keys()
-            .chain(
-                child
-                    .writes
-                    .keys()
-                    .filter(|id| falls_through && !child.break_writes.contains_key(*id)),
-            )
-            .filter(|id| self.request(&id.0) == **id)
-            .map(|id| {
-                let normal = child.copies.get(id).copied().filter(|_| falls_through);
-                let value = match child.break_writes.get(id) {
-                    Some(token @ Binding::Token(_)) => Some(*token),
-                    Some(_) => normal.filter(|v| matches!(v, Binding::Token(_))),
-                    None => normal,
-                };
-                (id.0.clone(), value)
-            })
-            .collect();
-        self.current = Some(parent);
-        for (name, value) in effects {
-            // An optional subset assignment leaves a path sending the original.
-            // Unlike a cursor advance, a subset must hold on every path.
-            if let Some(Binding::Subset(call)) = value {
-                if guaranteed != Some(name.as_str()) || !self.loops[&key].single_write(&name) {
-                    let request = self.request(&name);
-                    self.write(&name);
-                    self.loops
-                        .entry(parent)
-                        .or_default()
-                        .overwritten
-                        .insert((call, request));
-                    continue;
-                }
-            }
-            self.write(&name);
-            if let Some(binding) = value {
-                self.copy_field(&name, binding);
-            }
-        }
-        self.current = Some(key);
+    pub fn in_cleanup(&self) -> bool {
+        !self.cleanup.is_empty()
     }
 
     pub fn with_cleanup(&mut self, span: oxc_span::Span, walk: impl FnOnce(&mut Self)) {
-        self.cleanup.push(span.start as usize..span.end as usize);
+        // An exit frame opened inside cleanup supersedes the saved continue.
+        // Frames already active at entry can still be bypassed by that continue.
+        self.cleanup
+            .push((span.start as usize..span.end as usize, self.pending.len()));
         walk(self);
         self.cleanup.pop();
     }

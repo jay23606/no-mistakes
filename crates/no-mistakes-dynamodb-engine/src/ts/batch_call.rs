@@ -1,7 +1,9 @@
 use super::control_flow::name;
 use super::literals::{prop_key_name, unwrap_ast};
-use crate::flow_index::FlowIndex;
-use oxc_ast::ast::{CallExpression, Expression, ObjectPropertyKind};
+use crate::flow_index::{Binding, FlowIndex};
+use oxc_ast::ast::{
+    AssignmentExpression, AssignmentTarget, CallExpression, Expression, ObjectPropertyKind,
+};
 
 impl FlowIndex {
     pub(super) fn record_chunk_binding(&mut self, left: &oxc_ast::ast::ForStatementLeft<'_>) {
@@ -75,5 +77,94 @@ impl FlowIndex {
             .and_then(|key| self.loops.get(&key))
             .and_then(|scope| scope.batch_paths.chunk.as_ref());
         name(&property.value).is_some_and(|id| chunk == Some(&self.request(&id)))
+    }
+}
+
+impl FlowIndex {
+    pub(super) fn assign_response(&mut self, expr: &AssignmentExpression<'_>) {
+        let AssignmentTarget::AssignmentTargetIdentifier(target) = &expr.left else {
+            let object = match &expr.left {
+                AssignmentTarget::StaticMemberExpression(member) => &member.object,
+                AssignmentTarget::ComputedMemberExpression(member) => &member.object,
+                _ => return,
+            };
+            if let Some(id) = name(object) {
+                match member_copy(expr) {
+                    Some(Copy::Identity | Copy::Table) => {}
+                    copy => self.record_member_write(&id, matches!(copy, Some(Copy::Attribute))),
+                }
+            }
+            return;
+        };
+        let alias = name(&expr.right);
+        let value = self.value(&expr.right);
+        let receiver = match unwrap_ast(&expr.right) {
+            Expression::StaticMemberExpression(member) => name(&member.object),
+            _ => None,
+        };
+        if let (Some(Binding::Subset(call)), Some(source)) = (value, receiver) {
+            self.record_subset_read(target.name.as_str(), &source, call);
+        } else {
+            self.record_assignment(target.name.as_str(), value, alias.as_deref());
+        }
+        // Overlay writes in conditional scopes so they cannot replace the binding on other paths.
+        self.bind_value(target.name.to_string(), value);
+    }
+}
+
+enum Copy {
+    Identity,
+    Table,
+    Attribute,
+}
+
+// A spread must be the only element, and read the exact same static key.
+fn member_copy(expr: &AssignmentExpression<'_>) -> Option<Copy> {
+    use oxc_ast::ast::ArrayExpressionElement;
+    if !expr.operator.is_assign() {
+        return None;
+    }
+    let (object, key) = match &expr.left {
+        AssignmentTarget::StaticMemberExpression(m) => (&m.object, m.property.name.to_string()),
+        AssignmentTarget::ComputedMemberExpression(m) => (&m.object, static_key(&m.expression)?),
+        _ => return None,
+    };
+    let id = name(object)?;
+    let (value, kind) = match unwrap_ast(&expr.right) {
+        Expression::ArrayExpression(array) => {
+            let [ArrayExpressionElement::SpreadElement(spread)] = array.elements.as_slice() else {
+                return None;
+            };
+            (unwrap_ast(&spread.argument), Copy::Table)
+        }
+        Expression::ObjectExpression(object) => {
+            let [ObjectPropertyKind::SpreadProperty(spread)] = object.properties.as_slice() else {
+                return None;
+            };
+            (unwrap_ast(&spread.argument), Copy::Attribute)
+        }
+        value => (value, Copy::Identity),
+    };
+    let same = match value {
+        Expression::StaticMemberExpression(m) => {
+            name(&m.object)? == id && m.property.name == key.as_str()
+        }
+        Expression::ComputedMemberExpression(m) => {
+            name(&m.object)? == id && static_key(&m.expression)? == key
+        }
+        _ => false,
+    };
+    same.then_some(kind)
+}
+
+fn static_key(expr: &Expression<'_>) -> Option<String> {
+    use no_mistakes_ts_facts::ast::template_quasi_text;
+    match unwrap_ast(expr) {
+        Expression::TemplateLiteral(template) if template.quasis.len() == 1 => {
+            let quasi = &template.quasis[0];
+            quasi.value.cooked?;
+            Some(template_quasi_text(quasi).into_owned())
+        }
+        _ => super::member_mut::computed_prop_name(expr),
     }
 }

@@ -8,6 +8,7 @@ mod builder_setters;
 mod control_flow;
 mod flow;
 mod receivers;
+mod retry_paths;
 mod scope;
 mod scope_merge;
 mod visit;
@@ -191,19 +192,5 @@ impl<'a> RustCollector<'a> {
                 .or_insert(fact.operation);
         }
         self.operations.push(fact);
-    }
-
-    fn with_loop(&mut self, span: proc_macro2::Span, walk_fn: impl FnOnce(&mut Self)) {
-        self.loop_depth += 1;
-        let prev = self.loop_key;
-        let prev_ret = self.in_return_position;
-        self.in_return_position = false;
-        self.loop_key = Some(span.byte_range().start);
-        self.fn_bodies.push((span.start().line, span.end().line));
-        walk_fn(self);
-        self.fn_bodies.pop();
-        self.loop_depth -= 1;
-        self.loop_key = prev;
-        self.in_return_position = prev_ret;
     }
 }

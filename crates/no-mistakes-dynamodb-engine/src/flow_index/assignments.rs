@@ -1,6 +1,23 @@
 use super::{Binding, FlowIndex, Request};
 
 impl FlowIndex {
+    pub(super) fn record_copy_to(&mut self, request: Request, value: Binding) {
+        if let Some(frame) = self
+            .pending
+            .last_mut()
+            .filter(|f| Some(f.destination) == self.current)
+        {
+            frame.copies.insert(request, value);
+        } else if let Some(scope) = self.active() {
+            if scope.conditional == 0
+                && matches!(value, Binding::Subset(call) if scope.child_writes.get(&request).is_some_and(|at| *at > call))
+            {
+                scope.child_writes.remove(&request);
+            }
+            scope.copies.insert(request, value);
+        }
+    }
+
     pub fn bind_declared_response(
         &mut self,
         id: &str,
@@ -18,11 +35,18 @@ impl FlowIndex {
         self.record_copy_to(self.request(target), value);
     }
 
-    fn record_write(&mut self, request: Request) {
+    fn record_write(&mut self, request: Request, cursor_copy: bool) {
+        // Only a proven copy of the same key preserves a continuation token.
+        let preserves =
+            |value: Option<&Binding>| cursor_copy && matches!(value, Some(Binding::Token(_)));
         if let Some(key) = self.current {
             let scope = self.loops.entry(key).or_default();
             for (position, edge) in &mut scope.carried {
-                if self.cleanup.iter().any(|span| span.contains(position)) {
+                if !preserves(edge.get(&request))
+                    && self.cleanup.iter().any(|(span, depth)| {
+                        span.contains(position) && self.pending.len() == *depth
+                    })
+                {
                     if let Some(Binding::Subset(call)) =
                         edge.insert(request.clone(), Binding::Written)
                     {
@@ -33,11 +57,17 @@ impl FlowIndex {
             // An early continue sees this write, but fallthrough past the
             // exiting branch still carries the incoming subset.
             if let Some(frame) = self.pending.last_mut().filter(|f| f.destination == key) {
+                if preserves(frame.copies.get(&request)) {
+                    return;
+                }
                 if let Some(Binding::Subset(call)) =
                     frame.copies.insert(request.clone(), Binding::Written)
                 {
                     frame.overwritten.insert((call, request));
                 }
+                return;
+            }
+            if preserves(scope.copies.get(&request)) {
                 return;
             }
             *scope.writes.entry(request.clone()).or_default() += 1;
@@ -47,13 +77,33 @@ impl FlowIndex {
         }
     }
 
+    pub fn record_member_write(&mut self, target: &str, cursor_copy: bool) {
+        let request = self.request(target);
+        if let Some(paths) = self.batch_paths() {
+            for path in &mut paths.live {
+                path.write_member(&request);
+            }
+        }
+        self.record_write(request, cursor_copy);
+    }
+
+    pub fn record_subset_read(&mut self, target: &str, source: &str, call: usize) {
+        let request = self.request(target);
+        let receiver = self.request(source);
+        if let Some(paths) = self.batch_paths() {
+            paths.write_subset(&request, &receiver, call);
+        }
+        self.record_write(request.clone(), false);
+        self.record_copy_to(request, Binding::Subset(call));
+    }
+
     pub fn record_assignment(&mut self, target: &str, value: Option<Binding>, alias: Option<&str>) {
         let request = self.request(target);
         let alias = alias.map(|name| self.request(name));
         if let Some(scope) = self.active() {
             scope.batch_paths.write(&request, value, alias.as_ref());
         }
-        self.record_write(request.clone());
+        self.record_write(request.clone(), false);
         if let Some(value) = value {
             self.record_copy_to(request, value);
         }

@@ -15,19 +15,31 @@ impl FlowIndex {
     pub(super) fn visit_branches<'a>(&mut self, stmt: &IfStatement<'a>) {
         // Start both arms with the same evidence, including the implicit else.
         let before = self.mutations.clone();
-        let incoming = self.batch_entry();
+        let incoming = self
+            .active()
+            .map(|scope| (scope.copies.clone(), scope.writes.clone()));
+        let paths = self.batch_entry();
         let guard = self.leftovers_guard(&stmt.test);
         self.apply_leftovers_guard(guard.as_ref(), true);
         self.arm(&stmt.consequent);
-        let consequent = self.batch_switch(incoming);
+        let consequent = self.batch_switch(paths);
         self.apply_leftovers_guard(guard.as_ref(), false);
+        let first = incoming.and_then(|(copies, writes)| {
+            let scope = self.active()?;
+            let arm = std::mem::replace(&mut scope.copies, copies);
+            let first_writes = std::mem::replace(&mut scope.writes, writes.clone());
+            Some((arm, writes, first_writes))
+        });
         let then_state = std::mem::replace(&mut self.mutations, before);
         let then_returns = returns(&stmt.consequent);
         if let Some(other) = &stmt.alternate {
             self.arm(other);
         }
         self.batch_join(consequent);
-        if stmt.alternate.as_ref().is_some_and(|other| returns(other)) {
+        if let (Some(scope), Some((left, before, middle))) = (self.active(), first) {
+            scope.join_branches(stmt, left, before, middle);
+        }
+        if stmt.alternate.as_ref().is_some_and(returns) {
             self.mutations = then_state;
             return;
         }

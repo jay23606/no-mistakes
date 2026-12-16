@@ -16,8 +16,8 @@ use super::const_scope::unwrap_call_start;
 use super::literals::{prop_key_name, unwrap_ast};
 use crate::flow_index::{Binding, FlowIndex};
 use oxc_ast::ast::{
-    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Expression,
-    ObjectExpression, ObjectPropertyKind, Statement, VariableDeclarator,
+    ArrayExpressionElement, BindingPattern, CallExpression, Expression, ObjectExpression,
+    ObjectPropertyKind, Statement, VariableDeclarator,
 };
 
 impl FlowIndex {
@@ -74,23 +74,11 @@ impl FlowIndex {
         self.visit_statement(&stmt.body);
         self.finish_loop(&stmt.body, None, None);
         self.pop();
-        if matches!(unwrap_ast(&stmt.right), Expression::ArrayExpression(a)
-            if a.elements.iter().any(|item| !matches!(item, oxc_ast::ast::ArrayExpressionElement::SpreadElement(_))))
-        {
-            let first = match &stmt.body {
-                Statement::BlockStatement(block) => block.body.first(),
-                statement => Some(statement),
-            };
-            let guaranteed = first.and_then(|statement| {
-                let Statement::ExpressionStatement(e) = statement else {
-                    return None;
-                };
-                let Expression::AssignmentExpression(a) = unwrap_ast(&e.expression) else {
-                    return None;
-                };
-                a.left.get_identifier_name()
-            });
-            self.complete_child(guaranteed);
+        let iterable = unwrap_ast(&stmt.right);
+        if !matches!(iterable, Expression::ArrayExpression(a) if a.elements.is_empty()) {
+            let nonempty = matches!(iterable, Expression::ArrayExpression(a)
+                if a.elements.iter().any(|item| !matches!(item, ArrayExpressionElement::SpreadElement(_))));
+            self.complete_child(nonempty, super::retry_paths::direct_target(&stmt.body));
         }
         self.current = outer;
     }
@@ -119,7 +107,7 @@ impl FlowIndex {
         None
     }
 
-    fn value(&mut self, expr: &Expression<'_>) -> Option<Binding> {
+    pub(super) fn value(&mut self, expr: &Expression<'_>) -> Option<Binding> {
         match unwrap_ast(expr) {
             Expression::Identifier(id) => self.binding(id.name.as_str()),
             Expression::StaticMemberExpression(m) => {
@@ -132,7 +120,7 @@ impl FlowIndex {
         }
     }
 
-    pub(super) fn declare_response(&mut self, decl: &VariableDeclarator<'_>) {
+    pub(super) fn declare_response(&mut self, decl: &VariableDeclarator<'_>, is_var: bool) {
         let value = decl.init.as_ref().and_then(|expr| self.value(expr));
         let alias = decl
             .init
@@ -140,7 +128,17 @@ impl FlowIndex {
             .and_then(name)
             .map(|id| self.request(&id));
         for id in decl.id.get_binding_identifiers() {
-            self.declare(id.name.as_str(), id.span.start as usize);
+            if is_var {
+                if decl.init.is_none() {
+                    return;
+                }
+                self.write(id.name.as_str());
+                if let Some(binding) = value {
+                    self.copy_field(id.name.as_str(), binding);
+                }
+            } else {
+                self.declare(id.name.as_str(), id.span.start as usize);
+            }
             self.bind_value(id.name.to_string(), None);
         }
         match (&decl.id, value) {
@@ -160,22 +158,6 @@ impl FlowIndex {
             }
             _ => {}
         }
-    }
-
-    pub(super) fn assign_response(&mut self, expr: &AssignmentExpression<'_>) {
-        let AssignmentTarget::AssignmentTargetIdentifier(target) = &expr.left else {
-            if let AssignmentTarget::StaticMemberExpression(member) = &expr.left {
-                if let Expression::Identifier(id) = &member.object {
-                    self.write(id.name.as_str());
-                }
-            }
-            return;
-        };
-        let alias = name(&expr.right);
-        let value = self.value(&expr.right);
-        self.record_assignment(target.name.as_str(), value, alias.as_deref());
-        // Overlay writes in conditional scopes so they cannot replace the binding on other paths.
-        self.bind_value(target.name.to_string(), value);
     }
 }
 
