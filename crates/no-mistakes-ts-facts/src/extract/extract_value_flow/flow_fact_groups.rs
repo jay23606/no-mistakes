@@ -26,6 +26,16 @@ pub struct PromiseResolveWrites {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallbackFacts {
+    /// Direct calls of named exports destructured from awaited imports (specifier, export, offset).
+    pub startup_import_calls: Vec<(String, String, u32)>,
+    /// Earliest suspension boundary in each callable, after evaluating its operand.
+    pub first_await_end: FxHashMap<CallableId, u32>,
+    /// Callables whose traversal has crossed an unconditional suspension.
+    pub suspended_installers: FxHashSet<CallableId>,
+    /// Writers reachable before a mandatory suspension on a direct call.
+    pub promise_writers: FxHashSet<CallableId>,
+    /// A private callable referenced more than once may also reach an override.
+    pub reused_callables: FxHashMap<usize, FxHashSet<String>>,
     /// Callback projections keyed by call span and normalized argument index.
     pub arguments: FxHashMap<(u32, u32, usize), ValueExpression>,
     /// Normalized spread slots: `true` for expandable parameter spreads, `false` for opaque `Function.prototype.call` spreads.

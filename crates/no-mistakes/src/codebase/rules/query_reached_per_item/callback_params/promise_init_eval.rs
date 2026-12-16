@@ -75,6 +75,9 @@ fn eval_module(
         state.any_override_active = true;
         record_override_at(&mut state.override_at, file, 0);
     }
+    // Completion of an async dependency orders the importer, not its siblings.
+    let sync_prefix = state.sync_override_active;
+    state.sync_override_active |= summary.awaits_post_await_override;
     if info.writes.post_await_top_level {
         state.async_override_active = true;
         state.any_override_active = true;
@@ -84,10 +87,13 @@ fn eval_module(
         record_override_at(&mut state.override_at, file, boundary);
     }
     eval_runtime_loads(file, info, edges, state, &mut summary);
-    // This module's evaluation promise includes those writes, so later siblings do too.
-    // Earlier siblings were evaluated before this flag was set.
+    if let Some(offset) = info.installer_call {
+        record_override_at(&mut state.override_at, file, offset);
+        summary.awaits_post_await_override = true;
+        state.async_override_active = true;
+    }
     if summary.awaits_post_await_override {
-        state.sync_override_active = true;
+        state.sync_override_active = sync_prefix;
     }
     state.summaries.insert(file.to_path_buf(), summary);
     summary
@@ -111,6 +117,9 @@ fn eval_runtime_loads(
         {
             state.sync_override_active = true;
         }
+        if info.installer_call.is_some_and(|at| at < *end_offset) {
+            state.sync_override_active = true;
+        }
         let dep_summary = eval_module(dep, edges, state);
         summary.reaches_callable_writer |= dep_summary.reaches_callable_writer;
         let awaited_dynamic = *kind == ImportKind::Dynamic;
@@ -125,4 +134,28 @@ fn eval_runtime_loads(
             record_override_at(&mut state.override_at, file, *end_offset);
         }
     }
+}
+
+fn installer_call(file: &Path, graph: &DepGraph, facts: &CheckFactMap) -> Option<u32> {
+    use super::export_lookup::{lookup_exported_binding, ExportLookup};
+    let calls = &usable_ts(facts, file)?
+        .value_flow
+        .callbacks
+        .startup_import_calls;
+    calls
+        .iter()
+        .filter_map(|(specifier, name, offset)| {
+            let dep = graph.resolved_import_file_for_kind(file, specifier, ImportKind::Dynamic)?;
+            let ExportLookup::Target(target, local) =
+                lookup_exported_binding(graph, facts, dep, name, 0)
+            else {
+                return None;
+            };
+            let ts = usable_ts(facts, &target)?;
+            let id = super::value_proof::exact_local_callable(ts, &local, 0)?;
+            (!ts.value_flow.generator_callables.contains(&id)
+                && ts.value_flow.callbacks.promise_writers.contains(&id))
+                .then_some(*offset)
+        })
+        .min()
 }
