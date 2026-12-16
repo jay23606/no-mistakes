@@ -4,11 +4,13 @@ mod response;
 use crate::flow_index::FlowIndex;
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentExpression, BlockStatement, CallExpression,
-    DoWhileStatement, ForInStatement, ForOfStatement, ForStatement, Function, IfStatement, Program,
-    ReturnStatement, StaticMemberExpression, SwitchStatement, TryStatement, UnaryExpression,
-    VariableDeclaration, VariableDeclarator, WhileStatement,
+    ConditionalExpression, DoWhileStatement, ForInStatement, ForOfStatement, ForStatement,
+    Function, IfStatement, LogicalExpression, Program, ReturnStatement, StaticMemberExpression,
+    SwitchStatement, TryStatement, UnaryExpression, VariableDeclaration, VariableDeclarator,
+    WhileStatement,
 };
 use oxc_ast_visit::{walk, Visit};
+use oxc_span::GetSpan;
 
 pub(super) fn index(program: &Program<'_>) -> FlowIndex {
     let mut flow = FlowIndex::default();
@@ -31,7 +33,9 @@ impl<'a> Visit<'a> for FlowIndex {
 
     fn visit_function_body(&mut self, body: &oxc_ast::ast::FunctionBody<'a>) {
         let outer = self.current.take();
+        let track_response_rhs = std::mem::take(&mut self.track_response_rhs);
         walk::walk_function_body(self, body);
+        self.track_response_rhs = track_response_rhs;
         self.current = outer;
     }
 
@@ -76,7 +80,6 @@ impl<'a> Visit<'a> for FlowIndex {
     }
 
     fn visit_labeled_statement(&mut self, stmt: &oxc_ast::ast::LabeledStatement<'a>) {
-        use oxc_span::GetSpan;
         self.labels
             .push((stmt.label.name.to_string(), stmt.body.span().start as usize));
         walk::walk_labeled_statement(self, stmt);
@@ -141,6 +144,22 @@ impl<'a> Visit<'a> for FlowIndex {
 
     fn visit_try_statement(&mut self, stmt: &TryStatement<'a>) {
         self.walk_batch_try(stmt);
+    }
+
+    fn visit_logical_expression(&mut self, expr: &LogicalExpression<'a>) {
+        if self.track_response_rhs {
+            self.visit_logical_arms(expr);
+        } else {
+            walk::walk_logical_expression(self, expr);
+        }
+    }
+
+    fn visit_conditional_expression(&mut self, expr: &ConditionalExpression<'a>) {
+        if self.track_response_rhs {
+            self.visit_conditional_arms(expr);
+        } else {
+            walk::walk_conditional_expression(self, expr);
+        }
     }
 
     fn visit_if_statement(&mut self, stmt: &IfStatement<'a>) {

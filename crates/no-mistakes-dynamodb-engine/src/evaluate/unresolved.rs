@@ -1,6 +1,18 @@
 use super::options::{table_covered, DynamodbAccessSafetyOptions};
 use crate::facts::{DynamoOpKind, DynamoOperationFact};
-use crate::schema::DynamoSchema;
+use crate::schema::{DynamoIndexKind, DynamoSchema};
+
+pub(super) fn unresolved_gsi_consistency(
+    fact: &DynamoOperationFact,
+    schema: Option<&DynamoSchema>,
+) -> bool {
+    reads_index(fact.operation)
+        && fact.consistent_read_uncertain
+        && matches!(
+            schema.and_then(|s| s.resolve_index(fact.table.known()?, fact.index_name.known()?)),
+            Some((DynamoIndexKind::Gsi, _))
+        )
+}
 
 pub(super) fn unresolved_input(
     fact: &DynamoOperationFact,
@@ -34,12 +46,7 @@ pub(super) fn unresolved_input(
         fact.operation,
         DynamoOpKind::Query | DynamoOpKind::PaginateQuery
     );
-    let reads_index = query
-        || matches!(
-            fact.operation,
-            DynamoOpKind::Scan | DynamoOpKind::PaginateScan
-        );
-    let schema_check = reads_index
+    let schema_check = reads_index(fact.operation)
         && (query || fact.index_name_specified || fact.index_name_uncertain)
         && schema.is_some_and(|s| {
             table.map_or_else(
@@ -80,4 +87,14 @@ pub(super) fn unresolved_input(
         return Some("index name");
     }
     None
+}
+
+fn reads_index(operation: DynamoOpKind) -> bool {
+    matches!(
+        operation,
+        DynamoOpKind::Query
+            | DynamoOpKind::PaginateQuery
+            | DynamoOpKind::Scan
+            | DynamoOpKind::PaginateScan
+    )
 }
