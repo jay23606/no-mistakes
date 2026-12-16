@@ -1,0 +1,104 @@
+mod kinds;
+
+pub use kinds::{
+    DynamoBatchUnprocessedState, DynamoLanguage, DynamoOpKind, DynamoPaginationState,
+    DynamoRetryState, StaticValue,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One target item inside `TransactWriteItems` or `TransactGetItems`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamoTransactionTarget {
+    pub table: StaticValue<String>,
+    pub key_fingerprint: StaticValue<String>,
+    pub line: usize,
+    #[serde(skip)]
+    pub attributes: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub is_item: bool,
+}
+
+impl DynamoTransactionTarget {
+    pub(crate) fn same_key_as(&self, other: &Self) -> bool {
+        self.table.known().is_some()
+            && self.table == other.table
+            && ((!self.is_item
+                && !other.is_item
+                && self.key_fingerprint.known().is_some()
+                && self.key_fingerprint == other.key_fingerprint)
+                || (!self.attributes.is_empty() && self.attributes == other.attributes))
+    }
+}
+
+/// Normalized static fact for one DynamoDB SDK operation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamoOperationFact {
+    pub language: DynamoLanguage,
+    pub file: String,
+    pub line: usize,
+    pub operation: DynamoOpKind,
+    pub table: StaticValue<String>,
+    #[serde(skip)]
+    pub possible_tables: BTreeSet<String>,
+    pub index_name: StaticValue<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub index_name_specified: bool,
+    #[serde(skip)]
+    pub index_name_uncertain: bool,
+    pub consistent_read: StaticValue<bool>,
+    pub key_condition_expression: StaticValue<String>,
+    pub filter_expression: StaticValue<String>,
+    pub expression_attribute_names: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub expression_attribute_names_uncertain: bool,
+    pub limit: StaticValue<u64>,
+    pub batch_size: StaticValue<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_min_size: Option<usize>,
+    pub transaction_targets: Vec<DynamoTransactionTarget>,
+    #[serde(skip)]
+    pub transaction_target_branches: Vec<Vec<DynamoTransactionTarget>>,
+    #[serde(skip)]
+    pub transaction_branches_truncated: bool,
+    pub written_attributes: StaticValue<BTreeSet<String>>,
+    pub written_string_attributes: BTreeMap<String, String>,
+    pub partition_key_literal: Option<String>,
+    pub in_loop: bool,
+    pub post_read_filter: bool,
+    pub pagination: DynamoPaginationState,
+    pub unprocessed: DynamoBatchUnprocessedState,
+    pub retry: DynamoRetryState,
+    pub via_wrapper: Option<String>,
+    pub unresolved_builder: bool,
+}
+
+impl DynamoOperationFact {
+    pub fn new(
+        language: DynamoLanguage,
+        file: String,
+        line: usize,
+        operation: DynamoOpKind,
+    ) -> Self {
+        Self {
+            language,
+            file,
+            line,
+            operation,
+            ..Self::default()
+        }
+    }
+}
+
+/// Extracted DynamoDB facts for a single source file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamoFileFacts {
+    pub file: String,
+    pub language: DynamoLanguage,
+    pub operations: Vec<DynamoOperationFact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parse_error: Option<String>,
+}

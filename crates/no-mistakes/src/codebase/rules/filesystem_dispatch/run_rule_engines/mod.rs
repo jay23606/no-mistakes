@@ -1,10 +1,11 @@
 use super::run_rule::RunRuleRequest;
 use super::{
-    complexity, coverage_patch, crap, csp_allowed_origins, duplication, nested_controls,
-    postgres_explain_write_rollback, postgres_lock_reason, vitest_default_excludes,
-    vitest_project_policy, Result, RuleFinding, COMPLEXITY, COVERAGE_PATCH, CRAP,
-    CSP_ALLOWED_ORIGINS, DUPLICATION, POSTGRES_EXPLAIN_WRITE_ROLLBACK, POSTGRES_LOCK_REASON,
-    REACT_NO_NESTED_BUTTONS_AND_LINKS, VITEST_DEFAULT_EXCLUDES, VITEST_PROJECT_POLICY,
+    complexity, coverage_patch, crap, csp_allowed_origins, duplication, dynamodb_access_safety,
+    nested_controls, postgres_explain_write_rollback, postgres_lock_reason,
+    vitest_default_excludes, vitest_project_policy, Result, RuleFinding, COMPLEXITY,
+    COVERAGE_PATCH, CRAP, CSP_ALLOWED_ORIGINS, DUPLICATION, DYNAMODB_ACCESS_SAFETY,
+    POSTGRES_EXPLAIN_WRITE_ROLLBACK, POSTGRES_LOCK_REASON, REACT_NO_NESTED_BUTTONS_AND_LINKS,
+    VITEST_DEFAULT_EXCLUDES, VITEST_PROJECT_POLICY,
 };
 use crate::codebase::rules::test_no_duplicate_bodies;
 
@@ -37,6 +38,18 @@ pub(super) fn run(request: RunRuleRequest<'_>) -> Result<Vec<RuleFinding>> {
     }
     if rule_id == CSP_ALLOWED_ORIGINS {
         return csp_allowed_origins::check_prepared(root, config, files, facts, sources, session);
+    }
+    if rule_id == DYNAMODB_ACCESS_SAFETY {
+        return dynamodb_access_safety::diagnostics_prepared(
+            root,
+            config,
+            files,
+            facts,
+            sources,
+            session,
+            defer_suppression,
+        )
+        .map(|d| d.findings);
     }
     if rule_id == DUPLICATION {
         return duplication::diagnostics_prepared(

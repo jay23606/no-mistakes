@@ -1,9 +1,9 @@
 //! Command dispatch from the parsed CLI to each command module.
 use super::{
-    changes_cmd, check, ci_run, config_cmd, data_pw, dependencies, effects, fetches, flow,
-    impacted_checks_run, import_usages, infra, lock_cmd, lockfile, playwright, postgres, queries,
-    queues, react, registry_extension, rsc_callers, server, swift, symbols, tests_run, Command,
-    Direction, ExitCode, Result,
+    changes_cmd, check, ci_run, config_cmd, data_pw, dependencies, dynamodb, effects, fetches,
+    flow, impacted_checks_run, import_usages, infra, lock_cmd, lockfile, playwright, postgres,
+    queries, queues, react, registry_extension, rsc_callers, server, swift, symbols, tests_run,
+    Command, Direction, ExitCode, Result,
 };
 use std::io::{self, Write};
 
@@ -64,6 +64,7 @@ fn run_domain_command(command: Command) -> Result<CommandDispatch> {
         Command::Queues(args) => queues::run(args),
         Command::Server(args) => server::run(args),
         Command::Infra(args) => infra::run(args),
+        Command::Dynamodb(args) => dynamodb::run(args),
         Command::Swift(args) => swift::run(args),
         Command::Postgres(args) => postgres::run(args),
         Command::Check(args) => check::run(args),
