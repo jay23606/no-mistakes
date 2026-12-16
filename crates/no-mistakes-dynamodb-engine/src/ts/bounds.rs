@@ -1,7 +1,6 @@
 use super::literals::unwrap_ast;
 use crate::flow_index::FlowIndex;
-use oxc_ast::ast::ForStatement;
-use oxc_ast::ast::{Expression, Statement};
+use oxc_ast::ast::{Expression, ForStatement, Statement};
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UpdateOperator};
@@ -98,6 +97,14 @@ impl FlowIndex {
         }
         self.visit_statement(&stmt.body);
         if let Some(update) = &stmt.update {
+            if let Some(paths) = self.batch_paths() {
+                // The update also runs after continue.
+                if can_replay_update(unwrap_ast(update)) {
+                    paths.live.append(&mut paths.continuing);
+                } else {
+                    paths.unproven_update = !paths.live.is_empty() || !paths.continuing.is_empty();
+                }
+            }
             self.with_cleanup(stmt.span, |flow| flow.visit_expression(update));
         }
         self.finish_loop(&stmt.body, stmt.test.as_ref(), stmt.update.as_ref());
@@ -148,6 +155,21 @@ impl FlowIndex {
             scope.backoff = backoff;
             scope.retry |= matches!(test.map(unwrap_ast), Some(Expression::BinaryExpression(b)) if counter(&b.left) == Some("retry"));
         }
+    }
+}
+
+fn can_replay_update(expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::AssignmentExpression(a) if a.operator.is_assign() => {
+            a.left.get_identifier_name().is_some()
+                && match unwrap_ast(&a.right) {
+                    Expression::StaticMemberExpression(m) => {
+                        unwrap_ast(&m.object).is_identifier_reference()
+                    }
+                    source => source.is_literal() || source.is_identifier_reference(),
+                }
+        }
+        _ => increment(expr).is_some(),
     }
 }
 

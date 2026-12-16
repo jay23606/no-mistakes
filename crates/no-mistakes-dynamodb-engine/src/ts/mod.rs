@@ -1,4 +1,8 @@
-mod batch_expr;
+mod batch_call;
+pub(crate) mod batch_expr;
+mod batch_return;
+mod batch_switch;
+mod batch_try;
 mod bounds;
 mod branch_flow;
 mod client_scope;
