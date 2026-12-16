@@ -124,8 +124,10 @@ pub struct SqlInnerScopePredicateFact {
 /// `constrained_columns` are resolved (qualified, or unqualified in a
 /// single-item FROM). `unqualified_columns` are bare names from a
 /// multi-relation FROM whose owner a configured catalog may still prove.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SqlRelationPredicateFact {
+    /// Visible IS NULL columns and whether ownership is proven without a catalog.
+    pub null_columns: Vec<(SqlNullColumn, bool)>,
     pub table: String,
     pub alias: Option<String>,
     /// Positional names declared at this relation occurrence.
@@ -136,6 +138,8 @@ pub struct SqlRelationPredicateFact {
     pub pending_comparisons: Vec<(String, bool, Vec<String>)>,
     #[doc(hidden)]
     pub join_scoped_columns: Vec<(String, Vec<usize>, Vec<String>)>,
+    #[doc(hidden)]
+    pub null_join_columns: Option<(Vec<usize>, Vec<String>)>,
     #[doc(hidden)]
     pub join_alias_columns: Option<(Vec<usize>, Vec<String>)>,
     #[doc(hidden)]
@@ -168,4 +172,16 @@ pub struct SqlCountExistenceFact {
     pub negated: bool,
     /// The COUNT belongs to an intact scalar subquery.
     pub scalar_subquery: bool,
+}
+
+/// A NULL test binds in the scope where the predicate runs, before any enclosing
+/// positional join aliases rename its output.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SqlNullColumn {
+    pub name: String,
+    pub before_join_alias: bool,
+    /// A schema-qualified reference whose FROM item uses only the bare name.
+    pub qualified_relation: Option<String>,
+    /// A qualified join output can only refer to members of that join.
+    pub join_peers: Option<Vec<usize>>,
 }

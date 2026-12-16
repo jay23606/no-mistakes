@@ -7,6 +7,7 @@ pub(super) type JoinScopedColumn = (String, Vec<usize>, Vec<String>);
 pub(super) type JoinScopedClause = (Vec<usize>, BTreeSet<String>);
 
 pub(in super::super) struct ProjectedColumns {
+    pub null_columns: Vec<(crate::SqlNullColumn, bool)>,
     pub constrained: Vec<String>,
     pub unqualified: Vec<String>,
     pub pending_comparisons: Vec<DeferredComparison>,
@@ -37,12 +38,15 @@ pub(in super::super) struct Instance<'a> {
     pub outer_join_members: Vec<usize>,
     pub outer_join_all_base: bool,
     pub outer_join_has_column_aliases: bool,
+    pub null_join_columns: Option<(Vec<usize>, Vec<String>)>,
     pub outer_join_column_aliases: Option<(Vec<usize>, Vec<String>)>,
     pub using_merged_peers: BTreeMap<String, BTreeSet<usize>>,
 }
 
 #[derive(Default)]
 pub(super) struct Cols {
+    pub never_true: bool,
+    pub null_columns: BTreeMap<crate::SqlNullColumn, bool>,
     pub proven: BTreeSet<String>,
     pub pending: BTreeSet<String>,
     pub deferred: BTreeMap<String, BTreeSet<(bool, BTreeSet<String>)>>,

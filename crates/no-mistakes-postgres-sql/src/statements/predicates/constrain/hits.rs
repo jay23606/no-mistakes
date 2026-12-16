@@ -74,10 +74,10 @@ fn record_hit(
 }
 
 pub(super) struct Hit {
-    column: String,
-    proven: bool,
-    all_base: bool,
-    join_peers: Option<Vec<usize>>,
+    pub(super) column: String,
+    pub(super) proven: bool,
+    pub(super) all_base: bool,
+    pub(super) join_peers: Option<Vec<usize>>,
     pub(super) row_dependent: bool,
 }
 

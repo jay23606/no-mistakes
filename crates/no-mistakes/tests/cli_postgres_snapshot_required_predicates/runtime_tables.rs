@@ -33,3 +33,36 @@ fn physical_subquery_check_json_snapshot() {
         &["--include-sql-verdicts"],
     );
 }
+
+#[test]
+fn predicate_guarantees_check_json_snapshot() {
+    let root = rules_path(RULE, "fixture", "predicate-guarantees");
+    assert_saved_fixture_report(
+        "postgres_required_predicates_guarantees",
+        &[("embedded", root.clone(), root.join(".no-mistakes.yml"))],
+        &[],
+        &[],
+    );
+}
+
+#[test]
+fn null_ownership_check_json_snapshot() {
+    let root = rules_path(RULE, "fixture", "null-ownership");
+    assert_saved_fixture_report(
+        "postgres_required_predicates_null_ownership",
+        &[("sql", root.clone(), root.join(".no-mistakes.yml"))],
+        &[],
+        &[],
+    );
+}
+
+#[test]
+fn null_bindings_check_json_snapshot() {
+    let root = rules_path(RULE, "fixture", "null-bindings");
+    assert_saved_fixture_report(
+        "postgres_required_predicates_null_bindings",
+        &[("sql", root.clone(), root.join(".no-mistakes.yml"))],
+        &[],
+        &[],
+    );
+}

@@ -9,6 +9,10 @@ enum Clause {
 }
 
 pub(super) fn union(mut left: Cols, right: Cols) -> Cols {
+    left.never_true |= right.never_true;
+    for (name, proven) in right.null_columns {
+        *left.null_columns.entry(name).or_default() |= proven;
+    }
     left.proven.extend(right.proven);
     left.pending.extend(right.pending);
     left.pending.retain(|name| !left.proven.contains(name));
@@ -108,6 +112,12 @@ pub(super) fn intersect(left: Cols, right: Cols) -> Cols {
         .cloned()
         .collect();
     Cols {
+        never_true: left.never_true && right.never_true,
+        null_columns: match (left.never_true, right.never_true) {
+            (true, _) => right.null_columns,
+            (_, true) => left.null_columns,
+            _ => super::nulls::both(left.null_columns, right.null_columns),
+        },
         proven,
         pending,
         deferred,
