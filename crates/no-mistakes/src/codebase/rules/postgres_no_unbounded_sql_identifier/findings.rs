@@ -1,3 +1,4 @@
+use super::diagnostic_message;
 use super::{Path, DepGraph, CheckFactMap, RegistryRoutes, SqlCall, Provenance, RuleFinding, shadowed_process, unique_namespace_member, imported_unbounded, local_env_alias, parameter, query_result_binding, unique_export, finding, RULE_ID};
 
 pub(super) fn identifier_finding(
@@ -68,8 +69,4 @@ pub(super) fn message(
         import,
         Some(producer.to_string()),
     )
-}
-
-pub(in super::super) fn diagnostic_message(producer: &str) -> String {
-    format!("Unbounded identifier source `{producer}` reaches SQL relation interpolation in this executor call without a runtime finite-domain validator. Map accepted values to literal schemas with a switch whose default throws; a type assertion is not validation. Bound values remain allowed.")
 }
