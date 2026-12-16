@@ -28,7 +28,6 @@ impl<'a> ImportResolver<'a> {
         cache: Option<&ImportResolutionCache>,
     ) -> ImportClassification {
         let load = crate::workspace_resolution::WorkspaceLoadKind::from(kind);
-        let key = self.classification_key(specifier, importing_file, load);
         let classify = || {
             let resolver_target = self.resolve(specifier, importing_file);
             let workspace_target = workspace.resolve_specifier_from_file_visible_for_load(
@@ -49,6 +48,7 @@ impl<'a> ImportResolver<'a> {
         let Some(cache) = cache else {
             return classify();
         };
+        let key = self.classification_key(specifier, importing_file, workspace, load);
         self.increment("resolver.classification_requests", 1);
         cache
             .requests
@@ -107,6 +107,7 @@ impl<'a> ImportResolver<'a> {
         &self,
         specifier: &str,
         importing_file: &Path,
+        workspace: &crate::workspace_resolution::IndexedWorkspaceMap,
         load: crate::workspace_resolution::WorkspaceLoadKind,
     ) -> ClassificationKey {
         let ResolveKey {
@@ -127,6 +128,7 @@ impl<'a> ImportResolver<'a> {
             specifier,
             policy,
             load,
+            workspace: workspace.projection_key(),
         }
     }
 

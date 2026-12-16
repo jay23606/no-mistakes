@@ -4,6 +4,7 @@ impl SymbolIndex {
         graph_files: &GraphFiles,
         facts: &dyn TsFactLookup,
         workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
+        created_require_workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
     ) -> Self {
         let source_buckets = graph_files
             .indexable()
@@ -34,6 +35,14 @@ impl SymbolIndex {
                     let resolve = |key: &str, kind, from: &Path| {
                         redirected_file_import(key, kind, from, workspace, resolver, graph_files)
                     };
+                    let resolve_created = |key: &str, _kind, from: &Path| {
+                        created_require_file_import(
+                            key,
+                            from,
+                            created_require_workspace,
+                            graph_files,
+                        )
+                    };
                     let mut record = |target: &Path| {
                         buckets
                             .entry(intern.path(target))
@@ -46,7 +55,7 @@ impl SymbolIndex {
                         }
                     }
                     for (key, base) in &file.namespaces.created_require_redirects {
-                        let require = |from: &Path| resolve(key, ImportKind::Require, from);
+                        let require = |from: &Path| resolve_created(key, ImportKind::Require, from);
                         if let Some(from) = loader_path(base, path) {
                             if let Some(target) = require(&from) {
                                 record(target);
@@ -54,7 +63,7 @@ impl SymbolIndex {
                         } else {
                             // A dynamic base may select any workspace scope. Only
                             // include package redirects matching this literal key.
-                            for package in &workspace.packages {
+                            for package in &created_require_workspace.packages {
                                 if let Some(target) = require(&package.dir) {
                                     record(target);
                                 }
@@ -150,6 +159,17 @@ fn redirected_file_import<'a>(
     }
     let resolved = resolver.classify_import(key, path, workspace, graph_files, kind);
     graph_files.visible_path(resolved.preferred_path()?)
+}
+
+fn created_require_file_import<'a>(
+    key: &str,
+    path: &Path,
+    workspace: &crate::codebase::workspace_resolution::IndexedWorkspaceMap,
+    graph_files: &'a GraphFiles,
+) -> Option<&'a Path> {
+    let resolved =
+        workspace.resolve_created_require_redirect_from_file_visible(key, path, graph_files)?;
+    graph_files.visible_path(&resolved)
 }
 
 fn loader_path(

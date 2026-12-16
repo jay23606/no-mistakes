@@ -3,6 +3,8 @@
   "workspaces": [
     "app",
     "other",
-    "core"
+    "core",
+    "legacy",
+    "legacy-shadow"
   ]
 }

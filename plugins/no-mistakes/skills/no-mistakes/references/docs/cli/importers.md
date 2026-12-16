@@ -18,6 +18,21 @@ work too. Check both entry files when `import` and `require` select different
 exports. External packages contribute no workspace match. Adding `--tests`
 preserves `directImporters` and `dependentsCount`.
 
+Literal `#...` loads through a recognized `createRequire` use the loader's
+package scope and Node's runtime `require` conditions, including ordered array
+alternatives. This loader projection does not use TypeScript `paths` aliases.
+An `import`-only export is not a `require` match, and a package without
+`exports` resolves through Node's legacy CommonJS probe—exact `main`, then its
+`.js`, `.json`, or `.node` variant, or a matching legacy index file—rather than
+a bundler-oriented `module` entry or a TypeScript extension probe. A redirect
+that names a package subpath must name the exact file; Node does not probe
+extensions for that aliased subpath.
+`createRequire(import.meta.url)`,
+`createRequire(import.meta.filename)`, and `createRequire(__filename)` use the
+declaring module as their base; a static `new URL(..., import.meta.url)` uses
+that URL. When the base cannot be proven, the reverse scan conservatively
+considers each workspace package scope instead of dropping the load.
+
 `--tests` additionally computes the transitive impacted-test set (this builds the
 dependency graph, so it is the slower path) and reports it as `testImpact`.
 
@@ -25,10 +40,10 @@ Importers are derived from static ES named/namespace/default import edges.
 Dynamic imports (`await import('./util')`), side-effect-only imports
 (`import './setup'`) and CommonJS `require('./util')` consumers are not counted.
 Recognized workspace package imports are resolved through visible package entry
-points. A configured tsconfig `paths` alias or `baseUrl` resolution takes
-precedence and can resolve a subpath even when the package's `exports` blocks
-it. For transitive or symbol-level impact, CommonJS consumers, or to follow
-non-import edges, use [`dependents`](dependents.md) instead. (Relative, alias,
+points. For ordinary imports, a configured tsconfig `paths` alias or `baseUrl`
+resolution takes precedence and can resolve a subpath even when the package's
+`exports` blocks it. For transitive or symbol-level impact, CommonJS consumers,
+or to follow non-import edges, use [`dependents`](dependents.md) instead. (Relative, alias,
 NodeNext `.js`, and declaration-only `.d.ts` import targets are resolved.)
 
 Key options: `--root`, `--tsconfig`, `--tests`, `--format`, and `--json`.
@@ -38,8 +53,9 @@ Node API: `importers(options)`.
 
 The reverse scan adds `partial` and `incompleteFiles` to structured output.
 Each incomplete file reports a root-relative `file`, a `reason`
-(`operational-error`, `parse-error`, `missing-facts`, or `missing-symbols`), and a
-`message`. The list covers the prepared TS/JS candidate inventory: a failed file
+(`operational-error`, `parse-error`, `missing-facts`, `missing-symbols`, or
+`computed-created-require`), and a `message`. The list covers the prepared
+TS/JS candidate inventory: a failed file
 may contain an import that cannot be recovered, so its relevance can be unknown.
 Recovered imports may still contribute results when a parser diagnostic exists.
 `partial: false` means no recorded collection gaps; it does not guarantee that

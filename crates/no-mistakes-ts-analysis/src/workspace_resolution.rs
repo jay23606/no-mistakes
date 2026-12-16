@@ -13,4 +13,8 @@ include!("workspace_resolution/path.rs");
 pub mod test_helpers;
 
 #[cfg(test)]
+mod exports_strict_tests;
+#[cfg(test)]
+mod indexed_created_require_tests;
+#[cfg(test)]
 mod tests;

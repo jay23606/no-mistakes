@@ -75,7 +75,10 @@ impl SharedTraversalContext {
                     Some(&self.tsconfig_catalog),
                     &self.graph_files,
                     self.prepared_facts(),
-                    &workspace,
+                    graph::SymbolIndexWorkspaceProjections {
+                        workspace: &workspace,
+                        created_require: &workspace,
+                    },
                     Some(&self.import_resolution_cache),
                     &self.session,
                 ),
