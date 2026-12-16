@@ -56,4 +56,42 @@ impl ExceptionAudit {
             |index| self.selectors[index].clone(),
         )
     }
+
+    /// A narrow selector can be complete even when another selector spans unchecked files.
+    pub(crate) fn finish_scoped(
+        &self,
+        sources: &SourceStore,
+        index_paths: impl FnOnce() -> std::sync::Arc<Vec<std::path::PathBuf>>,
+        domain: impl Fn(&Path) -> bool,
+        includes: impl Fn(usize, &Path) -> bool,
+    ) -> Vec<RuleFinding> {
+        let Some(universe) = &self.universe else {
+            return Vec::new();
+        };
+        // Index-only paths count against completeness without requesting their sources.
+        let indexed = index_paths();
+        let omitted = indexed
+            .iter()
+            .filter(|path| sources.inventory().id_for_normalized_path(path).is_none());
+        let candidates: Vec<_> = universe
+            .iter()
+            .chain(omitted)
+            .filter(|path| domain(path))
+            .collect();
+        self.audit.finish(
+            |index| {
+                let mut matched = false;
+                for path in &candidates {
+                    if includes(index, path) {
+                        matched = true;
+                        if !self.checked.contains(*path) {
+                            return false;
+                        }
+                    }
+                }
+                matched
+            },
+            |index| self.selectors[index].clone(),
+        )
+    }
 }

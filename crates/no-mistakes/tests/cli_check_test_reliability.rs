@@ -5,6 +5,10 @@ use std::process::Command;
 fn test_reliability_check_json_snapshot() {
     let root = rules_path("test-no-retries", "fixture", "report");
     let cases = [
+        "audit",
+        "audit-partial",
+        "audit-malformed",
+        "audit-workflow",
         "default",
         "allowlist",
         "workflow-action",
@@ -21,6 +25,9 @@ fn test_reliability_check_json_snapshot() {
     ]
     .map(|name| {
         let root = match name {
+            "audit-malformed" => rules_path("test-no-retries", "fixture", "malformed"),
+            "audit-workflow" => rules_path("test-no-retries", "fixture", "workflow-action"),
+            "audit" | "audit-partial" => rules_path("test-no-retries", "fixture", "audit"),
             "workflow-action" | "blank-reason" => {
                 rules_path("test-no-retries", "fixture", "workflow-action")
             }
@@ -292,4 +299,21 @@ fn playwright_provenance_edge_coverage_check_json_snapshot() {
             );
         }
     }
+}
+
+#[test]
+fn test_reliability_sparse_check_json_snapshot() {
+    let saved = rules_path("test-no-retries", "fixture", "audit");
+    let fixture = crate::git_tracked_rule::materialize_tracked(&saved);
+    let root = fixture.path();
+    crate::git_tracked_rule::git(root, &["update-index", "--skip-worktree", "legacy.spec.ts"]);
+    std::fs::remove_file(root.join("legacy.spec.ts")).unwrap();
+    assert_saved_fixture(
+        "test_reliability_sparse",
+        &[(
+            "sparse",
+            root.to_owned(),
+            rules_path("test-no-retries", "configs", "audit-sparse.yml"),
+        )],
+    );
 }
