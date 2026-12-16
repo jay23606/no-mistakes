@@ -224,8 +224,20 @@ propagate through workspace paths. Dev-only
 edges stay outside production traversal. Use `cargo tree -p worker --edges normal,build --target all`
 to compare the graph. Cargo mode reads the adjacent Cargo.lock for
 external packages. Keep it current. Only an unmarked legacy lockfile can
-encode an explicit `branch = "master"` without a branch selector. For a
-versioned lockfile, refresh the lock if the selector is missing.
+encode an explicit `branch = "master"` without a branch selector. When the
+same repository has a record with `?branch=master`, the selectorless record
+represents the default branch. For a versioned lockfile, refresh the lock if
+the selector is missing.
+
+A registry dependency must match the declared registry even when its lockfile
+has only one candidate. Declare the index of a named registry in
+`[registries.<name>]` directly in a repository Cargo config discoverable from the workspace.
+The rule reports incomplete resolution when the repository config cannot prove
+the named index. A Cargo config include may override ancestor settings, so
+the check only uses indexes declared at or below the including config. Refresh the
+lockfile after changing registries and keep Git patches under the corresponding
+upstream source.
+
 The lockfile records possible external
 dependencies across targets and features, so an external chain can be
 broader than one machine's build. Ambiguous versions, missing packages
@@ -243,4 +255,5 @@ for a listed member. These permissions never waive a forbidden chain.
 `requireClassification` reports members without an entry. `checkStale`
 reports permissions without matching declarations or members. Both flags
 default to false. Remove obsolete permissions or classify the member with
-an explicit entry.
+an explicit entry. Fix declaration findings alongside invalid package or
+feature settings. Closure traversal resumes after the root settings are valid.
