@@ -1,5 +1,5 @@
 //! Input projection keeps parsing uncertainty independent of definite findings.
-use super::{Path, SqlCall, PostgresFindings, RULE_ID, relative_slash_path};
+use super::{relative_slash_path, Path, PostgresFindings, SqlCall, RULE_ID};
 use crate::codebase::postgres::{
     sql_identifier_syntax::{
         helper_recovery::{ApplicationKey, Recovered},
@@ -8,15 +8,10 @@ use crate::codebase::postgres::{
     },
     SqlOffsetFact,
 };
+use no_mistakes_postgres_rules::no_offset::low::Outcome;
 use std::collections::BTreeMap;
 
 type Literals = BTreeMap<(Option<ApplicationKey>, (u32, u32)), OffsetLiteral>;
-#[derive(Default)]
-pub(super) struct Outcome {
-    pub unknown: bool,
-    pub invalid: bool,
-    pub violation: bool,
-}
 pub(super) struct Inputs<'a> {
     pub root: &'a Path,
     pub path: &'a Path,
