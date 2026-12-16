@@ -1,10 +1,12 @@
 //! Source and metric rule evaluators backed by `no-mistakes-metrics` and `no-mistakes-rule-kernel`.
 
+pub mod agents_md_max_size;
 pub mod complexity;
 pub mod coverage_patch;
 pub mod crap;
 pub mod csp_allowed_origins;
 pub mod duplication;
+pub mod file_extension_policy;
 pub mod filesystem_candidates;
 pub mod finite_set_consistency;
 pub mod markdown_child_links;
@@ -28,3 +30,4 @@ pub mod query_reached_per_item;
 pub mod required_companion_imports;
 pub mod rust_source;
 pub mod structured_config_policy;
+pub mod subdirectories;
