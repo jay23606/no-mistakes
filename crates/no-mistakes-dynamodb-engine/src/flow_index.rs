@@ -1,8 +1,11 @@
+mod continuing;
 mod fields;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Binding {
+    Written,
     Call(usize),
     PropertyKey(u8),
     Token(usize),
@@ -19,25 +22,32 @@ pub(crate) struct Response {
     pub returned: bool,
     pub loss: fields::Loss,
     pub unprocessed: bool,
-    pub subset: FxHashSet<Request>,
     pub requests: Vec<Option<Request>>,
     pub take: bool,
     pub fixed_request: bool,
-    pub cursor: Option<String>,
-    pub next: FxHashSet<String>,
+    pub cursor: Option<Request>,
 }
 
 #[derive(Default)]
 pub(crate) struct Loop {
+    parent: Option<usize>,
+    carried: Vec<(usize, FxHashMap<Request, Binding>)>,
+    break_writes: FxHashMap<Request, Binding>,
+    pub terminal: bool,
+    pub copies: FxHashMap<Request, Binding>,
+    pub overwritten: FxHashSet<(usize, Request)>,
+    pub first_continue: Option<usize>,
     pub bounded: bool,
-    pub writes: FxHashSet<Request>,
+    pub writes: FxHashMap<Request, usize>,
     pub retry: bool,
     pub backoff: bool,
 }
 
+#[derive(Default)]
 struct ExitFrame {
+    overwritten: FxHashSet<(usize, Request)>,
     destination: usize,
-    copies: Vec<(Request, Binding)>,
+    copies: FxHashMap<Request, Binding>,
 }
 
 /// The call position identifies a response even when adjacent sends share a line.
@@ -46,11 +56,14 @@ struct ExitFrame {
 pub(crate) struct FlowIndex {
     pub function_base: usize,
     pub mutations: FxHashMap<usize, fields::Fields>,
+    pub setters: FxHashMap<usize, Request>,
+    pub timers: crate::ts::delay::Timers,
     pub calls: FxHashMap<usize, Response>,
     pub loops: FxHashMap<usize, Loop>,
     pub current: Option<usize>,
     pub labels: Vec<(String, usize)>,
     pending: Vec<ExitFrame>,
+    cleanup: Vec<std::ops::Range<usize>>,
     pub switch_loop: Option<usize>,
     declarations: Vec<FxHashMap<String, usize>>,
     pub scopes: Vec<FxHashMap<String, Option<Binding>>>,
@@ -109,63 +122,16 @@ impl FlowIndex {
         Binding::field(key, field)
     }
 
-    // A block ending in return/break cannot carry a copy unless an earlier
-    // continue bypasses that exit. Keep nested loops' pending copies separate.
-    pub fn with_exit(&mut self, exits: bool, walk: impl FnOnce(&mut Self)) {
-        if let Some(destination) = self.current.filter(|_| exits) {
-            self.pending.push(ExitFrame {
-                destination,
-                copies: Vec::new(),
-            });
-            walk(self);
-            self.pending.pop();
-        } else {
-            walk(self);
-        }
-    }
-
-    pub fn carry_pending(&mut self, label: Option<&str>) {
-        let destination = match label {
-            Some(id) => self
-                .labels
-                .iter()
-                .rev()
-                .find(|(name, _)| name == id)
-                .map(|(_, key)| *key),
-            None => self.current,
-        };
-        for frame in &mut self.pending {
-            if Some(frame.destination) == destination {
-                for (target, value) in frame.copies.drain(..) {
-                    Self::record_copy(&mut self.calls, target, value);
-                }
-            }
-        }
-    }
-
     pub fn copy_field(&mut self, target: &str, value: Binding) {
-        // Resolve the name before a pattern inside the continue branch can shadow it.
         let request = self.request(target);
         if let Some(frame) = self
             .pending
             .last_mut()
             .filter(|f| Some(f.destination) == self.current)
         {
-            frame.copies.push((request, value));
-        } else {
-            Self::record_copy(&mut self.calls, request, value);
-        }
-    }
-
-    fn record_copy(calls: &mut FxHashMap<usize, Response>, request: Request, value: Binding) {
-        match value {
-            Binding::Token(key) => {
-                calls.entry(key).or_default().next.insert(request.0);
-            }
-            Binding::Subset(key) => {
-                calls.entry(key).or_default().subset.insert(request);
-            }
-            Binding::Call(_) | Binding::PropertyKey(_) => {}
+            frame.copies.insert(request, value);
+        } else if let Some(scope) = self.active() {
+            scope.copies.insert(request, value);
         }
     }
 
@@ -181,8 +147,31 @@ impl FlowIndex {
 
     pub fn write(&mut self, name: &str) {
         let request = self.request(name);
-        if let Some(scope) = self.active() {
-            scope.writes.insert(request);
+        if let Some(key) = self.current {
+            let scope = self.loops.entry(key).or_default();
+            for (position, edge) in &mut scope.carried {
+                if self.cleanup.iter().any(|span| span.contains(position)) {
+                    if let Some(Binding::Subset(call)) =
+                        edge.insert(request.clone(), Binding::Written)
+                    {
+                        scope.overwritten.insert((call, request.clone()));
+                    }
+                }
+            }
+            // An early continue sees this write, but fallthrough past the
+            // exiting branch still carries the incoming subset.
+            if let Some(frame) = self.pending.last_mut().filter(|f| f.destination == key) {
+                if let Some(Binding::Subset(call)) =
+                    frame.copies.insert(request.clone(), Binding::Written)
+                {
+                    frame.overwritten.insert((call, request));
+                }
+                return;
+            }
+            *scope.writes.entry(request.clone()).or_default() += 1;
+            if let Some(Binding::Subset(call)) = scope.copies.remove(&request) {
+                scope.overwritten.insert((call, request));
+            }
         }
     }
 }

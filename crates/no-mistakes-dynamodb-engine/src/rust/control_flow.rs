@@ -35,6 +35,12 @@ pub(super) fn method(flow: &mut FlowIndex, expr: &Expr, m: &syn::ExprMethodCall)
             flow.write(&id);
         }
     }
+    if m.method == "set_exclusive_start_key" || m.method == "exclusive_start_key" {
+        if let Some(id) = m.args.first().and_then(name) {
+            flow.setters
+                .insert(m.method.span().byte_range().start, flow.request(&id));
+        }
+    }
     if m.method == "take" {
         if let Expr::MethodCall(send) = &*m.receiver {
             if send.method == "send" {
@@ -109,12 +115,13 @@ pub(super) fn bind_match(flow: &mut FlowIndex, pat: &syn::Pat, expr: &Expr) {
 }
 
 pub(super) fn statements(flow: &mut FlowIndex, block: &syn::Block) {
-    use syn::Stmt;
-    let exits = matches!(
-        block.stmts.last(),
-        Some(Stmt::Expr(Expr::Return(_) | Expr::Break(_), _))
-    );
-    flow.with_exit(exits, |flow| syn::visit::visit_block(flow, block));
+    let exits = super::bounds::exits(flow, block);
+    flow.with_exit(exits, |flow| {
+        syn::visit::visit_block(flow, block);
+        if exits && matches!(block.stmts.last(), Some(syn::Stmt::Expr(Expr::Break(_), _))) {
+            flow.record_break(flow.current);
+        }
+    });
 }
 
 pub(super) fn register_label(flow: &mut FlowIndex, expr: &Expr, key: usize) {

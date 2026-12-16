@@ -15,6 +15,7 @@ use oxc_ast_visit::{walk, Visit};
 
 pub(super) fn index(program: &Program<'_>) -> FlowIndex {
     let mut flow = FlowIndex::default();
+    flow.timers = super::delay::Timers::collect(program);
     flow.push();
     flow.visit_program(program);
     flow
@@ -39,16 +40,15 @@ impl<'a> Visit<'a> for FlowIndex {
 
     fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
         self.push();
-        let exits = block
-            .body
-            .last()
-            .is_some_and(|last| super::bounds::exits(last, self.switch_loop != self.current));
-        self.with_exit(exits, |flow| walk::walk_block_statement(flow, block));
+        self.visit_exit_block(block);
         self.pop();
     }
 
     fn visit_continue_statement(&mut self, stmt: &oxc_ast::ast::ContinueStatement<'a>) {
-        self.carry_pending(stmt.label.as_ref().map(|id| id.name.as_str()));
+        self.carry_pending(
+            stmt.label.as_ref().map(|id| id.name.as_str()),
+            stmt.span.start as usize,
+        );
     }
 
     fn visit_labeled_statement(&mut self, stmt: &oxc_ast::ast::LabeledStatement<'a>) {
@@ -89,6 +89,13 @@ impl<'a> Visit<'a> for FlowIndex {
         }
     }
 
+    fn visit_update_expression(&mut self, expr: &oxc_ast::ast::UpdateExpression<'a>) {
+        if let Some(id) = expr.argument.get_identifier_name() {
+            self.write(id);
+        }
+        walk::walk_update_expression(self, expr);
+    }
+
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
         self.read_field(member);
         walk::walk_static_member_expression(self, member);
@@ -121,28 +128,19 @@ impl<'a> Visit<'a> for FlowIndex {
                 let key = call.span.start as usize;
                 match prop_key_name(&prop.key).as_deref() {
                     Some("RequestItems") => {
+                        let request = name(&prop.value).map(|id| self.request(&id));
                         let response = self.calls.entry(key).or_default();
-                        response.requests = vec![name(&prop.value).map(|id| (id, None))];
+                        response.requests = vec![request];
                         response.fixed_request =
                             matches!(unwrap_ast(&prop.value), Expression::ObjectExpression(_));
                     }
                     Some("ExclusiveStartKey") => {
-                        self.calls.entry(key).or_default().cursor = name(&prop.value)
+                        self.calls.entry(key).or_default().cursor =
+                            name(&prop.value).map(|id| self.request(&id))
                     }
                     _ => {}
                 }
             }
-        }
-        if let Some(scope) = self.active() {
-            let callee = match &call.callee {
-                Expression::Identifier(id) => id.name.as_str(),
-                Expression::StaticMemberExpression(m) => m.property.name.as_str(),
-                _ => "",
-            };
-            scope.backoff |= matches!(
-                callee,
-                "sleep" | "delay" | "setTimeout" | "backoff" | "jitter"
-            );
         }
         walk::walk_call_expression(self, call);
     }
@@ -151,46 +149,46 @@ impl<'a> Visit<'a> for FlowIndex {
         if let Some(scope) = self.active() {
             scope.retry |= stmt.handler.is_some();
         }
-        walk::walk_try_statement(self, stmt);
+        self.visit_block_statement(&stmt.block);
+        if let Some(handler) = &stmt.handler {
+            self.visit_catch_clause(handler);
+        }
+        if let Some(block) = &stmt.finalizer {
+            self.with_cleanup(stmt.span, |flow| flow.visit_block_statement(block));
+        }
     }
 
     fn visit_if_statement(&mut self, stmt: &IfStatement<'a>) {
-        let loop_break = self.switch_loop != self.current;
-        if let Some(scope) = self.active() {
-            scope.bounded |= super::bounds::exits(&stmt.consequent, loop_break)
-                && super::bounds::cap(&stmt.test, true);
-        }
         self.visit_expression(&stmt.test);
         self.visit_branches(stmt);
     }
 
     fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
-        let outer = self.start_loop(stmt.span, stmt.test.as_ref(), stmt.update.as_ref());
-        walk::walk_for_statement(self, stmt);
-        self.current = outer;
+        self.counted_loop(stmt);
     }
 
     fn visit_for_in_statement(&mut self, stmt: &ForInStatement<'a>) {
-        let outer = self.start_loop(stmt.span, None, None);
+        let outer = self.enter_loop(stmt.span.start as usize);
         walk::walk_for_in_statement(self, stmt);
+        self.finish_loop(&stmt.body, None, None);
         self.current = outer;
     }
 
     fn visit_for_of_statement(&mut self, stmt: &ForOfStatement<'a>) {
-        let outer = self.start_loop(stmt.span, None, None);
-        walk::walk_for_of_statement(self, stmt);
-        self.current = outer;
+        self.for_of_loop(stmt);
     }
 
     fn visit_while_statement(&mut self, stmt: &WhileStatement<'a>) {
-        let outer = self.start_loop(stmt.span, Some(&stmt.test), None);
+        let outer = self.enter_loop(stmt.span.start as usize);
         walk::walk_while_statement(self, stmt);
+        self.finish_loop(&stmt.body, Some(&stmt.test), None);
         self.current = outer;
     }
 
     fn visit_do_while_statement(&mut self, stmt: &DoWhileStatement<'a>) {
-        let outer = self.start_loop(stmt.span, Some(&stmt.test), None);
+        let outer = self.enter_loop(stmt.span.start as usize);
         walk::walk_do_while_statement(self, stmt);
+        self.finish_loop(&stmt.body, Some(&stmt.test), None);
         self.current = outer;
     }
 }
