@@ -3,6 +3,10 @@ use crate::statement_facts::SqlPossibleTemporary;
 use sqlparser::ast::Statement;
 
 impl TemporaryRelations {
+    pub(in crate::statements) fn mark_ddl_gap(&mut self) {
+        self.state.ddl_gap = true;
+    }
+
     pub(in crate::statements) fn pending_ddl(&self) -> crate::statement_facts::PendingDdl {
         let mut pending = self.state.pending_ddl.clone();
         pending.views = self.state.physical_views.keys().cloned().collect();

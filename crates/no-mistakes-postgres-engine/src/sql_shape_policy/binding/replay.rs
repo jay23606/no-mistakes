@@ -21,7 +21,7 @@ pub(in super::super) fn resolve(
     for item in earlier.iter().filter(|item| {
         (item.creates_table || item.column.is_none())
             && item.action != ColumnAction::RenameSource
-            && (include_views || item.action != ColumnAction::View)
+            && (include_views || item.action != ColumnAction::View || !item.creates_table)
             && item.schema.as_deref() != Some("pg_temp")
     }) {
         record(catalog, item, defaults, &mut local);
@@ -53,7 +53,7 @@ fn record(
     defaults: &[String],
     local: &mut BTreeMap<String, Presence>,
 ) {
-    use Presence::{Absent, Possible, Present};
+    use Presence::{Possible, Present, View};
     let dest = relation_part_key(&item.table);
     let key = |owner: &str, name: &str| format!("{}.{name}", relation_part_key(owner));
     let source = item
@@ -72,7 +72,7 @@ fn record(
             let preserve = item.creates_table && !item.incomplete_history;
             if preserve && !local.contains_key(source) {
                 for (key, status) in item.presence.iter() {
-                    if matches!(status, Present | Presence::Occupied)
+                    if matches!(status, Present | View | Presence::Occupied)
                         && relation_suffix_key(key) == source
                     {
                         local.entry(key.clone()).or_insert(status.clone());
@@ -82,7 +82,7 @@ fn record(
             local.retain(|name, status| {
                 let suffix = relation_suffix_key(name);
                 (suffix != dest && suffix != source)
-                    || (preserve && matches!(status, Present | Presence::Occupied))
+                    || (preserve && matches!(status, Present | View | Presence::Occupied))
             });
             local.insert(source.to_owned(), Possible);
             local.insert(dest, Possible);
@@ -96,12 +96,7 @@ fn record(
     };
     match resolution {
         Ok(Some(owner)) => {
-            if !item.creates_table {
-                local.insert(key(owner, source), Absent);
-            }
-            if item.creates_table || item.rename.is_some() {
-                local.insert(key(owner, &dest), Present);
-            }
+            record_resolved(catalog, item, local, key(owner, source), key(owner, &dest))
         }
         Ok(None) => {}
         Err(()) => {
@@ -123,5 +118,40 @@ fn record(
                 local.insert(key(owner, &dest), Possible);
             }
         }
+    }
+}
+
+fn record_resolved(
+    catalog: &SchemaCatalog,
+    item: &PendingChange,
+    local: &mut BTreeMap<String, Presence>,
+    source: String,
+    destination: String,
+) {
+    // A local DROP supersedes catalog evidence. Read the source before
+    // changing its presence so a rename carries its relation kind.
+    let is_view = |key: &str| match local.get(key) {
+        Some(status) => *status == Presence::View,
+        None => catalog.view_relation(key).is_some(),
+    };
+    let view = item.action == ColumnAction::View || (item.rename.is_some() && is_view(&source));
+    if view && !item.creates_table && item.rename.is_none() && !is_view(&source) {
+        return;
+    }
+    if item.guarded_create_start.is_some() && is_view(&destination) {
+        return;
+    }
+    if !item.creates_table {
+        local.insert(source, Presence::Absent);
+    }
+    if item.creates_table || item.rename.is_some() {
+        local.insert(
+            destination,
+            if view {
+                Presence::View
+            } else {
+                Presence::Present
+            },
+        );
     }
 }

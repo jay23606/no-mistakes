@@ -31,6 +31,27 @@ fn postgres_session_evidence_check_json_snapshot() {
     assert_saved_fixture(
         "postgres_session_evidence",
         &[
+            (
+                "guarded_view",
+                root.join("catalog-drop"),
+                root.join("catalog-drop/guarded-view.yml"),
+            ),
+            (
+                "renamed_view",
+                root.join("catalog-drop"),
+                root.join("catalog-drop/renamed-view.yml"),
+            ),
+            (
+                "catalog_drop",
+                root.join("catalog-drop"),
+                root.join("catalog-drop/drop.yml"),
+            ),
+            (
+                "missing_creation_schema",
+                root.join("catalog-drop"),
+                root.join("catalog-drop/missing.yml"),
+            ),
+            ("gaps", root.join("pending"), root.join("pending/gaps.yml")),
             ("count", root.clone(), Default::default()),
             ("shadow", root.join("shadow"), Default::default()),
             (
