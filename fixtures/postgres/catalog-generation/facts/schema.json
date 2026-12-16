@@ -114,6 +114,7 @@
       "comment": null,
       "foreignKeys": {},
       "hasDescendants": false,
+      "implicitVarcharToIntegerCast": false,
       "indexes": {
         "accounts_email": {
           "accessMethod": "btree",
@@ -249,6 +250,7 @@
       },
       "triggers": {},
       "uniqueConstraints": {},
+      "varcharComparisonCompetitors": [],
       "varcharOperators": {},
       "visibleVarcharComparison": false
     },
@@ -325,6 +327,7 @@
         }
       },
       "hasDescendants": false,
+      "implicitVarcharToIntegerCast": false,
       "indexes": {
         "orders_pkey": {
           "accessMethod": "btree",
@@ -366,6 +369,7 @@
       },
       "triggers": {},
       "uniqueConstraints": {},
+      "varcharComparisonCompetitors": [],
       "varcharOperators": {},
       "visibleVarcharComparison": false
     }
