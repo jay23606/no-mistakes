@@ -22,8 +22,9 @@ impl FlowIndex {
     }
 
     pub(super) fn visit_if_flow<'a>(&mut self, stmt: &IfStatement<'a>) {
-        if self.tracks_expression_paths()
-            && (has_expression_paths(&stmt.test) || self.has_joined_response())
+        if self.in_cursor_switch()
+            || (self.tracks_expression_paths()
+                && (has_expression_paths(&stmt.test) || self.has_joined_response()))
         {
             self.conditional(|flow| flow.visit_expression_branches(stmt));
         } else {
@@ -54,8 +55,11 @@ impl FlowIndex {
         let first = self.finish_first_loop_arm(incoming);
         let mut alternate = self.expression_arm(on_false, stmt, &guard, false);
         self.join_loop_arms(stmt, first);
-        let then_returns = returns(&stmt.consequent);
-        let else_returns = stmt.alternate.as_ref().is_some_and(returns);
+        let leaves_branch = |branch: &Statement<'_>| {
+            returns(branch) || (self.in_cursor_switch() && self.leaves_cursor_case(branch))
+        };
+        let then_returns = leaves_branch(&stmt.consequent);
+        let else_returns = stmt.alternate.as_ref().is_some_and(leaves_branch);
         // Keep scope depth intact even after a fully terminal statement.
         let outgoing = match (then_returns, else_returns) {
             (true, false) => alternate.take().or_else(|| consequent.take()),

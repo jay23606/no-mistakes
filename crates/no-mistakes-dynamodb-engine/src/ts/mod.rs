@@ -17,6 +17,7 @@ mod factories;
 mod file;
 mod flow;
 pub use factories::{has_ts_dynamodb_hint, PreparedDynamoFile};
+pub(crate) use flow::{CursorCatch, CursorSwitch};
 mod imports;
 mod literals;
 mod loop_carry;
@@ -163,5 +164,6 @@ fn index(program: &Program<'_>, timers: delay::Timers) -> crate::flow_index::Flo
     flow.timers = timers;
     flow.push();
     flow.visit_program(program);
+    flow.record_pending_cursor_loss();
     flow
 }

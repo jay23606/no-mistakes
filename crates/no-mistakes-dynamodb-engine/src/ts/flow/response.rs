@@ -19,6 +19,11 @@ impl FlowIndex {
             return;
         }
         for var in &decl.declarations {
+            for id in var.id.get_binding_identifiers() {
+                if matches!(self.binding(id.name.as_str()), Some(Binding::Token(_))) {
+                    self.returnable_cursor_aliases.insert(id.span.start);
+                }
+            }
             let (BindingPattern::BindingIdentifier(id), Some(value)) =
                 (&var.id, var.init.as_ref().map(unwrap_ast))
             else {
@@ -74,9 +79,6 @@ impl FlowIndex {
             state.stripped |= fields;
             state.cursor_absent &= fields & CURSOR == 0;
             state.cursor_handled_at_join &= fields & CURSOR == 0;
-            if state.pending_items {
-                self.calls.entry(key).or_default().loss.unread |= state.removed & CURSOR;
-            }
         }
     }
 
@@ -119,6 +121,19 @@ impl FlowIndex {
         true
     }
 
+    pub(in crate::ts) fn ts_response_field(&self, call: usize, field: &str) -> Option<Binding> {
+        let value = self.response_field(call, field)?;
+        if matches!(value, Binding::Token(_))
+            && self
+                .mutations
+                .get(&call)
+                .is_some_and(|state| state.stripped & CURSOR != 0 || state.possible_cursor_strip)
+        {
+            return None;
+        }
+        Some(value)
+    }
+
     pub(super) fn read_field(&mut self, object: &Expression<'_>, field: &str) {
         match name(object).and_then(|id| self.binding(&id)) {
             Some(Binding::Call(key)) => self.observe_response_field(key, field),
@@ -131,6 +146,11 @@ impl FlowIndex {
 
     pub(in crate::ts) fn observe_response_field(&mut self, key: usize, field: &str) {
         let bit = mask(field);
+        // A read can feed a log, a test, or a discarded alias. Return and
+        // loop analysis credit the cursor only when they can trace its use.
+        if bit == CURSOR {
+            return;
+        }
         if bit & (KEYS | ITEMS) != 0 {
             if let Some(paths) = self.batch_paths() {
                 paths.observe_leftovers(key);
@@ -143,18 +163,9 @@ impl FlowIndex {
             response.ambiguous_items |= state.read & CURSOR == 0
                 && state.possible_cursor_strip
                 && state.attempted_cursor_read;
-            response.loss.unread |= state.removed & CURSOR;
-        }
-        if bit == CURSOR && state.possible_cursor_strip {
-            state.attempted_cursor_read = true;
-            response.ambiguous_items |= state.pending_items;
-            return;
         }
         if state.stripped & bit == 0 {
             state.read |= bit;
-            if bit == CURSOR {
-                state.pending_items = false;
-            }
             response.observe(field);
         }
     }
@@ -165,7 +176,7 @@ impl FlowIndex {
         walk: impl FnOnce(&mut Self),
     ) {
         let mutations = std::mem::take(&mut self.mutations);
-        // Only computed property keys may refer to constants outside this function.
+        let conditional_depth = std::mem::take(&mut self.conditional_depth);
         let base = std::mem::replace(&mut self.function_base, self.scopes.len());
         self.push();
         let patterns = params
@@ -178,8 +189,10 @@ impl FlowIndex {
             self.bind_value(id.name.to_string(), None);
         }
         walk(self);
+        self.record_pending_cursor_loss();
         self.pop();
         self.function_base = base;
         self.mutations = mutations;
+        self.conditional_depth = conditional_depth;
     }
 }

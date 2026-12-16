@@ -12,6 +12,11 @@ impl FlowIndex {
         }
         let continues = self.batch_paths().map_or(0, |paths| paths.continuing.len());
         let switch_breaks = self.pending_switch_breaks();
+        let track_catch = self.current.is_none() && stmt.handler.is_some();
+        if track_catch {
+            self.begin_cursor_catch();
+        }
+        let protected = self.enter_cursor_try();
         let tail = stmt.handler.is_some() && self.in_cleanup();
         if let Some((prefix, exit)) = tail.then(|| return_tail(&stmt.block.body)).flatten() {
             // A throw can reach the local catch only before the nonthrowing
@@ -30,8 +35,13 @@ impl FlowIndex {
             self.visit_block_statement(&stmt.block);
         }
         if let Some(handler) = &stmt.handler {
-            self.visit_catch_clause(handler);
+            if track_catch {
+                self.visit_cursor_catch(stmt, handler);
+            } else {
+                self.visit_catch_clause(handler);
+            }
         }
+        self.leave_cursor_try(protected);
         if let Some(scope) = self.active() {
             scope.protected_depth -= 1;
         }

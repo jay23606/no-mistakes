@@ -44,6 +44,63 @@ pub(super) fn direct_target<'a>(body: &'a Statement<'a>) -> Option<&'a str> {
     None
 }
 
+// These bodies have no edge that can bypass the parent's next statement.
+// The child write summary can invalidate locals before normal fallthrough.
+pub(super) fn summarizes_for_of(
+    flow: &crate::flow_index::FlowIndex,
+    stmt: &oxc_ast::ast::ForOfStatement<'_>,
+) -> bool {
+    use oxc_ast::ast::{ForStatementLeft, VariableDeclarationKind};
+    let ForStatementLeft::VariableDeclaration(decl) = &stmt.left else {
+        return false;
+    };
+    let [item] = decl.declarations.as_slice() else {
+        return false;
+    };
+    let Some(item) = item.id.get_binding_identifier() else {
+        return false;
+    };
+    let Expression::Identifier(iterable) = unwrap_ast(&stmt.right) else {
+        return false;
+    };
+    !stmt.r#await
+        && matches!(
+            decl.kind,
+            VariableDeclarationKind::Const | VariableDeclarationKind::Let
+        )
+        && statements(&stmt.body).iter().all(|statement| {
+            let Statement::ExpressionStatement(statement) = statement else {
+                return false;
+            };
+            match unwrap_ast(&statement.expression) {
+                Expression::AssignmentExpression(expr) => {
+                    expr.operator.is_assign()
+                        && expr.left.get_identifier_name().is_some()
+                        && matches!(unwrap_ast(&expr.right), Expression::Identifier(_))
+                }
+                Expression::CallExpression(call) => {
+                    // A local helper can close over the reply. A rewritten iterable
+                    // can pass it through the iteration value.
+                    decl.kind == VariableDeclarationKind::Const
+                        && matches!(unwrap_ast(&call.callee), Expression::Identifier(id)
+                            if id.name != "eval" && flow.timers.declaration(id).is_none())
+                        && !flow
+                            .current
+                            .and_then(|key| flow.loops.get(&key))
+                            .is_some_and(|parent| {
+                                parent
+                                    .writes
+                                    .contains_key(&flow.request(iterable.name.as_str()))
+                            })
+                        && matches!(call.arguments.as_slice(), [arg]
+                            if matches!(arg.as_expression().map(unwrap_ast),
+                                Some(Expression::Identifier(id)) if id.name == item.name))
+                }
+                _ => false,
+            }
+        })
+}
+
 // A delay before a branch covers both arms. Inside an arm it only covers
 // continues reached through that arm, never the loop's ordinary fallthrough.
 pub(super) fn delayed(

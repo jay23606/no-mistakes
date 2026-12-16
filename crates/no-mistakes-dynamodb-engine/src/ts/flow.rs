@@ -1,4 +1,5 @@
 mod branches;
+mod exception_responses;
 mod expressions;
 mod guarded_cursor;
 mod guards;
@@ -7,6 +8,9 @@ mod join;
 mod joined_responses;
 mod response;
 mod returns;
+mod switch_responses;
+pub(crate) use {exception_responses::CursorCatch, switch_responses::CursorSwitch};
+mod var_scope;
 
 use crate::flow_index::FlowIndex;
 use oxc_ast::ast::{
@@ -31,7 +35,8 @@ impl<'a> Visit<'a> for FlowIndex {
 
     fn visit_function_body(&mut self, body: &oxc_ast::ast::FunctionBody<'a>) {
         let outer = self.current.take();
-        walk::walk_function_body(self, body);
+        self.declare_body_vars(body);
+        self.visit_guarded_statements(&body.statements);
         self.current = outer;
     }
 
@@ -90,13 +95,8 @@ impl<'a> Visit<'a> for FlowIndex {
     }
 
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
-        for item in &decl.declarations {
-            self.visit_variable_declarator(item);
-            self.declare_response(item, decl.kind.is_var());
-        }
-        self.remember_constants(decl);
+        self.visit_response_declarations(decl);
     }
-
     fn visit_assignment_expression(&mut self, expr: &AssignmentExpression<'a>) {
         if !self.replace_field(expr) {
             walk::walk_assignment_expression(self, expr);
@@ -108,6 +108,11 @@ impl<'a> Visit<'a> for FlowIndex {
         if !expr.operator.is_delete() || !self.delete_field(&expr.argument) {
             walk::walk_unary_expression(self, expr);
         }
+    }
+
+    fn visit_throw_statement(&mut self, stmt: &oxc_ast::ast::ThrowStatement<'a>) {
+        walk::walk_throw_statement(self, stmt);
+        self.capture_cursor_throw();
     }
 
     fn visit_update_expression(&mut self, expr: &oxc_ast::ast::UpdateExpression<'a>) {
@@ -132,7 +137,9 @@ impl<'a> Visit<'a> for FlowIndex {
     }
 
     fn visit_try_statement(&mut self, stmt: &TryStatement<'a>) {
+        self.conditional_depth += 1;
         self.walk_batch_try(stmt);
+        self.conditional_depth -= 1;
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'a>) {
