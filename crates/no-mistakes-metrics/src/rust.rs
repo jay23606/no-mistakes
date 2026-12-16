@@ -3,7 +3,10 @@
 mod report;
 mod visit;
 
-pub use report::{collect_rust_complexity_report, OpaqueMacroOwner, RustComplexityReport};
+pub use report::{
+    collect_rust_complexity_report, collect_rust_complexity_report_at, OpaqueMacroOwner,
+    RustComplexityReport,
+};
 
 use crate::model::{
     callable_fingerprint, disambiguate_duplicate_names, AnonymousNamer, DeclarationSpan,
@@ -36,7 +39,7 @@ pub(super) struct RustComplexityCollector<'s> {
     pub(super) finished: Vec<(FunctionComplexity, (bool, proc_macro2::Span))>,
     declarations: Vec<DeclarationSpan>,
     opaque_macros: Vec<OpaqueMacro>,
-    macro_imports: visit::MacroImports,
+    macro_imports: visit::MacroImports<'s>,
 }
 
 impl RustComplexityCollector<'_> {
@@ -158,16 +161,17 @@ pub fn collect_rust_complexity_from_file(
     ast: &File,
     file: &str,
 ) -> syn::Result<Vec<FunctionComplexity>> {
-    let (functions, _, opaque_macros) = collect(ast, file);
+    let (functions, _, opaque_macros) = collect(ast, file, None);
     match opaque_macros.into_iter().next() {
         Some(diagnostic) => Err(diagnostic.error),
         None => Ok(functions),
     }
 }
 
-fn collect(
+fn collect<'a>(
     ast: &File,
-    file: &str,
+    file: &'a str,
+    modules: Option<(&std::path::Path, visit::ModuleReader<'a>)>,
 ) -> (
     Vec<FunctionComplexity>,
     Vec<DeclarationSpan>,
@@ -182,7 +186,7 @@ fn collect(
         finished: Vec::new(),
         declarations: Vec::new(),
         opaque_macros: Vec::new(),
-        macro_imports: visit::MacroImports::for_file(ast),
+        macro_imports: visit::MacroImports::for_file(ast, modules),
     };
     collector.visit_file(ast);
     collector.finished.sort_by(|(a, _), (b, _)| {

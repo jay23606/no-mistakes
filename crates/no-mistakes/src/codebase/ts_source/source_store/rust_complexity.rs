@@ -1,6 +1,6 @@
 use super::{once_lock_slot, SourceStore};
 use dashmap::DashMap;
-use no_mistakes_metrics::{collect_rust_complexity_report, RustComplexityReport};
+use no_mistakes_metrics::{collect_rust_complexity_report_at, RustComplexityReport};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -14,7 +14,10 @@ impl SourceStore {
             (path.to_path_buf(), file.to_owned()),
         );
         slot.get_or_init(|| {
-            collect_rust_complexity_report(source, file).map_err(|error| error.to_string())
+            // Macro module files are read through this store, never the filesystem.
+            let read = |module: &Path| self.read_path(module).ok().map(|text| text.to_string());
+            collect_rust_complexity_report_at(source, file, path, &read)
+                .map_err(|error| error.to_string())
         })
         .clone()
     }
