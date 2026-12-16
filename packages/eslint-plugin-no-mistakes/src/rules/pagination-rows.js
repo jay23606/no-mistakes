@@ -31,14 +31,17 @@ function fetchedListCall(rows, context, bounds) {
       coversPath(staticPath(write.target), path) && write.target.range[0] < target.range[0],
   );
   if (writes.length === 0) return { call, trimmed: false, size: null };
-  // Only a plain reassignment to a slice is understood; any other write is not judged.
+  // Only a plain reassignment to a slice of the same row property is understood; any other
+  // write, including a slice of some other list, is not judged.
   const sliced = writes.every(({ target: written, assignment }) => {
     const value = unwrapExpression(assignment?.right);
+    const callee = value?.type === "CallExpression" ? unwrapExpression(value.callee) : null;
     return (
       staticPath(written) === path &&
       assignment?.operator === "=" &&
-      value?.type === "CallExpression" &&
-      memberPropertyName(unwrapExpression(value.callee)) === "slice" &&
+      callee !== null &&
+      memberPropertyName(callee) === "slice" &&
+      staticPath(unwrapExpression(callee.object)) === path &&
       sliceTrim(value) !== undefined
     );
   });
@@ -46,7 +49,36 @@ function fetchedListCall(rows, context, bounds) {
   // `slice(0)` copies the list, so it leaves the fetch untrimmed.
   const trims = writes.map(({ assignment }) => sliceTrim(unwrapExpression(assignment.right)));
   const last = trims.filter(Boolean).at(-1);
-  return { call, trimmed: Boolean(last), size: last?.size ?? null };
+  // A later slice cannot restore rows an earlier one removed, so the page is at most the
+  // tightest cap among the slices that always run before the comparison.
+  const caps = writes
+    .map(({ assignment }, index) => (always(assignment, target) ? trims[index]?.size : null))
+    .filter((size) => typeof size === "number");
+  return {
+    call,
+    trimmed: Boolean(last),
+    size: caps.length > 0 ? Math.min(...caps) : null,
+  };
+}
+
+// True when the assignment is a statement of a block that also holds `later`, so it runs
+// whenever `later` does. A write inside an `if`, loop or other nested block may not, and
+// neither does one before a nested function that may be called before the write.
+function always(assignment, later) {
+  const statement = assignment.parent;
+  const block = statement?.parent;
+  if (
+    statement?.type !== "ExpressionStatement" ||
+    (block?.type !== "BlockStatement" && block?.type !== "Program") ||
+    block.range[0] > later.range[0] ||
+    later.range[1] > block.range[1]
+  ) {
+    return false;
+  }
+  for (let node = later.parent; node && node !== block; node = node.parent) {
+    if (/Function/.test(node.type)) return false;
+  }
+  return true;
 }
 
 function numberValue(node) {
