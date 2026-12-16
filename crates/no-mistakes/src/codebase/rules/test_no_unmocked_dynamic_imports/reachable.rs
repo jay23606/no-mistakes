@@ -41,7 +41,7 @@ pub(super) struct ReachableContext<'a> {
 }
 
 pub(super) fn get_or_cache_file(
-    file: &PathBuf,
+    file: &Path,
     cache: Option<&DashMap<PathBuf, Arc<CachedFileFacts>>>,
 ) -> Result<Arc<CachedFileFacts>> {
     if let Some(cache) = cache {
@@ -52,7 +52,7 @@ pub(super) fn get_or_cache_file(
             .context(format!("failed to read dependency file {}", file.display()))?;
         let facts = ast::extract(file, &source)?;
         let arc = Arc::new(CachedFileFacts { source, facts });
-        cache.insert(file.clone(), arc.clone());
+        cache.insert(file.to_path_buf(), arc.clone());
         return Ok(arc);
     }
     let source = std::fs::read_to_string(file)
