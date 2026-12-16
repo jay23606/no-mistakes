@@ -70,20 +70,29 @@ pub(super) fn owned_files<'a>(
         let entrypoint = roots.contains(file) || package.inferred_directory(file, owner).is_some();
         (entrypoint && file.starts_with(owner)).then(|| (file.to_path_buf(), owner.to_path_buf()))
     }));
-    let mut visited = FxHashSet::default();
+    // A shared module can inherit a macro from any target that reaches it.
+    // Private definitions in disjoint targets cannot shadow its calls.
+    let mut shadowed = FxHashSet::default();
     for (target, owner) in &targets {
         let Some(target) = inventory.get(target) else {
             continue;
         };
+        let mut visited = FxHashSet::default();
+        let mut defines_format = false;
+        let mut calls = Vec::new();
         let mut pending = vec![(target.as_path(), true)];
         while let Some((file, directory_owned)) = pending.pop() {
-            if !visited.insert((owner.as_path(), file, directory_owned)) {
+            if !visited.insert((file, directory_owned)) {
                 continue;
             }
             record_owner(owners, file.to_path_buf(), owner);
             let Some(source) = parsed.entry(file).or_insert_with(|| parse(file, sources)) else {
                 continue;
             };
+            defines_format |= source.macro_defs.iter().any(|name| name == "format");
+            if source.macro_names.contains("format") {
+                calls.push(file);
+            }
             for declaration in &source.modules {
                 if let Some(child) = declared_file(file, declaration, inventory, directory_owned) {
                     pending.push((child, roots.contains(child) || declaration.path.is_some()));
@@ -118,6 +127,9 @@ pub(super) fn owned_files<'a>(
                 }
             }
         }
+        if defines_format {
+            shadowed.extend(calls);
+        }
     }
     files
         .iter()
@@ -126,6 +138,9 @@ pub(super) fn owned_files<'a>(
             let owner_dir = find_owner(file, owners, packages)?;
             let (dir, package) = packages.get_key_value(owner_dir)?;
             let owner = dir.as_path();
+            if let Some(source) = parsed.as_mut() {
+                source.unjudgeable_test_macro |= shadowed.contains(file.as_path());
+            }
             if let Some(source) = parsed.as_mut().filter(|p| p.std_feature_cfg) {
                 // Only modern editions resolve absolute paths via the extern prelude.
                 if package.legacy(|| Some(file))
