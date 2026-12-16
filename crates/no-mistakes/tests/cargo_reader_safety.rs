@@ -266,3 +266,45 @@ fn opaque_source_hosts_keep_configured_triggers_but_discovered_tests_opt_out() {
     );
     insta::assert_snapshot!(serde_json::to_string_pretty(&source["execution_targets"]).unwrap());
 }
+
+#[test]
+fn cargo_selection_recall() {
+    for (fixture, changed) in [
+        ("production-include", "src/shared.rs"),
+        ("unresolved-include", "src/shared.inc"),
+        ("shadowed-standard", "src/hidden.rs"),
+        ("legacy-bench", "src/bench.rs"),
+        ("legacy-main-bench", "src/main.rs"),
+        ("auto-main", "src/checks.rs"),
+        ("auto-bin", "src/bin/checks/mod.rs"),
+        ("legacy-bin", "src/checks.rs"),
+        ("static-arguments", "src/lib.rs"),
+    ] {
+        let root = cargo_workspace_fixture().with_file_name(fixture);
+        let plan = plan_cargo_in(&root, &["--changed-file", changed]);
+        insta::assert_snapshot!(
+            fixture,
+            serde_json::to_string_pretty(&plan["execution_targets"]).unwrap()
+        );
+    }
+}
+
+#[test]
+fn changed_generated_include_host_runs_the_package() {
+    let root = cargo_workspace_fixture().with_file_name("generated-include");
+    let plan = plan_cargo_in(&root, &["--changed-file", "src/lib.rs"]);
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(selected_files(&plan), ["src/lib.rs", "tests/smoke.rs"]);
+}
+
+#[test]
+fn opted_in_benches_keep_shared_tests_and_custom_harnesses() {
+    let root = cargo_workspace_fixture().with_file_name("bench-roots");
+    for changed in ["tests/smoke.rs", "benches/measure.rs"] {
+        let plan = plan_cargo_in(&root, &["--changed-file", changed]);
+        insta::assert_snapshot!(
+            changed.replace('/', "-"),
+            serde_json::to_string_pretty(&plan["execution_targets"]).unwrap()
+        );
+    }
+}

@@ -81,24 +81,24 @@ fn collect_test_module_targets(
 ) {
     for (dir, meta) in &facts.workspace_deps.packages {
         let mut seeds: Vec<(&Path, &'static str, String)> = Vec::new();
+        let mut declared_tests = fx_set();
         for target in &meta.targets {
+            if target.flag == "--test" {
+                declared_tests.insert(target.entry.as_path());
+            }
             if target.enabled {
                 seeds.push((target.entry.as_path(), target.flag, target.name.clone()));
             }
         }
-        let seen: PathSet = meta
-            .targets
-            .iter()
-            .map(|target| target.entry.clone())
-            .collect();
         if let Some(pkg) = packages.get(dir) {
             for &file in modules.inventory.keys() {
-                if !seen.contains(file) {
-                    if let Some(kind) = pkg.inferred_directory(file, dir) {
-                        if let Some(name) = inferred_target_name(file, dir, kind) {
-                            let flag = if kind == "tests" { "--test" } else { "--bin" };
-                            seeds.push((file, flag, name));
-                        }
+                if let Some(kind) = pkg.inferred_directory(file, dir) {
+                    if kind == "tests" && declared_tests.contains(file) {
+                        continue;
+                    }
+                    if let Some(name) = inferred_target_name(file, dir, kind) {
+                        let flag = if kind == "tests" { "--test" } else { "--bin" };
+                        seeds.push((file, flag, name));
                     }
                 }
             }
@@ -185,12 +185,12 @@ fn record_file_flags(facts: &mut RustTestFacts, modules: &Modules<'_>) {
         if parsed.has_macro_export {
             facts.macro_export_files.insert(file.to_path_buf());
         }
-        if parsed.unjudgeable_include {
+        let unresolved = parsed.unjudgeable_include || modules.unresolved_includes.contains(file);
+        if unresolved {
             facts.unjudgeable_include_files.insert(file.to_path_buf());
         }
         // A test can consume opaque inputs through ordinary library code.
-        let opaque = parsed.unjudgeable_test_macro || parsed.unjudgeable_include;
-        if parsed.unresolved_fixture_read || opaque {
+        if parsed.unresolved_fixture_read || parsed.unjudgeable_test_macro || unresolved {
             facts.unresolved_fixture_readers.insert(file.to_path_buf());
         }
         if parsed.unjudgeable_test_macro {
