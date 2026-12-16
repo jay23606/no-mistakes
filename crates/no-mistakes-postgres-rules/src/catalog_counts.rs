@@ -1,6 +1,6 @@
 //! Compare prepared migration and catalog objects with a saved count baseline.
 use anyhow::Result;
-use no_mistakes_postgres_engine::{SchemaCatalog, SqlSchemaFileFacts};
+use no_mistakes_postgres_engine::{SchemaCatalog, SqlSchemaFileFacts, SqlStatementFileFacts};
 use no_mistakes_rule_kernel::finding::RuleFinding;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -50,28 +50,44 @@ fn catalog_inputs_skipped(catalog: &SchemaCatalog, shape: &options::Shape) -> bo
     }
 }
 
-pub fn compare(
-    root: &Path,
-    catalog: &SchemaCatalog,
-    sql: &[&SqlSchemaFileFacts],
-    shapes: Vec<options::Shape>,
-    mut previous: BTreeMap<String, BTreeSet<String>>,
-    schema_catalog_path: &str,
-    baseline_file: &Path,
-) -> Result<Vec<RuleFinding>> {
+pub struct CompareInputs<'a> {
+    pub root: &'a Path,
+    pub catalog: Option<&'a SchemaCatalog>,
+    pub sql: &'a [&'a SqlSchemaFileFacts],
+    pub embedded_sql: &'a [&'a SqlStatementFileFacts],
+    pub shapes: Vec<options::Shape>,
+    pub previous: BTreeMap<String, BTreeSet<String>>,
+    pub schema_catalog_path: &'a str,
+    pub baseline_file: &'a Path,
+}
+
+pub fn compare(inputs: CompareInputs<'_>) -> Result<Vec<RuleFinding>> {
+    let CompareInputs {
+        root,
+        catalog,
+        sql,
+        embedded_sql,
+        shapes,
+        mut previous,
+        schema_catalog_path,
+        baseline_file,
+    } = inputs;
     let mut findings = Vec::new();
     for shape in shapes {
         let before = previous.remove(&shape.name).unwrap_or_default();
-        let sql_objects = sql_counts::objects(root, sql, &shape);
+        let sql_objects = sql_counts::objects(root, sql, embedded_sql, &shape);
         let sql_shape = sql_objects.is_some();
         let after = match sql_objects {
             Some(objects) => objects,
-            None if catalog_inputs_skipped(catalog, &shape)
-                || !count::complete(catalog, &shape)? =>
-            {
-                continue;
+            None => {
+                let Some(catalog) = catalog else {
+                    continue;
+                };
+                if catalog_inputs_skipped(catalog, &shape) || !count::complete(catalog, &shape)? {
+                    continue;
+                }
+                count::objects(catalog, &shape)?
             }
-            None => count::objects(catalog, &shape)?,
         };
         let message = match after.len().cmp(&before.len()) {
             std::cmp::Ordering::Greater => format!(
@@ -101,13 +117,15 @@ pub fn compare(
                 .difference(&before)
                 .find_map(|object| sql_counts::location(object))
         } else {
-            count::location(catalog, &shape, after.difference(&before))
+            catalog.and_then(|catalog| count::location(catalog, &shape, after.difference(&before)))
         };
         let (file, line) = location
             .or_else(|| {
-                catalog
-                    .migration_anchor()
-                    .map(|origin| (origin.file.clone(), origin.line))
+                catalog.and_then(|catalog| {
+                    catalog
+                        .migration_anchor()
+                        .map(|origin| (origin.file.clone(), origin.line))
+                })
             })
             .unwrap_or_else(|| (schema_catalog_path.to_owned(), 1));
         findings.push(RuleFinding {
@@ -123,7 +141,7 @@ pub fn compare(
     }
     findings.extend(previous.into_keys().map(|name| RuleFinding {
         rule: RULE_ID.to_string(),
-        file: if catalog.migration_anchor().is_some() {
+        file: if catalog.and_then(|catalog| catalog.migration_anchor()).is_some() {
             no_mistakes_invocation::RepoPath::slash_os_display(baseline_file)
         } else {
             schema_catalog_path.to_owned()
