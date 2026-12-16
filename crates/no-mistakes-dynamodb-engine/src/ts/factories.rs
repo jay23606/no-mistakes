@@ -5,14 +5,30 @@ use oxc_ast::ast::{
     BindingPattern, CallExpression, Declaration, ExportDefaultDeclarationKind, Expression,
     FunctionBody, Program, Statement,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
+
+/// Select direct SDK imports, possible re-exported commands and configured wrappers.
+pub fn has_ts_dynamodb_hint(source: &str, custom_wrappers: &[String]) -> bool {
+    let factory = source.contains("import") && (source.contains("\".") || source.contains("'."));
+    let named = source.contains("Command") || source.contains("DynamoDB");
+    source.contains("@aws-sdk/client-dynamodb")
+        || (source.contains("send") && (factory || named))
+        || source.contains("@aws-sdk/lib-dynamodb")
+        || custom_wrappers.iter().any(|w| source.contains(w.as_str()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    Client,
+    Command,
+}
 
 type Origin = (String, String);
 
 #[derive(Clone, Debug)]
 pub(super) struct Pair {
     line: usize,
-    receiver: Origin,
+    receiver: Option<Origin>,
     argument: Option<Origin>,
 }
 
@@ -20,18 +36,18 @@ pub(super) struct Pair {
 #[derive(Clone, Debug)]
 pub struct PreparedDynamoFile {
     pub(super) facts: DynamoFileFacts,
-    pub(super) exports: FxHashSet<String>,
+    pub(super) exports: FxHashMap<String, Role>,
     pub(super) pairs: Vec<Pair>,
 }
 
 impl PreparedDynamoFile {
     pub fn project<'a>(&self, resolve: impl Fn(&str) -> Option<&'a Self>) -> DynamoFileFacts {
         let mut facts = self.facts.clone();
-        let sdk = |(source, name): &Origin| {
-            resolve(source).is_some_and(|file| file.exports.contains(name))
-        };
+        let role = |(source, name): &Origin| resolve(source)?.exports.get(name).copied();
         for pair in &self.pairs {
-            if sdk(&pair.receiver) || pair.argument.as_ref().is_some_and(sdk) {
+            if pair.receiver.as_ref().and_then(role) == Some(Role::Client)
+                || pair.argument.as_ref().and_then(role) == Some(Role::Command)
+            {
                 facts.unresolved_send_lines.push(pair.line);
             }
         }
@@ -57,13 +73,19 @@ impl TsCollector<'_> {
             let Expression::Identifier(id) = unwrap_ast(expr) else {
                 return None;
             };
-            self.imports.local_factories.get(id.name.as_str()).cloned()
+            let name = id.name.as_str();
+            if self.import_shadowed(name) {
+                return None;
+            }
+            self.imports.local_factories.get(name).cloned()
         };
-        if let Some(receiver) = origin(&client.callee) {
+        let receiver = origin(&client.callee);
+        let argument = origin(&command.callee);
+        if receiver.is_some() || argument.is_some() {
             self.factory_pairs.push(Pair {
                 line: line_for_offset(self.source, call.span.start as usize),
                 receiver,
-                argument: origin(&command.callee),
+                argument,
             });
         }
     }
@@ -87,13 +109,17 @@ fn factory<'a>(expr: &'a Expression<'a>) -> Option<&'a Expression<'a>> {
     }
 }
 
-pub(super) fn exports(program: &Program<'_>, collector: &TsCollector<'_>) -> FxHashSet<String> {
-    let mut names = FxHashSet::default();
+pub(super) fn exports(
+    program: &Program<'_>,
+    collector: &TsCollector<'_>,
+) -> FxHashMap<String, Role> {
+    let mut names = FxHashMap::default();
     let mut record = |name: &str, value: Option<&Expression<'_>>| {
-        if value.is_some_and(|expr| {
-            is_client_init(expr, &collector.imports) || collector.match_command_new(expr).is_some()
-        }) {
-            names.insert(name.to_owned());
+        let Some(expr) = value else { return };
+        if is_client_init(expr, &collector.imports) {
+            names.insert(name.to_owned(), Role::Client);
+        } else if collector.match_command_new(expr).is_some() {
+            names.insert(name.to_owned(), Role::Command);
         }
     };
     for stmt in &program.body {
