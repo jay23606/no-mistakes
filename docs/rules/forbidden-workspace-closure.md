@@ -1,7 +1,7 @@
 # `forbidden-workspace-closure`
 
 Reports when a configured workspace package can reach a forbidden dependency
-through its package.json dependency closure.
+through its package.json or configured Cargo dependency closure.
 
 ## Why and when
 
@@ -123,3 +123,25 @@ include:
 ```
 
 Configuration, options, fix steps, suppression syntax, and effort behavior live in the [skill reference](../../plugins/no-mistakes/skills/no-mistakes/references/rules/forbidden-workspace-closure.md).
+
+## Cargo build boundaries
+
+A queue worker can compile an entire web API without importing it. A normal
+dependency on a helper that builds the API is enough. Even a renamed
+dependency such as `transport` still brings in the same API crate. Checking
+the manifest chain catches this cost before it spreads across the workspace.
+
+An opt-in Cargo policy reports a path such as `worker -> helper -> web-api`.
+Allowing the worker to depend directly on the helper leaves the transitive
+boundary in force. A helper that uses the API only in its own development
+tests is a valid counterexample. If the helper also needs the API in its
+production build, that production path still counts.
+
+A lockfile distinguishes otherwise identical package names across versions.
+When the evidence needed to resolve a path is missing or ambiguous, the
+rule reports incomplete resolution so that a broken check cannot look like
+a clean build.
+
+A misspelled feature can leave the very dependency under review disabled.
+The rule validates feature requests before traversal so a configuration
+error cannot produce a misleading clean result.

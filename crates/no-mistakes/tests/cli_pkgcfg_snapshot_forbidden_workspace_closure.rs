@@ -292,3 +292,68 @@ fn forbidden_workspace_closure_lockfile_json_matches_snapshot() {
         ],
     );
 }
+
+#[test]
+fn forbidden_workspace_closure_cargo() {
+    let cases = [
+        "transitive",
+        "scopes",
+        "proc",
+        "fork",
+        "git-url",
+        "git-branch",
+        "master-legacy",
+        "master-modern",
+        "git-tag",
+        "git-rev",
+        "namesake",
+        "units1",
+        "units2",
+        "legacy",
+        "inherited",
+        "registry",
+        "allowed",
+        "build",
+        "both",
+        "features",
+        "weak",
+        "external",
+        "versions",
+        "incomplete",
+        "missing",
+        "forward",
+        "ambiguous",
+        "stale",
+        "invalid",
+        "root",
+    ];
+    let fixtures: Vec<_> = cases
+        .iter()
+        .map(|name| {
+            let dir = root(&format!("cargo-{name}"));
+            (*name, dir.clone(), dir.join(".no-mistakes.yml"))
+        })
+        .collect();
+    assert_saved_fixture("forbidden_workspace_closure_cargo", &fixtures);
+}
+
+#[test]
+fn forbidden_workspace_closure_features() {
+    let fixtures: Vec<_> = [
+        ("forwarded", "local-forward", ".no-mistakes.yml"),
+        ("direct", "local-forward", "direct.yml"),
+        ("bad-forward", "local-forward", "bad-forward.yml"),
+        ("local", "local-forward", "local.yml"),
+        ("optional", "optional-forward", ".no-mistakes.yml"),
+        ("typo", "unknown-feature", ".no-mistakes.yml"),
+        ("hidden", "unknown-feature", "hidden.yml"),
+        ("valid", "unknown-feature", "valid.yml"),
+    ]
+    .into_iter()
+    .map(|(case, name, config)| {
+        let dir = root(&format!("cargo-{name}"));
+        (case, dir.clone(), dir.join(config))
+    })
+    .collect();
+    assert_saved_fixture("forbidden_workspace_closure_features", &fixtures);
+}

@@ -4,13 +4,14 @@ use serde::Deserialize;
 use std::num::NonZeroU32;
 
 #[derive(Deserialize)]
-struct CargoLock {
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+struct CargoLock<T = CargoPackage> {
     #[serde(default)]
     version: Option<NonZeroU32>,
     #[serde(default)]
-    package: Vec<CargoPackage>,
+    package: Vec<T>,
     #[serde(default)]
-    root: Option<CargoPackage>,
+    root: Option<T>,
     #[serde(default)]
     metadata: toml::Table,
 }
@@ -23,6 +24,33 @@ struct CargoPackage {
     source: Option<String>,
     #[serde(default)]
     checksum: Option<String>,
+}
+
+/// Dependency references carry versions and sources when the name alone is ambiguous.
+#[derive(Deserialize)]
+pub struct CargoRecord {
+    pub name: String,
+    pub version: String,
+    pub source: Option<String>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+}
+
+pub struct CargoDependencies {
+    /// Cargo omitted the format marker for both v1 and v2.
+    pub version: Option<NonZeroU32>,
+    pub records: Vec<CargoRecord>,
+}
+
+pub fn parse_cargo_dependencies(content: &str) -> Option<CargoDependencies> {
+    let lock: CargoLock<CargoRecord> = toml::from_str(content).ok()?;
+    let records: Vec<_> = lock.package.into_iter().chain(lock.root).collect();
+    (!records.is_empty() && records.iter().all(|r| cargo_version(&r.version))).then_some(
+        CargoDependencies {
+            version: lock.version,
+            records,
+        },
+    )
 }
 
 pub(super) fn parse(content: &str) -> Result<Vec<ResolvedPackage>, TomlError> {

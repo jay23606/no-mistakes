@@ -1,7 +1,7 @@
 # `forbidden-workspace-closure`
 
 Reports when a configured workspace package can reach a forbidden dependency
-through its package.json dependency closure.
+through its package.json or configured Cargo dependency closure.
 
 ```yaml
 rules:
@@ -184,3 +184,63 @@ include:
 ## Invalid UTF-8
 
 Workspace package versions read for alias ranges are decoded lossily. Package manifests and the lockfile are still parsed strictly, so an invalid UTF-8 `package.json` is not a parsed manifest.
+
+## Cargo workspaces
+
+Use a separate rule entry for each Cargo policy. Omit `cargo` for the
+existing package.json behavior.
+
+```yaml
+rules:
+  - rule: forbidden-workspace-closure
+    scope: repository
+    options:
+      packages: [worker]
+      forbidden: [web-api, "http-client@2.*"]
+      cargo:
+        manifest: Cargo.toml
+        features: []
+        allow:
+          worker: { normal: [helper] }
+          helper: { dev: [web-api] }
+          web-api: {}
+        requireClassification: true
+        checkStale: true
+```
+
+Run `no-mistakes check --root . --effort max --format json`. Set
+`cargo.manifest` to the workspace manifest relative to the repository root.
+Select starting members by package name in `packages`. Match `forbidden`
+globs against actual package names or `name@version`, even for renamed
+dependencies. Remove the offending edge or split the dependency.
+
+The check follows normal and build dependencies across all target tables.
+It includes default features and adds `cargo.features` at each selected
+root. Each entry must resolve for every selected root. Use a declared feature,
+an implicit optional dependency feature, or a workspace dependency selector
+such as `bridge/net`. An explicit `dep:bridge` hides the implicit feature.
+Correct unknown entries before interpreting the closure. Dependency features
+propagate through workspace paths. Dev-only
+edges stay outside production traversal. Use `cargo tree -p worker --edges normal,build --target all`
+to compare the graph. Cargo mode reads the adjacent Cargo.lock for
+external packages. Keep it current. Only an unmarked legacy lockfile can
+encode an explicit `branch = "master"` without a branch selector. For a
+versioned lockfile, refresh the lock if the selector is missing.
+The lockfile records possible external
+dependencies across targets and features, so an external chain can be
+broader than one machine's build. Ambiguous versions, missing packages
+and unsupported local overrides require resolution before trusting a clean
+result. The check uses visible repository inputs and does not invoke Cargo.
+Resolvers 2 and 3 keep build requests separate from normal requests.
+Edition 2024 members can disable inherited defaults under Cargo 1.99 and later.
+The check uses those semantics for Edition 2024 manifests.
+Omit the JavaScript-only `dependencyTypes` and `lockfile` options.
+
+The optional `allow` map checks direct workspace declarations by real
+package name and kind (`normal`, `build`, `dev`), including optional
+declarations. An omitted kind allows no direct dependencies of that kind
+for a listed member. These permissions never waive a forbidden chain.
+`requireClassification` reports members without an entry. `checkStale`
+reports permissions without matching declarations or members. Both flags
+default to false. Remove obsolete permissions or classify the member with
+an explicit entry.
