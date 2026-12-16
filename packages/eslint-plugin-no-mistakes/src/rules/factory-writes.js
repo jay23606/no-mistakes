@@ -1,5 +1,12 @@
 "use strict";
 
+const {
+  deferredValue,
+  protectedFallback,
+  sameImport,
+  returnedCleanup,
+  alwaysTruthy,
+} = require("./factory-cleanup");
 const { binding } = require("./local-policy");
 const { reachesExit, resetBefore } = require("./factory-paths");
 
@@ -47,31 +54,6 @@ function definite(ref, ancestors) {
     } else return false;
   }
   return false;
-}
-
-// A protected write can be bypassed by a throw. Only trust a first,
-// simple literal reset when deciding that a cleanup fallback runs.
-function protectedFallback(context, assignment, previous) {
-  if (!["??=", "||="].includes(assignment.operator) || !previous) return;
-  for (const block of context.sourceCode.getAncestors(assignment)) {
-    const owner = block.parent;
-    if (owner?.finalizer !== block) continue;
-    const prior = previous.ref.writeExpr;
-    if (prior.range[0] < owner.range[0] || prior.range[0] >= block.range[0]) continue;
-    const write = prior.parent;
-    if (
-      owner.handler ||
-      block.body[0]?.expression !== assignment ||
-      write.operator !== "=" ||
-      write.left.type !== "Identifier" ||
-      owner.block.body[0]?.expression !== write ||
-      prior.type !== "Literal"
-    )
-      return "uncertain";
-    return (assignment.operator === "??=" ? prior.value == null : !prior.value)
-      ? "active"
-      : "inactive";
-  }
 }
 
 // Resolve the incoming value where it was copied, before projecting the
@@ -123,14 +105,7 @@ function skippedFallback(entries, index, context, variable) {
     (assignment.operator === "??=" ? value.value != null : Boolean(value.value))
   )
     return definite(prior.ref, context.sourceCode.getAncestors(assignment));
-  return (
-    [
-      "FunctionExpression",
-      "ArrowFunctionExpression",
-      "ObjectExpression",
-      "ArrayExpression",
-    ].includes(value.type) && definite(prior.ref, context.sourceCode.getAncestors(assignment))
-  );
+  return alwaysTruthy(value) && definite(prior.ref, context.sourceCode.getAncestors(assignment));
 }
 
 function* reachingWrites(context, variable, id, cache, returns, live, invocations, iterations) {
@@ -183,9 +158,37 @@ function* candidates(entries, read, live, context, ancestors, variable, iteratio
     // enclosing binding initialized after the function was defined.
     const future = compare(order, read.order) > 0;
     if (future && !live && scope === read.scope) continue;
-    if (entries[index].status === "uncertain") return;
-    const cleanup = protectedFallback(context, ref.writeExpr.parent, entries[index + 1]);
+    const prior = entries[index + 1];
+    if (entries[index].status === "uncertain") {
+      if (sameImport(context, variable, ref, prior)) yield ref;
+      return;
+    }
+    const deferred = !live && scope !== read.scope;
+    const cleanup = protectedFallback(context, ref.writeExpr.parent, prior, variable, deferred);
+    if (cleanup && deferred) {
+      const value = deferredValue(context, variable, read, entries, index, cleanup);
+      if (value) yield value;
+      return;
+    }
+    if (cleanup === "preserved") yield prior.ref;
     if (cleanup && cleanup !== "active") return;
+    if (["??=", "||="].includes(ref.writeExpr.parent.operator)) {
+      const result = returnedCleanup(
+        context,
+        variable,
+        read,
+        ref.writeExpr.parent,
+        live,
+        prior,
+        definite,
+      );
+      if (result === "unknown") return;
+      if (result === "prior") continue;
+      if (result === "fallback") {
+        yield ref;
+        return;
+      }
+    }
     if (!cleanup && skippedFallback(entries, index, context, variable)) continue;
     if (previous) iterations.push(previous);
     try {

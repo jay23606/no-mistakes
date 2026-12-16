@@ -1,4 +1,111 @@
 {
+  "cleanup.ts": [
+    [
+      5,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      12,
+      23,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      28,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      38,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      46,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      49,
+      26,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      60,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      63,
+      22,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      93,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      99,
+      25,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      109,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      126,
+      3,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      133,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      145,
+      10,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      151,
+      10,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      163,
+      10,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      172,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      173,
+      10,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      177,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      184,
+      1,
+      "Invoke or export this factory only from its owner."
+    ],
+    [
+      188,
+      1,
+      "Invoke or export this factory only from its owner."
+    ]
+  ],
   "loop-exits.ts": [
     [
       20,
