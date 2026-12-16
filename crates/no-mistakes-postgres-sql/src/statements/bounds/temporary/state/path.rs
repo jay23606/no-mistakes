@@ -15,6 +15,18 @@ pub(in super::super) struct Snapshot {
 }
 
 impl State {
+    pub fn project_path(&self, item: &mut crate::statements::SqlBoundItem) {
+        item.pg_catalog_first = self.pg_catalog_first;
+        if self.pg_catalog_first
+            && !item.qualified_values.is_empty()
+            && item.possible_temporary.is_none()
+        {
+            if let Some([_, owner, ..]) = self.search_path.as_deref() {
+                item.key_schema = Some(owner.clone());
+            }
+        }
+    }
+
     pub fn save_path(&mut self) {
         self.local_path.get_or_insert_with(|| Snapshot {
             temp_first: self.temp_first,
@@ -50,8 +62,19 @@ impl State {
         {
             return;
         }
-        let (calls, session) =
-            crate::schema_state::extract::search_path::count_search_path_set_configs(statement);
+        use crate::schema_state::extract::search_path::{
+            count_search_path_set_configs, is_provably_unevaluated_select,
+        };
+        use sqlparser::ast::{SetExpr, Statement};
+        let (calls, session) = match statement {
+            Statement::Call(_) | Statement::Execute { .. } => (1, true),
+            Statement::Query(query) if matches!(query.body.as_ref(), SetExpr::Select(select) if query.limit_clause.is_none() && query.fetch.is_none() && query.order_by.is_none() && is_provably_unevaluated_select(select)) =>
+            {
+                // A data-changing CTE executes even if the projection never runs.
+                count_search_path_set_configs(&query.with)
+            }
+            _ => count_search_path_set_configs(statement),
+        };
         if calls == 0 {
             return;
         }
