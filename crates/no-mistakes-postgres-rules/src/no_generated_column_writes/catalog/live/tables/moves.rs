@@ -43,6 +43,35 @@ impl LiveTables<'_> {
         });
     }
 
+    // A move and a rename both vacate a qualified name and may populate
+    // the destination. Neither operation proves an excluded table existed.
+    fn record_incoming(&mut self, key: &str, schema: &str, new: &str, destination: &str) -> bool {
+        let bare = relation_suffix_key(key);
+        if key == destination
+            || self.relations.contains_key(destination)
+            || self.occupied_views.contains(destination)
+        {
+            return false;
+        }
+        if key != bare && !self.relations.contains_key(bare) && self.excludes_baseline(key) {
+            return false;
+        }
+        self.absent.remove(destination);
+        if let Some(incoming) = self.fresh_schemas.get_mut(&relation_part_key(schema)) {
+            incoming.insert(new.to_owned());
+        }
+        true
+    }
+
+    pub(in super::super) fn rename_untracked(&mut self, key: &str, schema: &str, new: &str) {
+        let new = relation_part_key(new);
+        let dest = format!("{}.{new}", relation_part_key(schema));
+        if !self.relations.contains_key(key) && self.record_incoming(key, schema, &new, &dest) {
+            self.transfer_adds(key, &dest, None);
+            self.absent.insert(key.to_owned());
+        }
+    }
+
     pub(in super::super) fn unresolved_move(
         &mut self,
         key: &str,
@@ -51,11 +80,14 @@ impl LiveTables<'_> {
     ) {
         let bare = relation_suffix_key(key);
         let destination = move_destination(key, schema);
-        if self.relations.contains_key(&destination) {
+        if !self.record_incoming(key, schema, bare, &destination) {
             return;
         }
         if key != bare {
             self.transfer_adds(key, &destination, None);
+            // The move either succeeded or skipped an already vacant source.
+            // A bare search path cannot identify a single vacated relation.
+            self.absent.insert(key.to_owned());
         } else if let Some(SqlCreationNamespace::Single(source)) = scope {
             self.transfer_adds(&format!("{source}.{bare}"), &destination, None);
         } else {
@@ -90,5 +122,44 @@ impl LiveTables<'_> {
             }
         }
         self.unresolved_drop(key, scope);
+    }
+}
+
+impl LiveTables<'_> {
+    pub(in super::super) fn move_relation(
+        &mut self,
+        event: &SqlTableSchemaEvent,
+        scope: Option<&SqlCreationNamespace>,
+        relation_key: &str,
+        schema: &str,
+        if_exists: bool,
+    ) {
+        use super::super::replay;
+        self.advance_moves(super::Boundary::Move(event));
+        let source = replay::mutation_key(
+            &self.relations,
+            scope,
+            self.namespace.as_deref(),
+            relation_key,
+        );
+        if let Some((destination, moved)) = replay::move_table(
+            &mut self.relations,
+            scope,
+            self.namespace.as_deref(),
+            relation_key,
+            schema,
+            if_exists,
+        ) {
+            if moved {
+                if let Some(source) = source {
+                    self.copy_earlier(scope, relation_key, &source, Some(&destination), None);
+                }
+                self.get_mut(&destination)
+                    .expect("moved relation")
+                    .moved_from(relation_key);
+            }
+        } else {
+            self.unresolved_move(relation_key, schema, scope);
+        }
     }
 }

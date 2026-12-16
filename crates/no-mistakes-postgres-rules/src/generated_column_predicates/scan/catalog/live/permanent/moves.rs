@@ -29,15 +29,24 @@ pub(super) fn rolled_back<'a>(
 ) {
     let mut snapshot = tables.clone();
     let pos = event.execution_position();
-    let mut active: Vec<_> = file
-        .rolled_back_table_events
-        .iter()
-        .filter(|(item, rollback)| item.execution_position() < pos && pos < *rollback)
-        .map(|(item, _)| item)
-        .collect();
-    active.sort_by_key(|item| item.source_order());
-    for item in active {
-        apply_event(&mut snapshot, item, file);
+    for item in super::super::temporary::active_events(file, pos) {
+        match item.kind {
+            ReplayEventKind::Table(event) => {
+                apply_event(&mut snapshot, event, file);
+            }
+            ReplayEventKind::Rename {
+                table,
+                new,
+                search_path,
+            } => {
+                super::create::apply_rename(
+                    &mut snapshot,
+                    search_path.or_else(|| file.search_path_before(item.pos)),
+                    table,
+                    new,
+                );
+            }
+        }
     }
     record(&mut snapshot, file, event, applied);
 }
@@ -72,4 +81,30 @@ pub(super) fn ordered(file: &SqlSchemaFileFacts) -> Vec<(ReplayEvent<'_>, bool)>
         }
     });
     events
+}
+
+// Without a historical prefix, an early report reads the deployed catalog.
+// Seed before applying its overlay so unrelated tables survive local DDL.
+pub(super) fn seed_reports(
+    files: &[&SqlSchemaFileFacts],
+    completed: &BTreeMap<String, LiveEntry>,
+    prefixes: &mut BTreeMap<&Path, BTreeMap<String, LiveEntry>>,
+) {
+    for file in files {
+        let Some(prefix) = prefixes.get_mut(file.path.as_path()) else {
+            continue;
+        };
+        if prefix.is_empty()
+            && super::has_transient(file)
+            && !super::starts_history(file)
+            && !super::has_moves(file)
+        {
+            prefix.extend(
+                completed
+                    .iter()
+                    .filter(|(key, _)| !key.starts_with("pg_temp."))
+                    .map(|(key, entry)| (key.clone(), entry.clone())),
+            );
+        }
+    }
 }

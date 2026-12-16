@@ -114,20 +114,31 @@ impl LiveTables<'_> {
         }
     }
 
+    pub(super) fn excludes_baseline(&self, target: &str) -> bool {
+        let bare = relation_suffix_key(target);
+        let schema = &target[..target.len() - bare.len() - 1];
+        self.absent.contains(target)
+            || self
+                .fresh_schemas
+                .get(schema)
+                .is_some_and(|incoming| !incoming.contains(bare))
+    }
+
     // A guard can succeed against an excluded migration. Keep that possibility
     // separate from known tables so it cannot establish a definite violation.
     pub(in super::super) fn missing_add(&mut self, key: &str, column: &str, generated: bool) {
         let target = self.baseline_key(key);
+        let bare = relation_suffix_key(&target);
+        let schema = &target[..target.len() - bare.len() - 1];
         if self.complete_baseline
-            || self.absent.contains(&target)
+            || self.excludes_baseline(&target)
             || self.occupied_views.contains(&target)
         {
             return;
         }
-        let bare = relation_suffix_key(&target);
         self.unresolved_adds.push(UnresolvedAdd {
             bare: bare.to_owned(),
-            schemas: Some(vec![target[..target.len() - bare.len() - 1].to_owned()]),
+            schemas: Some(vec![schema.to_owned()]),
             retired_schemas: Default::default(),
             column: column.to_owned(),
             generated,
