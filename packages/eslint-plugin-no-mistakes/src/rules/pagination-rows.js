@@ -7,6 +7,8 @@ const {
   stableConstInitializer,
 } = require("./async-target-bindings");
 const { coversPath, memberWrites, rootIdentifier, staticPath } = require("./pagination-bounds");
+const { growthBetween, rowGrowthCalls } = require("./pagination-row-growth");
+const { always } = require("./pagination-statement-lists");
 
 // Returns the fetch call behind `rows`. `trimmed` is set when a row property was reassigned
 // to a sliced list after the fetch, so the comparison reads the trimmed list, not the fetch.
@@ -26,7 +28,8 @@ function fetchedListCall(rows, context, bounds) {
   const root = rootIdentifier(target);
   const path = staticPath(target);
   if (path === null) return null;
-  const writes = memberWrites(root ? resolveVariable(root, context) : null).filter(
+  const variable = root ? resolveVariable(root, context) : null;
+  const writes = memberWrites(variable).filter(
     (write) =>
       coversPath(staticPath(write.target), path) && write.target.range[0] < target.range[0],
   );
@@ -49,36 +52,23 @@ function fetchedListCall(rows, context, bounds) {
   // `slice(0)` copies the list, so it leaves the fetch untrimmed.
   const trims = writes.map(({ assignment }) => sliceTrim(unwrapExpression(assignment.right)));
   const last = trims.filter(Boolean).at(-1);
+  const growthCalls = rowGrowthCalls(variable, path);
   // A later slice cannot restore rows an earlier one removed, so the page is at most the
-  // tightest cap among the slices that always run before the comparison.
+  // tightest cap among the slices that always run before the comparison. Known inserts raise
+  // that cap; unknown growth drops it.
   const caps = writes
-    .map(({ assignment }, index) => (always(assignment, target) ? trims[index]?.size : null))
+    .map(({ assignment }, index) => {
+      const size = trims[index]?.size;
+      if (!always(assignment, target) || typeof size !== "number") return null;
+      const growth = growthBetween(growthCalls, assignment, target, context);
+      return growth === null ? null : size + growth;
+    })
     .filter((size) => typeof size === "number");
   return {
     call,
     trimmed: Boolean(last),
     size: caps.length > 0 ? Math.min(...caps) : null,
   };
-}
-
-// True when the assignment is a statement of a block that also holds `later`, so it runs
-// whenever `later` does. A write inside an `if`, loop or other nested block may not, and
-// neither does one before a nested function that may be called before the write.
-function always(assignment, later) {
-  const statement = assignment.parent;
-  const block = statement?.parent;
-  if (
-    statement?.type !== "ExpressionStatement" ||
-    (block?.type !== "BlockStatement" && block?.type !== "Program") ||
-    block.range[0] > later.range[0] ||
-    later.range[1] > block.range[1]
-  ) {
-    return false;
-  }
-  for (let node = later.parent; node && node !== block; node = node.parent) {
-    if (/Function/.test(node.type)) return false;
-  }
-  return true;
 }
 
 function numberValue(node) {
