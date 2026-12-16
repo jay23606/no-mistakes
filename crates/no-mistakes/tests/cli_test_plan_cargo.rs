@@ -11,6 +11,9 @@ fn cargo_workspace_fixture() -> PathBuf {
     )
 }
 
+#[path = "cargo_fixture_traces.rs"]
+mod fixture_traces;
+
 fn includes_fixture() -> PathBuf {
     no_mistakes::codebase::ts_resolver::normalize_path(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -164,7 +167,7 @@ fn fixture_edits_select_referencing_test_and_fallback_when_unmatched() {
 }
 
 #[test]
-fn fallbacks_handle_manifests_lockfile_build_macros_proc_macro_include_and_parse_errors() {
+fn fallbacks_handle_manifests_lockfile_build_macros_proc_macro_and_parse_errors() {
     for (changed, expect_core, expect_app) in [
         ("Cargo.toml", true, true),
         ("Cargo.lock", true, true),
@@ -173,7 +176,6 @@ fn fallbacks_handle_manifests_lockfile_build_macros_proc_macro_include_and_parse
         ("crates/core/src/macros.rs", true, true),
         ("crates/core/src/exported_macros.rs", true, true),
         ("crates/proc_ext/src/lib.rs", false, true),
-        ("crates/core/src/dyn_include.rs", true, true),
         ("crates/core/src/broken.rs", true, true),
     ] {
         let plan = plan_cargo(&["--changed-file", changed]);
@@ -278,21 +280,6 @@ fn included_files_trace_back_to_host_module() {
             selected_files(&plan).contains(&"src/included_host.rs"),
             "for {changed}: {plan:#}"
         );
-    }
-}
-
-#[test]
-fn fixture_edits_select_helper_file_and_root_readers_without_fallback() {
-    let root = includes_fixture();
-    for changed in [
-        "fixtures/cat/case/data.txt",
-        "test-cases/codebase-analysis/demo/fixture/data.txt",
-    ] {
-        let plan = plan_cargo_in(&root, &["--changed-file", changed]);
-        assert_eq!(plan["fallback_triggered"], false, "for {changed}: {plan:#}");
-        let mut expected = vec!["src/helpers_host.rs", "tests/file_reader.rs", "tests/portable_reader.rs", "tests/root_reader.rs"];
-        if changed.starts_with("fixtures/") { expected.insert(1, "tests/computed_reader.rs"); }
-        assert_eq!(selected_files(&plan), expected);
     }
 }
 

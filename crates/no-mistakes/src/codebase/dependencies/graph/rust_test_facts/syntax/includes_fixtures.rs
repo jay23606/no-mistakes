@@ -1,3 +1,4 @@
+use super::macros::standard_name;
 use super::Parsed;
 use crate::codebase::ts_resolver::normalize_path;
 use std::path::Path;
@@ -10,26 +11,25 @@ pub(in super::super) use refs::IncludeDecl;
 pub(super) use refs::{record_helper_call, record_literal, record_method_chain};
 
 pub(super) fn record_item_macro(parsed: &mut Parsed, item: &ItemMacro) {
-    if item.ident.is_some() {
+    if item.ident.is_some() && item.mac.path.is_ident("macro_rules") {
         parsed.has_macro_def = true;
         if item.attrs.iter().any(|a| a.path().is_ident("macro_export")) {
             parsed.has_macro_export = true;
         }
         return;
     }
-    let last = item.mac.path.segments.last().map(|s| s.ident.to_string());
-    if last.as_deref() == Some("include") {
+    if standard_name(&item.mac).is_some_and(|name| name == "include") {
         record_include(parsed, &item.mac);
         return;
     }
-    let in_test_scope = parsed.test_only || parsed.test_module_depth > 0;
-    if in_test_scope && !is_known_item_macro(last.as_deref()) {
-        parsed.unjudgeable_test_macro = true;
-    }
+    // Item tokens can declare the only test in an otherwise ordinary module.
+    // Recognizing a macro name does not establish what its expansion reads.
+    parsed.opaque_item = true;
+    parsed.unjudgeable_test_macro = true;
 }
 
 pub(super) fn record_expr_macro(parsed: &mut Parsed, mac: &Macro) {
-    let last = mac.path.segments.last().map(|s| s.ident.to_string());
+    let last = standard_name(mac).map(ToString::to_string);
     match last.as_deref() {
         Some("include") => record_include(parsed, mac),
         Some("include_str") | Some("include_bytes") => {
@@ -66,7 +66,7 @@ fn extract_include_path(tokens: &proc_macro2::TokenStream) -> Option<(String, bo
         return Some((s, false));
     }
     if let Expr::Macro(concat) = expr {
-        if concat.mac.path.segments.last()?.ident == "concat" {
+        if standard_name(&concat.mac)? == "concat" {
             let parser = syn::punctuated::Punctuated::<Expr, Token![,]>::parse_terminated;
             let args = parser.parse2(concat.mac.tokens).ok()?;
             let mut iter = args.iter();
@@ -86,11 +86,7 @@ fn extract_include_path(tokens: &proc_macro2::TokenStream) -> Option<(String, bo
 
 pub(super) fn is_manifest_env(expr: &Expr) -> bool {
     let Expr::Macro(mac) = expr else { return false };
-    mac.mac
-        .path
-        .segments
-        .last()
-        .is_some_and(|s| s.ident == "env")
+    standard_name(&mac.mac).is_some_and(|name| name == "env")
         && syn::parse2::<Expr>(mac.mac.tokens.clone())
             .ok()
             .and_then(|e| expr_lit_str(&e))
@@ -128,22 +124,4 @@ pub(super) fn normalize_fixture_literal(raw: &str) -> Option<String> {
     let norm = normalize_path(Path::new(raw));
     let portable = no_mistakes_invocation::RepoPath::slash_portable_display(&norm);
     strip_dotdot_fixture(&portable)
-}
-
-fn is_known_item_macro(name: Option<&str>) -> bool {
-    matches!(
-        name,
-        Some(
-            "include"
-                | "include_str"
-                | "include_bytes"
-                | "ctor"
-                | "declarative"
-                | "thread_local"
-                | "compile_error"
-                | "cfg_if"
-                | "lazy_static"
-                | "bitflags"
-        )
-    )
 }

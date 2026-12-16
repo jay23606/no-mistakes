@@ -59,3 +59,97 @@ fn thread_joins_and_parsed_macro_arguments_preserve_narrow_selection() {
     assert_eq!(plan["fallback_triggered"], false, "{plan:#}");
     assert_eq!(selected_files(&plan), ["tests/exact.rs"]);
 }
+
+#[test]
+fn default_dependency_features_enable_only_strong_optional_targets() {
+    let root = cargo_workspace_fixture().with_file_name("optional-deps");
+    let plan = plan_cargo_in(&root, &["--changed-file", "Cargo.toml"]);
+    assert_eq!(
+        selected_files(&plan),
+        ["tests/enabled.rs", "tests/explicit.rs"],
+        "{plan:#}"
+    );
+    let direct = plan_cargo_in(&root, &["--changed-file", "tests/enabled.rs"]);
+    assert_eq!(selected_files(&direct), ["tests/enabled.rs"], "{direct:#}");
+    assert_eq!(
+        direct["execution_targets"][0]["runner_args"][5], "enabled",
+        "{direct:#}"
+    );
+}
+
+#[test]
+fn unchanged_opaque_source_include_keeps_its_test_alongside_an_exact_reader() {
+    let root = cargo_workspace_fixture().with_file_name("opaque-source");
+    let plan = plan_cargo_in(&root, &["--changed-file", "tests/common/shared.rs"]);
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    let targets: Vec<_> = plan["execution_targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|target| target["runner_args"][5].as_str().unwrap())
+        .collect();
+    assert_eq!(targets, ["exact", "indirect"], "{plan:#}");
+}
+
+#[test]
+fn mixed_modules_keep_external_siblings_at_the_entry_and_below_it() {
+    let root = cargo_workspace_fixture().with_file_name("mixed-modules");
+    for (file, expected) in [
+        ("src/lib.rs", vec!["--lib"]),
+        ("src/outer.rs", vec!["--lib", "--", "outer::"]),
+    ] {
+        let plan = plan_cargo_in(&root, &["--changed-file", file]);
+        let targets = plan["execution_targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1, "{file}: {plan:#}");
+        assert_eq!(
+            &targets[0]["runner_args"].as_array().unwrap()[4..],
+            expected,
+            "{file}: {plan:#}"
+        );
+    }
+}
+
+#[test]
+fn opaque_item_can_define_the_only_library_test_and_hide_its_input() {
+    for name in ["cfg-reader", "custom-include"] {
+        let root = cargo_workspace_fixture().with_file_name(name);
+        let plan = plan_cargo_in(&root, &["--changed-file", "fixtures/data.txt"]);
+        assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+        let targets = plan["execution_targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 2, "{plan:#}");
+        assert_eq!(targets[0]["runner_args"][4], "--lib");
+        assert_eq!(targets[0]["runner_args"].as_array().unwrap().len(), 5);
+        assert_eq!(targets[1]["runner_args"][5], "exact");
+    }
+}
+
+#[test]
+fn qualified_include_keeps_the_library_target_when_only_the_fragment_is_allowed() {
+    let fragment = "src/included_part.rs";
+    let plan = plan_cargo_in(
+        &super::includes_fixture(),
+        &["--include-glob", fragment, "--changed-file", fragment],
+    );
+    assert_eq!(selected_files(&plan), [fragment], "{plan:#}");
+    let target = &plan["execution_targets"][0];
+    assert_eq!(target["project"], "inc_pkg", "{plan:#}");
+    assert_eq!(target["runner_args"][4], "--lib", "{plan:#}");
+}
+
+#[test]
+fn opaque_library_macros_can_read_inputs_outside_fixture_directories() {
+    let root = cargo_workspace_fixture().with_file_name("library-alias");
+    let plan = plan_cargo_in(&root, &["--changed-file", "data/template.json"]);
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(selected_files(&plan), ["tests/read.rs"], "{plan:#}");
+    assert_eq!(plan["execution_targets"][0]["runner_args"][5], "read");
+}
+
+#[test]
+fn generated_library_code_requires_an_unfiltered_target() {
+    let root = cargo_workspace_fixture().with_file_name("generated-library");
+    let plan = plan_cargo_in(&root, &["--changed-file", "src/lib.rs"]);
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(selected_files(&plan), ["src/lib.rs"], "{plan:#}");
+    assert_eq!(plan["execution_targets"][0]["runner_args"][4], "--lib");
+}
