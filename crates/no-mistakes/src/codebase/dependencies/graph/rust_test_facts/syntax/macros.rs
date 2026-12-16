@@ -8,6 +8,11 @@ pub(super) fn visit(visitor: &mut Parsed, invocation: &syn::Macro) {
     if !visit_arguments(visitor, invocation) {
         visitor.unjudgeable_test_macro = true;
     } else if let Some(name) = invocation.path.get_ident() {
+        // A glob can shadow only an unqualified call in its lexical scope.
+        if visitor.glob == super::imports::Glob::Unknown {
+            visitor.unjudgeable_test_macro = true;
+            visitor.unresolved_fixture_read = true;
+        }
         visitor.macro_names.insert(name.to_string());
     }
 }

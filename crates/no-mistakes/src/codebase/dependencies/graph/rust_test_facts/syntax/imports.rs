@@ -86,16 +86,40 @@ pub(super) fn record_use(parsed: &mut super::Parsed, usage: &syn::ItemUse) {
     }
 }
 
-pub(super) fn is_glob_import(item: &syn::Item) -> bool {
-    matches!(item, syn::Item::Use(usage) if contains_glob(&usage.tree))
+// An unknown glob takes precedence over standard imports in the same scope.
+// Include tracking conservatively considers either kind of glob.
+#[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Glob {
+    #[default]
+    None,
+    Standard,
+    Unknown,
 }
 
-fn contains_glob(tree: &syn::UseTree) -> bool {
+pub(super) fn globs<'a>(items: impl Iterator<Item = &'a syn::Item>) -> Glob {
+    items
+        .filter_map(|item| match item {
+            syn::Item::Use(usage) => Some(classify(&usage.tree, None)),
+            _ => None,
+        })
+        .max()
+        .unwrap_or_default()
+}
+
+fn classify(tree: &syn::UseTree, root: Option<&syn::Ident>) -> Glob {
     match tree {
-        syn::UseTree::Glob(_) => true,
-        syn::UseTree::Path(path) => contains_glob(&path.tree),
-        syn::UseTree::Group(group) => group.items.iter().any(contains_glob),
-        _ => false,
+        syn::UseTree::Glob(_) => match root.map(|ident| ident.unraw().to_string()).as_deref() {
+            Some("std" | "core" | "alloc") => Glob::Standard,
+            _ => Glob::Unknown,
+        },
+        syn::UseTree::Path(path) => classify(&path.tree, root.or(Some(&path.ident))),
+        syn::UseTree::Group(group) => group
+            .items
+            .iter()
+            .map(|item| classify(item, root))
+            .max()
+            .unwrap_or_default(),
+        _ => Glob::None,
     }
 }
 
@@ -106,12 +130,13 @@ pub(super) fn visit_block(parsed: &mut super::Parsed, block: &syn::Block) {
         bindings: Vec::new(),
         type_names: Vec::new(),
     });
-    let enclosing_glob = parsed.include_glob;
-    parsed.include_glob |= block
-        .stmts
-        .iter()
-        .any(|stmt| matches!(stmt, syn::Stmt::Item(item) if is_glob_import(item)));
+    let enclosing_glob = parsed.glob;
+    let items = block.stmts.iter().filter_map(|stmt| match stmt {
+        syn::Stmt::Item(item) => Some(item),
+        _ => None,
+    });
+    parsed.glob = enclosing_glob.max(globs(items));
     syn::visit::visit_block(parsed, block);
-    parsed.include_glob = enclosing_glob;
+    parsed.glob = enclosing_glob;
     parsed.block = parent;
 }
