@@ -96,8 +96,23 @@ impl FlowIndex {
             }
             return;
         };
+        // A possible token advance can paginate. A batch
+        // replacement must run on every retry, including short circuits.
+        if !expr.operator.is_assign() {
+            let id = target.name.as_str();
+            let token = [self.value(&expr.right), self.binding(id)]
+                .into_iter()
+                .flatten()
+                .find(|v| expr.operator.is_logical() && matches!(v, Binding::Token(_)));
+            self.record_assignment(id, token, None);
+            self.bind_value(id.to_owned(), token);
+            return;
+        }
         let alias = name(&expr.right);
-        let value = self.value(&expr.right);
+        let value = self.value(&expr.right).or_else(|| {
+            matches!(unwrap_ast(&expr.right), Expression::ObjectExpression(_))
+                .then_some(Binding::Written)
+        });
         let receiver = match unwrap_ast(&expr.right) {
             Expression::StaticMemberExpression(member) => name(&member.object),
             _ => None,
