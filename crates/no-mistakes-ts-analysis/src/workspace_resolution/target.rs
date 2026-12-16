@@ -62,6 +62,10 @@ fn valid_target(path: &str, internal: bool) -> bool {
             && !path.starts_with("../")
             && url::Url::parse(path).is_err();
     };
+    valid_segments(relative)
+}
+
+fn valid_segments(relative: &str) -> bool {
     relative.split(['/', '\\']).all(|segment| {
         let decoded = percent_encoding::percent_decode_str(segment).decode_utf8_lossy();
         !matches!(decoded.as_ref(), "." | "..") && !decoded.eq_ignore_ascii_case("node_modules")
@@ -88,4 +92,80 @@ fn target_path(path: &str) -> Option<String> {
         parts.push(decoded);
     }
     Some(parts.join("/"))
+}
+
+// Only a syntactically valid package redirect can leave the workspace.
+// A matched but malformed imports key must still fail resolve-check.
+fn external_package_name(target: &str) -> Option<String> {
+    let (name, _) = package_name_and_subpath(target)?;
+    let valid_name = name
+        .strip_prefix('@')
+        .unwrap_or(&name)
+        .split('/')
+        .all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+        });
+    (valid_name
+        && !target.contains(['?', '#', ':', '*'])
+        && !target.contains(char::is_whitespace)
+        && valid_segments(target)
+        && target.split('/').all(|part| {
+            !part.is_empty()
+                && percent_encoding::percent_decode_str(part)
+                    .decode_utf8()
+                    .is_ok_and(|s| !s.contains(['/', '\\', '\0']))
+        }))
+    .then_some(name)
+}
+
+impl IndexedWorkspaceMap {
+    pub fn imports_external_package(
+        &self,
+        specifier: &str,
+        importer: &Path,
+        load: WorkspaceLoadKind,
+    ) -> bool {
+        specifier.starts_with('#')
+            && specifier != "#"
+            && !specifier.ends_with('/')
+            && self
+                .nearest_package(importer)
+                .and_then(|package| matching_subpath(package.imports.as_ref()?, specifier))
+                .and_then(|(value, capture)| match package_target(value, load, true) {
+                    PackageTarget::Selected(raw) => mapped_path(raw, capture),
+                    _ => None,
+                })
+                // CommonJS converts imports redirects to file paths. A builtin
+                // produces a node: URL, which only the ESM loader accepts here.
+                .filter(|target| load != WorkspaceLoadKind::Require || !is_builtin_redirect(target))
+                .and_then(|target| external_package_name(&target))
+                .is_some_and(|name| self.package_by_name(&name).is_none())
+    }
+}
+
+// The general dependency check recognizes an entire package by its root.
+// The loader matches the complete request against Node's builtinModules.
+fn is_builtin_redirect(target: &str) -> bool {
+    if !target.contains('/') {
+        return crate::ts_resolver::is_bare_node_builtin(target);
+    }
+    matches!(
+        target,
+        "assert/strict"
+            | "dns/promises"
+            | "fs/promises"
+            | "inspector/promises"
+            | "path/posix"
+            | "path/win32"
+            | "readline/promises"
+            | "stream/consumers"
+            | "stream/promises"
+            | "stream/web"
+            | "timers/promises"
+            | "util/types"
+    )
 }
