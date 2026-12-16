@@ -45,6 +45,10 @@ impl Syntax<'_> {
             return;
         }
         let record = |argument| {
+            if non_string_literal(argument) {
+                self.literal_member_spans.push(span(call.span));
+                return;
+            }
             if non_query_object(argument) {
                 return;
             }
@@ -168,6 +172,11 @@ pub(super) fn literal_sql(expr: &Expression<'_>) -> Option<String> {
         }
     }
     Some(text)
+}
+
+pub(super) fn non_string_literal(expression: &Expression<'_>) -> bool {
+    let value = unwrap_ts_wrappers(expression);
+    value.is_literal() && !value.is_string_literal()
 }
 
 // A spread, dynamic key or explicit prototype can still supply query text.
