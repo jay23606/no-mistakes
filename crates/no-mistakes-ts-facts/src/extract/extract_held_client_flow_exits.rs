@@ -105,13 +105,23 @@ impl Flow<'_> {
         // Conditional aliases and their predicates are bound to the same
         // lexical names: a shadowed entry key or name cannot resolve inside
         // this scope, and one created inside dies with its binding.
+        // A hidden alias still depends on the other, visible binding. A write
+        // to either outer binding invalidates the proof on every exit.
+        let versions =
+            |flow: &Self, entry: &super::extract_held_client_branch::ConditionalAlias| {
+                [&entry.name, &entry.key].map(|name| flow.write_counts.get(name).copied())
+            };
         let mut hidden_entries = Vec::new();
         for hold in active.iter_mut() {
             hold.conditional.retain(|entry| {
                 let visible =
                     !locals.contains(&entry.name.as_str()) && !locals.contains(&entry.key.as_str());
                 if !visible {
-                    hidden_entries.push((hold.connect_call_start, entry.clone()));
+                    hidden_entries.push((
+                        hold.connect_call_start,
+                        entry.clone(),
+                        versions(self, entry),
+                    ));
                 }
                 visible
             });
@@ -119,9 +129,20 @@ impl Flow<'_> {
         let mut paths = Exits::default();
         let before = self.out.len();
         let inherited = super::extract_held_client_block_scopes::inherited_hidden(active);
+        // Give each lexical local its own counter. Restore the outer counters
+        // before checking hidden aliases, including on abrupt exits.
+        let outer: Vec<_> = locals
+            .iter()
+            .filter_map(|name| self.write_counts.remove_entry(*name))
+            .collect();
         let normal = walk(self, active, &mut paths);
+        for name in &locals {
+            self.write_counts.remove(*name);
+        }
+        self.write_counts.extend(outer);
         self.bindings
             .record(key, &locals, before, &self.out[before..], &inherited);
+        hidden_entries.retain(|(_, entry, before)| versions(self, entry) == *before);
         for hold in active
             .iter_mut()
             .chain(paths.0.iter_mut().flat_map(|(_, holds)| holds))
@@ -136,7 +157,7 @@ impl Flow<'_> {
                     hold.hidden.retain(|hidden| hidden != name);
                 }
             }
-            for (start, entry) in &hidden_entries {
+            for (start, entry, _) in &hidden_entries {
                 if *start == hold.connect_call_start {
                     hold.conditional.push(entry.clone());
                 }

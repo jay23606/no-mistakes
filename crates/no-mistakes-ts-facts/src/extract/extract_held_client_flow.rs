@@ -65,6 +65,9 @@ impl Flow<'_> {
         exits: &mut Exits,
     ) -> bool {
         if let Some((name, arguments_may_throw, point)) = release_point(stmt) {
+            if let Statement::ExpressionStatement(expr) = stmt {
+                invalidate_expression_writes(&mut self.write_counts, active, &expr.expression);
+            }
             // Argument evaluation precedes release and can throw with the checkout held.
             let at = if arguments_may_throw {
                 if self.track_throws {
@@ -189,7 +192,6 @@ pub(super) fn lexical_names<'a>(
         .flat_map(|item| item.id.get_binding_identifiers())
         .map(|id| id.name.as_str())
 }
-
 #[cfg(test)]
 #[path = "extract_held_client_flow_tests.rs"]
 mod flow_tests;
