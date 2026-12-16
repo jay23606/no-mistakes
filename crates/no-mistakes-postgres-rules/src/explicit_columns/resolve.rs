@@ -1,10 +1,9 @@
 mod catalog;
 
 use super::StarPolicy;
-use catalog::column_matches;
 pub(super) use catalog::resolve_known_relation;
-use no_mistakes_postgres_engine::{CatalogCoverage, SchemaCatalog};
-use no_mistakes_postgres_sql::schema_state::is_builtin_format_type;
+use catalog::{column_matches, scan_relation_columns};
+use no_mistakes_postgres_engine::SchemaCatalog;
 use no_mistakes_postgres_sql::statements::{SqlStarProjectionFact, SqlStarTargetKind};
 
 #[derive(PartialEq, Eq)]
@@ -21,6 +20,17 @@ pub(super) fn resolve_star_target(
     catalog: &SchemaCatalog,
 ) -> ResolvedStarTarget {
     match &star.target_kind {
+        SqlStarTargetKind::RelationUnlessColumns(names) => {
+            if names.iter().all(|name| {
+                let mut targets = Vec::new();
+                !collect_relation_column_matches(&star.relation, name, opts, catalog, &mut targets)
+                    && targets.len() == 1
+            }) {
+                ResolvedStarTarget::NonTableColumn
+            } else {
+                ResolvedStarTarget::Relation(star.relation.clone())
+            }
+        }
         SqlStarTargetKind::Relation => ResolvedStarTarget::Relation(star.relation.clone()),
         SqlStarTargetKind::StaticCast => resolve_known_relation(&star.relation, opts, catalog)
             .map_or_else(
@@ -163,34 +173,6 @@ fn collect_relation_column_matches(
         return false;
     }
     true
-}
-
-fn scan_relation_columns<'a>(
-    ident: &str,
-    opts: &StarPolicy,
-    catalog: &SchemaCatalog,
-    cols: impl Iterator<Item = (&'a str, &'a str)>,
-    out: &mut Vec<ResolvedStarTarget>,
-) {
-    for (name, data_type) in cols {
-        if !column_matches(name, ident) {
-            continue;
-        }
-        let base_type = data_type.strip_prefix("pg_catalog.").unwrap_or(data_type);
-        let target = if let Some(rel) = resolve_known_relation(data_type, opts, catalog) {
-            ResolvedStarTarget::Relation(rel)
-        } else if catalog.has_skipped_relation(data_type)
-            || (catalog.relation_coverage() != CatalogCoverage::Complete
-                && !is_builtin_format_type(base_type))
-        {
-            ResolvedStarTarget::Uncertain(format!(
-                "unknown-row-wildcard: `({ident}).*` may expand a relation of type `{data_type}` missing from the schema catalog; list explicit columns or supply the missing relation"
-            ))
-        } else {
-            ResolvedStarTarget::NonTableColumn
-        };
-        out.push(target);
-    }
 }
 
 fn uncertain_ident(kind: &str, ident: &str) -> ResolvedStarTarget {
