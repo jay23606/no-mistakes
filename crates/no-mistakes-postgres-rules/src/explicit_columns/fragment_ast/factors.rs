@@ -111,7 +111,7 @@ pub(super) fn push_factor(
                 explicit_columns,
                 has_column_aliases,
                 is_local_derived: is_cte,
-                is_opaque: is_cte || has_column_aliases,
+                is_opaque: is_cte,
                 physical_target: false,
                 hidden_by_join_alias: false,
                 depth: 0,
@@ -153,9 +153,11 @@ pub(super) fn push_factor(
             );
             if let Some(alias) = alias {
                 let name = ident_ref(&alias.name);
+                let renames_output = !alias.columns.is_empty();
                 for r in &mut inner {
                     r.join_aliases = vec![name.clone()];
                     r.hidden_by_join_alias = true;
+                    r.is_opaque |= renames_output;
                 }
             }
             rels.extend(inner);
