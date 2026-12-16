@@ -5,6 +5,8 @@ pub mod swift_no_unguarded_darwin_import;
 pub mod swift_viewmodel_main_actor;
 
 pub mod agents_md_max_size;
+pub mod banned_paths;
+pub mod banned_renamed_files;
 pub mod complexity;
 pub mod config_path_references;
 pub mod coverage_patch;
@@ -34,5 +36,6 @@ pub mod pnpm_release_age_policy;
 pub mod query_reached_per_item;
 pub mod required_companion_imports;
 pub mod rust_source;
+pub mod strict_package_layout;
 pub mod structured_config_policy;
 pub mod subdirectories;
