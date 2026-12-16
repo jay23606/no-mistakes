@@ -102,7 +102,7 @@ impl RustComplexityCollector<'_> {
         if let Some(frame) = self.stack.last_mut() {
             frame.start_line = start_line;
         }
-        syn_visit::visit_block(self, block);
+        self.visit_block(block);
         self.exit();
         self.scope_stack.pop();
     }
@@ -182,7 +182,7 @@ fn collect(
         finished: Vec::new(),
         declarations: Vec::new(),
         opaque_macros: Vec::new(),
-        macro_imports: visit::collect_macro_imports(ast),
+        macro_imports: visit::MacroImports::for_file(ast),
     };
     collector.visit_file(ast);
     collector.finished.sort_by(|(a, _), (b, _)| {
