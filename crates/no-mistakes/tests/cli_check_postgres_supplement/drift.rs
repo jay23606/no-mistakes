@@ -214,3 +214,83 @@ fn postgres_supplement_index_predicate_aliases_check_json_snapshot() {
     assert!(!reports["aliases"].to_string().contains("catalog conflict"));
     assert!(reports["overload"].to_string().contains("contact_status"));
 }
+
+#[test]
+fn postgres_supplement_operator_history_check_json_snapshot() {
+    let root = fixture();
+    let reports = super::super::check_json_snapshot::assert_saved_fixture_report(
+        "postgres_supplement_operator_history",
+        &[
+            ("history", root.clone(), root.join("operator-history.yml")),
+            ("unknown", root.clone(), root.join("operator-unknown.yml")),
+        ],
+        &[],
+        &["--catalog-conflicts", "error"],
+    );
+    let report = reports["history"].to_string();
+    let unknown = reports["unknown"].to_string();
+    for name in ["early", "late", "paid_idx"] {
+        assert!(
+            unknown.contains(&format!("public.orders.{name} (")),
+            "{name}"
+        );
+        assert!(
+            !report.contains(&format!("public.orders.{name} (")),
+            "{name}"
+        );
+    }
+    for name in [
+        "missing_owner",
+        "missing_idx",
+        "shadowed",
+        "shadowed_idx",
+        "different",
+        "different_idx",
+        "stale",
+    ] {
+        assert!(
+            report.contains(&format!("public.orders.{name} (")),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn postgres_supplement_operator_drift_check_json_snapshot() {
+    let root = fixture();
+    let reports = super::super::check_json_snapshot::assert_saved_fixture_report(
+        "postgres_supplement_operator_drift",
+        &[
+            ("indexes", root.clone(), root.join("operator-indexes.yml")),
+            ("mixed", root.clone(), root.join("operator-mixed.yml")),
+        ],
+        &[],
+        &["--catalog-conflicts", "error"],
+    );
+    let indexes = &reports["indexes"]["report"];
+    assert!(indexes["rules"].as_array().unwrap().is_empty());
+    let conflicts = indexes["incomplete"].to_string();
+    assert!(conflicts.contains("public.cloned.cloned_tenant_id_order_id_idx"));
+    assert!(!conflicts.contains("public.sales."));
+    assert!(!conflicts.contains("public.saved."));
+    let mixed = reports["mixed"]["report"]["incomplete"].to_string();
+    assert!(mixed.contains("public.sales.early"));
+    assert!(mixed.contains("public.sales.wide"));
+}
+
+#[test]
+fn postgres_supplement_operator_bound_check_json_snapshot() {
+    let root = fixture();
+    let reports = super::super::check_json_snapshot::assert_saved_fixture_report(
+        "postgres_supplement_operator_bound",
+        &[("bound", root.clone(), root.join("operator-bound.yml"))],
+        &[],
+        &["--catalog-conflicts", "error"],
+    );
+    let rows = reports["bound"]["report"]["rules"].as_array().unwrap();
+    let lines: Vec<_> = rows
+        .iter()
+        .map(|row| row["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [1, 2]);
+}

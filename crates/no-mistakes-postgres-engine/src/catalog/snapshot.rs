@@ -45,6 +45,7 @@ impl Snapshot {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct SnapshotTable {
+    pub(super) varchar_operators: BTreeMap<String, String>,
     pub(super) visible_varchar_comparison: bool,
     pub(super) row_security: Option<super::CatalogRowSecurity>,
     pub(super) relation_kind: String,
@@ -117,6 +118,8 @@ pub(super) struct SnapshotIndex {
     pub(super) include_columns: Vec<String>,
     pub(super) predicate: Option<String>,
     pub(super) definition: String,
+    #[serde(skip)]
+    pub(super) predicate_requires_operator_identity: bool,
     #[serde(skip)]
     pub(super) static_uniqueness: bool,
     #[serde(skip)]
