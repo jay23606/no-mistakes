@@ -1,7 +1,7 @@
 use super::context::{extract_context_from_tokens, parse_parenthesized_join};
 use super::readers::{prev_code_index, read_qualified_name_backwards};
 use super::{is_kw, FragmentContext, OuterScope};
-mod join_output;
+pub(super) mod join_output;
 mod resolution;
 pub(super) use resolution::{
     is_cte_relation, is_known_cte_or_derived, resolve_qualified_relations,
@@ -94,10 +94,19 @@ fn visible_prefix<'a>(
     child: Location,
     immediate: Location,
 ) -> Option<&'a [TokenWithSpan]> {
+    let immediate = if context.derived_queries.contains(&child) {
+        child
+    } else {
+        immediate
+    };
     let open = tokens.partition_point(|t| t.span.start < immediate);
     if let Some(i) = prev_code_index(tokens, open).filter(|&i| is_kw(&tokens[i], Keyword::LATERAL))
     {
         return Some(&tokens[..i]);
+    }
+    // Non-lateral FROM queries skip only this level, keeping farther correlations.
+    if context.derived_queries.contains(&immediate) {
+        return Some(&[]);
     }
     let (start, _) = context
         .function_arguments
