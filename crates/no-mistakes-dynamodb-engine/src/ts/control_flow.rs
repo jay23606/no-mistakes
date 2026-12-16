@@ -1,118 +1,120 @@
-use crate::control_flow_shared::{apply_common_block_context, has_any, ControlFlowTokens};
-use crate::facts::{DynamoOperationFact, DynamoPaginationState};
+use crate::control_flow_shared::has_any;
 
-const TS_TOKENS: ControlFlowTokens = ControlFlowTokens {
-    cursor_header: &[
-        "LastEvaluatedKey",
-        "ExclusiveStartKey",
-        "cursor",
-        "nextKey",
-        "lastKey",
-    ],
-    cursor_block_pair: ("LastEvaluatedKey", "ExclusiveStartKey"),
-    evaluated_key: "LastEvaluatedKey",
-    page_caps: &[
-        "maxPages",
-        "MAX_PAGES",
-        "pageCount <",
-        "pageCount >=",
-        "pages <",
-        "pages >=",
-        "page <",
-        "page >=",
-        "for (let ",
-        "take(",
-    ],
-    items_tokens: &[".Items", "Items"],
-    unprocessed_keys: &["UnprocessedKeys", "UnprocessedItems"],
-    retry_subset_tokens: &[
-        "= res.Unprocessed",
-        "= result.Unprocessed",
-        "= response.Unprocessed",
-        "unprocessed =",
-        "pending =",
-        "remaining =",
-    ],
-    retry_triggers: &[
-        "catch",
-        "retry",
-        "attempt",
-        "ProvisionedThroughputExceeded",
-        "TransactionConflict",
-    ],
-    retry_caps: &[
-        "maxRetries",
-        "MAX_RETRIES",
-        "maxAttempts",
-        "MAX_ATTEMPTS",
-        "attempt <",
-        "attempt >=",
-        "attempts <",
-        "attempts >=",
-        "retries <",
-        "retries >=",
-        "for (let ",
-    ],
-    backoff_tokens: &[
-        "sleep(",
-        "delay(",
-        "backoff",
-        "Backoff",
-        "setTimeout(",
-        "jitter",
-    ],
-    post_filter_tokens: &[
-        ".Items?.filter(",
-        ".Items.filter(",
-        "items.filter(",
-        "rows.filter(",
-    ],
-    returns_raw_query: |text| returns_whole_response(text, false),
-    returns_raw_batch: |text| returns_whole_response(text, true),
-};
-
-/// Classify pagination, unprocessed batch handling, retry loops, and post-read
-/// filtering from the enclosing function/block source slice around an operation.
-pub fn apply_block_context(
-    fact: &mut DynamoOperationFact,
-    block_text: &str,
-    loop_header_text: Option<&str>,
-    in_for_await_paginator: bool,
-    direct_return: bool,
-) {
-    if in_for_await_paginator {
-        fact.pagination = if has_any(block_text, TS_TOKENS.page_caps) {
-            DynamoPaginationState::BoundedLoop
-        } else {
-            DynamoPaginationState::UnboundedPaginator
-        };
-    }
-    apply_common_block_context(
-        fact,
-        block_text,
-        loop_header_text,
-        &TS_TOKENS,
-        in_for_await_paginator,
-        direct_return,
-    );
+pub(super) fn post_filter(text: &str) -> bool {
+    has_any(
+        text,
+        &[
+            ".Items?.filter(",
+            ".Items.filter(",
+            "items.filter(",
+            "rows.filter(",
+        ],
+    )
 }
 
-fn returns_whole_response(text: &str, include_batch: bool) -> bool {
-    text.lines().map(str::trim).any(|t| {
-        if !t.starts_with("return ") {
-            return false;
+use super::const_scope::unwrap_call_start;
+use super::literals::{prop_key_name, unwrap_ast};
+use crate::flow_index::{Binding, FlowIndex};
+use oxc_ast::ast::{
+    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Expression,
+    ObjectExpression, ObjectPropertyKind, VariableDeclarator,
+};
+
+impl FlowIndex {
+    fn binding_source(&mut self, expr: &Expression<'_>) -> Option<usize> {
+        let Expression::NewExpression(command) = unwrap_ast(expr) else {
+            return unwrap_call_start(expr).map(|start| start as usize);
+        };
+        let Expression::ObjectExpression(input) = command.arguments.first()?.as_expression()?
+        else {
+            return None;
+        };
+        for entry in &input.properties {
+            let ObjectPropertyKind::ObjectProperty(prop) = entry else {
+                continue;
+            };
+            if prop_key_name(&prop.key).as_deref() == Some("ExclusiveStartKey") {
+                if let Expression::Identifier(id) = unwrap_ast(&prop.value) {
+                    let key = command.span.start as usize;
+                    self.calls.entry(key).or_default().cursor = Some(id.name.to_string());
+                    return Some(key);
+                }
+            }
         }
-        let body = t.trim_start_matches("return ").trim_end_matches(';').trim();
-        let whole_var = matches!(body, "res" | "result" | "response");
-        if include_batch {
-            whole_var
-                || body == "batch"
-                || body.contains("UnprocessedKeys")
-                || body.contains("UnprocessedItems")
-                || has_any(body, &["res.", "result.", "response.", "unprocessed"])
-                || (body.starts_with('{') && has_any(body, &["res", "result", "response", "batch"]))
-        } else {
-            whole_var
+        None
+    }
+
+    fn value(&mut self, expr: &Expression<'_>) -> Option<Binding> {
+        match unwrap_ast(expr) {
+            Expression::Identifier(id) => self.binding(id.name.as_str()),
+            Expression::StaticMemberExpression(m) => {
+                let Expression::Identifier(id) = unwrap_ast(&m.object) else {
+                    return None;
+                };
+                self.field(id.name.as_str(), m.property.name.as_str())
+            }
+            _ => self.binding_source(expr).map(Binding::Call),
         }
-    })
+    }
+
+    pub(super) fn declare_response(&mut self, decl: &VariableDeclarator<'_>) {
+        let value = decl.init.as_ref().and_then(|expr| self.value(expr));
+        for id in decl.id.get_binding_identifiers() {
+            self.write(id.name.as_str());
+            self.bind_value(id.name.to_string(), None);
+        }
+        match (&decl.id, value) {
+            (BindingPattern::ObjectPattern(pattern), Some(Binding::Call(key))) => {
+                for property in &pattern.properties {
+                    if let Some(field) = prop_key_name(&property.key) {
+                        self.calls.entry(key).or_default().observe(&field);
+                        if let BindingPattern::BindingIdentifier(id) = &property.value {
+                            self.bind_value(id.name.to_string(), Binding::field(key, &field));
+                        }
+                    }
+                }
+            }
+            (BindingPattern::BindingIdentifier(id), _) => {
+                self.bind_value(id.name.to_string(), value)
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn assign_response(&mut self, expr: &AssignmentExpression<'_>) {
+        let AssignmentTarget::AssignmentTargetIdentifier(target) = &expr.left else {
+            if let AssignmentTarget::StaticMemberExpression(member) = &expr.left {
+                if let Expression::Identifier(id) = &member.object {
+                    self.write(id.name.as_str());
+                }
+            }
+            return;
+        };
+        self.write(target.name.as_str());
+        let value = self.value(&expr.right);
+        if let Some(source) = value {
+            self.copy_field(target.name.as_str(), source);
+        }
+        // Overlay writes in conditional scopes so they cannot replace the binding on other paths.
+        self.bind_value(target.name.to_string(), value);
+    }
+}
+
+pub(super) fn command_input<'a>(call: &'a CallExpression<'a>) -> Option<&'a ObjectExpression<'a>> {
+    let arg = call.arguments.first()?.as_expression()?;
+    let input = match unwrap_ast(arg) {
+        Expression::NewExpression(new) => new.arguments.first()?.as_expression()?,
+        other => other,
+    };
+    match unwrap_ast(input) {
+        Expression::ObjectExpression(obj) => Some(obj),
+        _ => None,
+    }
+}
+
+pub(super) fn name(expr: &Expression<'_>) -> Option<String> {
+    match unwrap_ast(expr) {
+        Expression::Identifier(id) => Some(id.name.to_string()),
+        _ => None,
+    }
 }
