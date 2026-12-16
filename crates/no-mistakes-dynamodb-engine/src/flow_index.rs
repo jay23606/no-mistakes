@@ -1,8 +1,10 @@
+mod fields;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Binding {
     Call(usize),
+    PropertyKey(u8),
     Token(usize),
     Subset(usize),
 }
@@ -15,6 +17,7 @@ pub(crate) struct Response {
     pub items: bool,
     pub token: bool,
     pub returned: bool,
+    pub loss: fields::Loss,
     pub unprocessed: bool,
     pub subset: FxHashSet<Request>,
     pub requests: Vec<Option<Request>>,
@@ -41,6 +44,8 @@ struct ExitFrame {
 /// Loop facts are keyed separately so a deferred paginator uses its consumer's bounds.
 #[derive(Default)]
 pub(crate) struct FlowIndex {
+    pub function_base: usize,
+    pub mutations: FxHashMap<usize, fields::Fields>,
     pub calls: FxHashMap<usize, Response>,
     pub loops: FxHashMap<usize, Loop>,
     pub current: Option<usize>,
@@ -93,7 +98,8 @@ impl FlowIndex {
     }
 
     pub fn binding(&self, name: &str) -> Option<Binding> {
-        *self.scopes.iter().rev().find_map(|scope| scope.get(name))?
+        let local = &self.scopes[self.function_base..];
+        *local.iter().rev().find_map(|scope| scope.get(name))?
     }
 
     pub fn field(&self, name: &str, field: &str) -> Option<Binding> {
@@ -159,7 +165,7 @@ impl FlowIndex {
             Binding::Subset(key) => {
                 calls.entry(key).or_default().subset.insert(request);
             }
-            Binding::Call(_) => {}
+            Binding::Call(_) | Binding::PropertyKey(_) => {}
         }
     }
 
