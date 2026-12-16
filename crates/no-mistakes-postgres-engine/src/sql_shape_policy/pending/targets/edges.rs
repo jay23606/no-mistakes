@@ -10,6 +10,17 @@ pub(super) struct Links {
     pub edges: BTreeMap<String, bool>,
 }
 
+// A database qualifier can be removed only with catalog evidence.
+// Decode identifier parts first so a quoted dot stays in its identifier.
+fn local_key(catalog: &SchemaCatalog, name: &str) -> Option<String> {
+    match no_mistakes_postgres_sql::decoded_parts(name).as_slice() {
+        [database, schema, table] => (catalog.current_database()? == database)
+            .then(|| format!("{}.{}", relation_part_key(schema), relation_part_key(table))),
+        [_] | [_, _] => Some(name.to_owned()),
+        _ => None,
+    }
+}
+
 fn endpoint(
     catalog: &SchemaCatalog,
     name: &str,
@@ -18,7 +29,7 @@ fn endpoint(
     history: &[PendingChange],
 ) -> Option<String> {
     if relation_suffix_key(name) != name {
-        return Some(name.to_owned());
+        return local_key(catalog, name);
     }
     let path = match edge.path.as_deref()? {
         [] => defaults,
@@ -34,6 +45,34 @@ fn endpoint(
         defaults,
     )?;
     Some(format!("{}.{name}", relation_part_key(owner)))
+}
+
+// Replay every table rename between attachment and recursive ALTER. A
+// namesake can move first without changing the original parent's spelling.
+fn parent_at(
+    catalog: &SchemaCatalog,
+    edge: &SqlParentEdge,
+    defaults: &[String],
+    history: &[PendingChange],
+) -> Option<String> {
+    let name = edge.original_parent.as_deref().unwrap_or(&edge.parent);
+    let mut bound = endpoint(catalog, name, edge, defaults, history)?;
+    for (index, change) in history.iter().enumerate().skip(edge.history_len) {
+        let Some(rename) = change.rename.as_ref().filter(|_| change.column.is_none()) else {
+            continue;
+        };
+        let source = relation_suffix_key(&rename.source);
+        if source != relation_suffix_key(&bound) {
+            continue;
+        }
+        local_key(catalog, &rename.source)?;
+        let owner = binding::binding_at(catalog, change, defaults, &history[..index])?;
+        let schema = relation_part_key(owner);
+        if bound == format!("{schema}.{source}") {
+            bound = format!("{schema}.{}", relation_part_key(&change.table));
+        }
+    }
+    Some(bound)
 }
 
 #[derive(Default)]
@@ -52,7 +91,19 @@ pub(super) fn resolve(
     let mut actions = Vec::new();
     for (child, links) in links {
         if links.local {
-            result.known.entry(child.clone()).or_default().local = true;
+            // Bare CREATE used the implicit path. Its owner is independent
+            // of every subsequent INHERIT or NO INHERIT lookup.
+            let key = if relation_suffix_key(child) == child {
+                defaults
+                    .first()
+                    .filter(|schema| catalog.has_schema_inventory(schema))
+                    .map(|schema| format!("{}.{child}", relation_part_key(schema)))
+            } else {
+                Some(child.clone())
+            };
+            if let Some(key) = key {
+                result.known.entry(key).or_default().local = true;
+            }
         }
         actions.extend(links.edges.iter().map(|edge| (child, edge)));
     }
@@ -61,7 +112,7 @@ pub(super) fn resolve(
     for (child, edge) in actions {
         let (Some(child), Some(parent)) = (
             endpoint(catalog, child, edge, defaults, history),
-            endpoint(catalog, &edge.parent, edge, defaults, history),
+            parent_at(catalog, edge, defaults, history),
         ) else {
             // A role-dependent path may have attached or detached a namesake.
             // A suffix can weaken proof, never establish a link.
@@ -72,12 +123,8 @@ pub(super) fn resolve(
                 .insert(relation_suffix_key(&edge.parent).to_owned());
             continue;
         };
-        result
-            .known
-            .entry(child)
-            .or_default()
-            .edges
-            .insert(parent, edge.attached);
+        let resolved = result.known.entry(child).or_default();
+        resolved.edges.insert(parent, edge.attached);
     }
     result
 }

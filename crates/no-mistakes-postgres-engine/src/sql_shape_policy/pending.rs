@@ -21,9 +21,7 @@ pub(super) fn last_change<'a>(
     defaults: &[String],
     replayed: bool,
 ) -> Option<ColumnType<'a>> {
-    // A schema-less catalog can return a bare key for a qualified read.
-    let bare = relation_suffix_key(read_name) == read_name;
-    let mut name = std::borrow::Cow::Borrowed(if bare { table.name.as_str() } else { read_name });
+    let (bare, mut name) = targets::read_identity(table, read_name);
     let mut uncertain = false;
     let mut unknown_column_type = false;
     let mut source = None;
@@ -34,28 +32,24 @@ pub(super) fn last_change<'a>(
     // the transaction boundary for ordinary reads, as before.
     let mut changes = pending.changes.iter().rev().peekable();
     while changes.len() > start || guarded.active() {
+        // A LIKE copy made before the reset can still see its old source.
+        if targets::reset_source(pending, changes.len(), &name) {
+            return Some(ColumnType::PossibleBoolean);
+        }
         let Some(change) = changes.next() else { break };
         let wanted = source.unwrap_or(column);
         if !guarded.relevant(change, wanted) {
             continue;
         }
-        let owner = super::binding::binding_at(
-            catalog,
-            change,
-            defaults,
-            &pending.changes[..changes.len()],
-        );
+        let prior = &pending.changes[..changes.len()];
+        let owner = super::binding::binding_at(catalog, change, defaults, prior);
         let Some(definite) = targets::target(
             catalog,
             guarded.relation(catalog, table, &name),
             &name,
             change,
             owner,
-            (
-                defaults,
-                bare && pending.implicit_path,
-                pending.changes.as_slice(),
-            ),
+            (defaults, bare && pending.implicit_path, prior),
             !(replayed && guarded.active()),
         ) else {
             continue;

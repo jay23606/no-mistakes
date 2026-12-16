@@ -110,8 +110,10 @@ pub(super) fn target(
 ) -> Option<bool> {
     // Two bare references on the unchanged implicit path bind alike.
     // A role-dependent SET cannot provide this proof.
-    let same_path =
-        implicit && change.schema.is_none() && change.path.as_ref().is_some_and(Vec::is_empty);
+    let same_path = implicit
+        && !change.implicit_temp_target
+        && change.schema.is_none()
+        && change.path.as_ref().is_some_and(Vec::is_empty);
     matches_relation(catalog, name, change, owner)
         .map(|known| known || same_path)
         .or_else(|| {
@@ -156,4 +158,18 @@ pub(super) fn on_path(change: &PendingChange, defaults: &[String], schema: &str)
         None => return true,
     };
     path.is_empty() || path.iter().any(|entry| entry == schema)
+}
+
+pub(super) fn reset_source(pending: &super::PendingDdl, position: usize, name: &str) -> bool {
+    pending.temporary_resets.contains(&position) && name.starts_with("pg_temp.")
+}
+
+pub(super) fn read_identity<'a>(
+    table: &'a CatalogTable,
+    read_name: &'a str,
+) -> (bool, std::borrow::Cow<'a, str>) {
+    // A schema-less catalog can return a bare key for a qualified read.
+    let bare = relation_suffix_key(read_name) == read_name;
+    let name = if bare { table.name.as_str() } else { read_name };
+    (bare, std::borrow::Cow::Borrowed(name))
 }
