@@ -3,14 +3,19 @@ use super::super::using::Using;
 use super::super::{pins, Scope};
 use crate::statements::{SqlBoundItem, SqlBoundItemKind};
 use sqlparser::ast::{Expr, JoinOperator, TableWithJoins};
+use std::ops::Range;
+
+enum Condition<'a> {
+    On(Range<usize>, Vec<usize>, &'a Expr),
+    Hide(Range<usize>, String),
+}
 
 /// Gathers FROM items and the join conditions that restrict them, then resolves the pins.
 pub(in crate::statements::bounds) struct Builder<'a> {
     scope: &'a Scope,
     positions: PlaceholderPositions<'a>,
     items: Vec<SqlBoundItem>,
-    /// Join conditions, with the items each one restricts.
-    conditions: Vec<(Vec<usize>, &'a Expr)>,
+    conditions: Vec<Condition<'a>>,
     usings: Vec<Using<'a>>,
     /// The next FROM item is the relation an `UPDATE` or `DELETE` changes.
     target_next: bool,
@@ -73,7 +78,8 @@ impl<'a> Builder<'a> {
                     _ => continue,
                 };
                 if let Some(on) = crate::statements::select::join_expr(&join.join_operator) {
-                    self.conditions.push((restricted.collect(), on));
+                    self.conditions
+                        .push(Condition::On(chain..end, restricted.collect(), on));
                 } else if chain + 1 == right && right + 1 == end {
                     self.usings.extend(Using::of(
                         &join.join_operator,
@@ -93,13 +99,23 @@ impl<'a> Builder<'a> {
         if self.conditions.is_empty() && self.usings.is_empty() && selection.is_none() {
             return self.items;
         }
-        let resolver = pins::Resolver::new(&self.items, self.scope.names(), self.positions);
+        let mut resolver = pins::Resolver::new(&self.items, self.scope.names(), self.positions);
         let all: Vec<usize> = (0..self.items.len()).collect();
         let mut found = Vec::new();
         let mut conjuncts = Vec::new();
         let mut nonnull = Vec::new();
         let mut strict_nonnull = Vec::new();
-        for (restricted, condition) in &self.conditions {
+        for step in &self.conditions {
+            let (restricted, condition) = match step {
+                Condition::On(range, items, expr) => {
+                    resolver.visible = range.clone();
+                    (items, *expr)
+                }
+                Condition::Hide(items, alias) => {
+                    resolver.hide(items.clone(), alias);
+                    continue;
+                }
+            };
             pins::extract(
                 condition,
                 &resolver,
@@ -117,6 +133,7 @@ impl<'a> Builder<'a> {
                 &mut strict_nonnull,
             );
         }
+        resolver.visible = 0..self.items.len();
         for using in &self.usings {
             using.pins(&resolver, self.positions, &mut found);
         }
