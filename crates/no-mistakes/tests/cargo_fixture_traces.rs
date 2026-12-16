@@ -1,5 +1,27 @@
 // no-mistakes-disable-file test-correspondence: CLI subprocess test exercises the compiled no-mistakes binary
 use super::{includes_fixture, plan_cargo, plan_cargo_in, selected_files};
+use std::path::PathBuf;
+
+fn computed_include_cross_package_fixture() -> PathBuf {
+    no_mistakes::codebase::ts_resolver::normalize_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/test-plan/cargo-workspace-plan/computed-include-cross-package"),
+    )
+}
+
+fn computed_include_rustmod_owner_fixture() -> PathBuf {
+    no_mistakes::codebase::ts_resolver::normalize_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/test-plan/cargo-workspace-plan/computed-include-rustmod-owner"),
+    )
+}
+
+fn computed_include_targetless_reader_fixture() -> PathBuf {
+    no_mistakes::codebase::ts_resolver::normalize_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-cases/test-plan/cargo-workspace-plan/computed-include-targetless-reader"),
+    )
+}
 
 #[test]
 fn directly_selected_readers_preserve_exact_fixture_evidence() {
@@ -28,6 +50,104 @@ fn directly_selected_readers_preserve_exact_fixture_evidence() {
             "tests/portable_reader.rs",
             "tests/root_reader.rs",
         ]
+    );
+}
+
+#[test]
+fn confirmed_helper_path_accounts_for_fixture_despite_possible_short_read() {
+    let plan = plan_cargo_in(
+        &computed_include_cross_package_fixture(),
+        &["--changed-file", "fixtures/data.txt"],
+    );
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(selected_files(&plan), ["caller/tests/possible.rs"]);
+    let reason = plan["fallback_reason"].as_str().unwrap();
+    assert!(reason.contains("unjudgeable Cargo syntax"), "{plan:#}");
+    assert!(!reason.contains("matched no static Cargo test reference"), "{plan:#}");
+}
+
+#[test]
+fn rustmod_only_exact_reader_does_not_suppress_owner_fallback() {
+    let plan = plan_cargo_in(
+        &computed_include_rustmod_owner_fixture(),
+        &["--changed-file", "fixtures/data.txt"],
+    );
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(
+        selected_files(&plan),
+        ["caller/tests/possible.rs", "src/lib.rs"]
+    );
+    let reason = plan["fallback_reason"].as_str().unwrap();
+    assert!(reason.contains("unjudgeable Cargo syntax"), "{plan:#}");
+    assert!(
+        reason.contains("fixture `fixtures/data.txt` matched no static Cargo test reference"),
+        "{plan:#}"
+    );
+}
+
+#[test]
+fn targetless_exact_reader_does_not_suppress_owner_fallback() {
+    let plan = plan_cargo_in(
+        &computed_include_targetless_reader_fixture(),
+        &["--changed-file", "fixtures/possible-only.txt"],
+    );
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(
+        selected_files(&plan),
+        [
+            "caller/tests/possible.rs",
+            "caller/tests/support/reference.rs",
+            "tests/unrelated.rs",
+        ]
+    );
+    let reason = plan["fallback_reason"].as_str().unwrap();
+    assert!(reason.contains("unjudgeable Cargo syntax"), "{plan:#}");
+    assert!(
+        reason.contains(
+            "fixture `fixtures/possible-only.txt` matched no static Cargo test reference"
+        ),
+        "{plan:#}"
+    );
+}
+
+#[test]
+fn uncertain_computed_read_keeps_reader_and_owner_fallbacks() {
+    let plan = plan_cargo_in(
+        &computed_include_cross_package_fixture(),
+        &["--changed-file", "fixtures/possible-only.txt"],
+    );
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(
+        selected_files(&plan),
+        ["caller/tests/possible.rs", "tests/unrelated.rs"]
+    );
+    let reason = plan["fallback_reason"].as_str().unwrap();
+    assert!(reason.contains("unjudgeable Cargo syntax"), "{plan:#}");
+    assert!(
+        reason.contains(
+            "fixture `fixtures/possible-only.txt` matched no static Cargo test reference"
+        ),
+        "{plan:#}"
+    );
+}
+
+#[test]
+fn cargo_fixture_without_any_reader_keeps_owner_fallback() {
+    let plan = plan_cargo_in(
+        &computed_include_cross_package_fixture(),
+        &["--changed-file", "fixtures/orphan.txt"],
+    );
+    assert_eq!(plan["fallback_triggered"], true, "{plan:#}");
+    assert_eq!(
+        selected_files(&plan),
+        ["caller/tests/possible.rs", "tests/unrelated.rs"]
+    );
+    let reason = plan["fallback_reason"].as_str().unwrap();
+    assert!(
+        reason.contains(
+            "fixture `fixtures/orphan.txt` matched no static Cargo test reference"
+        ),
+        "{plan:#}"
     );
 }
 
