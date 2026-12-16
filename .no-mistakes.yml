@@ -1040,6 +1040,28 @@ rules:
     options:
       excludes:
         - test-cases/
+  - rule: duplication
+    scope: repository
+    # Keep the debug CI check within 90 seconds while comparing rule crates together.
+    include:
+      - "crates/no-mistakes-rules-*/src/**/*.rs"
+      - "crates/no-mistakes-postgres-rules/src/**/*.rs"
+      - "crates/no-mistakes-metrics/src/**/*.rs"
+    exclude:
+      - "fixtures/**"
+      - "test-cases/**"
+      - "**/tests/**"
+      - "**/*_tests/**"
+      - "**/*_tests.rs"
+      - "**/tests.rs"
+      - "**/tests[0-9]*.rs"
+      - "**/test_support/**"
+    options:
+      minLines: 20
+      minTokens: 120
+      minSimilarity: 0.9
+      maxGapLines: 0
+      baselineFile: .duplication-baseline.json
   - rule: test-correspondence
     name: rust-test-correspondence
     scope: repository

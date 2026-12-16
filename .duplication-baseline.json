@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "file": "crates/no-mistakes-postgres-rules/src/column_requires_trigger/scan.rs",
+      "symbol": "crates/no-mistakes-postgres-rules/src/table_shape/check/pk.rs#81c8b0786803b284:b3e410ab7104ca2e",
+      "max": 24
+    },
+    {
+      "file": "crates/no-mistakes-rules-actions/src/script_line.rs",
+      "symbol": "crates/no-mistakes-rules-actions/src/vitest_project_selection/runs.rs#d5352eb8f13c76d7:d5352eb8f13c76d7",
+      "max": 23
+    },
+    {
+      "file": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/assign.rs",
+      "symbol": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/predicates.rs#70fcd644bc0cc266:7159416e1d6fd6fe",
+      "max": 20
+    },
+    {
+      "file": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/assign.rs",
+      "symbol": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/predicates.rs#a35b346491261a28:a35b346491261a28",
+      "max": 20
+    },
+    {
+      "file": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/assign.rs",
+      "symbol": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/vars.rs#69882a4077298dcb:69882a4077298dcb",
+      "max": 21
+    },
+    {
+      "file": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/predicates.rs",
+      "symbol": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/predicates.rs#561870652979496e:28bce75d803b8912",
+      "max": 22
+    },
+    {
+      "file": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/predicates.rs",
+      "symbol": "crates/no-mistakes-rules-actions/src/shell_compatibility/bash/condition/vars.rs#594ca66049dcf2f8:594ca66049dcf2f8",
+      "max": 24
+    },
+    {
+      "file": "crates/no-mistakes-rules-queues/src/rate_limit_resolve.rs",
+      "symbol": "crates/no-mistakes-rules-queues/src/worker_rate_limit_resolve.rs#c0b88d515ebc9d18:023c7973dd0af1cb",
+      "max": 22
+    },
+    {
+      "file": "crates/no-mistakes-rules-tsconfig-gate/src/workflow/expressions/contexts.rs",
+      "symbol": "crates/no-mistakes-rules-tsconfig-gate/src/workflow/expressions/lexer.rs#9c3c03018ae27c0c:f466d52e9ad829fa",
+      "max": 24
+    },
+    {
+      "file": "crates/no-mistakes-rules-tsconfig-gate/src/workflow/reusable/validation/workflow/concurrency.rs",
+      "symbol": "crates/no-mistakes-rules-tsconfig-gate/src/workflow/reusable/validation/workflow/concurrency.rs#902a2d6a88baa1c8:97eea553cc131a66",
+      "max": 22
+    }
+  ]
+}
