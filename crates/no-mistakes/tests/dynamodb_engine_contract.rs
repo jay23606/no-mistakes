@@ -256,3 +256,78 @@ fn dynamodb_finally_keeps_distinct_calls_and_path_alternatives() {
         String::from_utf8(output.stdout).unwrap()
     );
 }
+
+#[test]
+fn dynamodb_analyze_keeps_files_with_only_unverified_sends() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-cases/rules/dynamodb-access-safety/fixture/unresolved");
+    let output = Command::new(env!("CARGO_BIN_EXE_no-mistakes"))
+        .args(["--lock-timeout", "0", "dynamodb", "analyze", "--root"])
+        .arg(root)
+        .args([
+            "--include",
+            "barrel.ts",
+            "--include",
+            "factory.rs",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["operationsCount"], 0);
+    assert_eq!(
+        json["files"][0]["unresolvedSendLines"],
+        serde_json::json!([4, 5, 7])
+    );
+    assert_eq!(
+        json["files"][1]["unresolvedSendLines"],
+        serde_json::json!([4, 9])
+    );
+}
+
+#[test]
+fn dynamodb_typed_client_is_not_query_input() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-cases/rules/dynamodb-access-safety/fixture/helper-controls");
+    let output = Command::new(env!("CARGO_BIN_EXE_no-mistakes"))
+        .args(["--lock-timeout", "0", "dynamodb", "analyze", "--root"])
+        .arg(root)
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["operationsCount"], 1, "{json}");
+    assert_eq!(json["files"].as_array().unwrap().len(), 1);
+    let query = &json["files"][0]["operations"][0];
+    assert_eq!(query["file"], "query.ts");
+    assert_eq!(query["operation"], "query");
+    assert_eq!(query["line"], 3);
+    assert_eq!(query["table"]["value"], "orders");
+}
+
+#[test]
+fn dynamodb_filtered_sender_keeps_provider_evidence() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-cases/rules/dynamodb-access-safety/fixture/factory-scope");
+    let output = Command::new(env!("CARGO_BIN_EXE_no-mistakes"))
+        .args(["--lock-timeout", "0", "dynamodb", "analyze", "--root"])
+        .arg(root)
+        .args(["--include", "combined.ts", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["files"].as_array().unwrap().len(), 1);
+    assert_eq!(json["files"][0]["file"], "combined.ts");
+    assert_eq!(
+        json["files"][0]["unresolvedSendLines"],
+        serde_json::json!([3])
+    );
+}

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub(super) fn normalized_wrappers(wrappers: &[String]) -> Vec<String> {
+pub(crate) fn normalized_wrappers(wrappers: &[String]) -> Vec<String> {
     let mut out = wrappers.to_vec();
     out.sort();
     out.dedup();
@@ -42,6 +42,7 @@ pub fn required_scans(
         )?;
         retain_scoped(root, RULE_ID, &options.include, &options.exclude, &mut selected)?;
         let wrappers = normalized_wrappers(&options.custom_wrappers);
+        let mut has_sender = false;
         for file in selected {
             if file.extension().and_then(|e| e.to_str()) == Some("rs") {
                 continue;
@@ -50,11 +51,15 @@ pub fn required_scans(
                 continue;
             };
             if has_ts_dynamodb_hint(&source, &wrappers) {
+                has_sender |= source.contains("send");
                 let entry = scans.entry(file).or_default();
                 if !entry.contains(&wrappers) {
                     entry.push(wrappers.clone());
                 }
             }
+        }
+        if has_sender {
+            super::factories::include_providers(files, sources, &wrappers, &mut scans);
         }
     }
     Ok(Arc::new(scans))
@@ -66,12 +71,14 @@ pub(super) fn extract_ts_from_facts(
     source: &str,
     wrappers: &[String],
     facts: Option<&CheckFactMap>,
+    resolver: &crate::codebase::ts_resolver::ImportResolver<'_>,
 ) -> anyhow::Result<DynamoFileFacts> {
     if !has_ts_dynamodb_hint(source, wrappers) {
         return Ok(DynamoFileFacts {
             file: rel.to_owned(),
             language: DynamoLanguage::TypeScript,
             operations: Vec::new(),
+            unresolved_send_lines: Vec::new(),
             parse_error: None,
         });
     }
@@ -83,17 +90,12 @@ pub(super) fn extract_ts_from_facts(
             file: rel.to_owned(),
             language: DynamoLanguage::TypeScript,
             operations: Vec::new(),
+            unresolved_send_lines: Vec::new(),
             parse_error: Some(parse_err.clone()),
         });
     }
-    let Some((_, extracted)) = file_facts
-        .dynamodb_access_safety
-        .iter()
-        .find(|(w, _)| w.as_slice() == wrappers)
-    else {
-        anyhow::bail!("{RULE_ID}: missing prepared DynamoDB scan for {rel}");
-    };
-    Ok(extracted.clone())
+    facts.and_then(|map| super::factories::project(map, file, wrappers, resolver))
+        .with_context(|| format!("{RULE_ID}: missing prepared DynamoDB scan for {rel}"))
 }
 
 pub(super) fn rust_facts_from_source(rel: &str, source: &str, wrappers: &[String]) -> DynamoFileFacts {

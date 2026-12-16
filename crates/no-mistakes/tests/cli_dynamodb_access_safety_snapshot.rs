@@ -8,6 +8,13 @@ fn dynamodb_access_safety_check_json_snapshot() {
     let ts_pass = base.join("fixture/ts-pass");
     let rust_fail = base.join("fixture/rust-fail");
     let rust_pass = base.join("fixture/rust-pass");
+    let unresolved = base.join("fixture/unresolved");
+    let scope = base.join("fixture/factory-scope");
+    let fallback = base.join("fixture/fallback");
+    let aliases = base.join("fixture/alias-policy");
+    let shadow = base.join("fixture/metadata-scope");
+    let metadata = base.join("fixture/metadata");
+    let controls = base.join("fixture/helper-controls");
     let configs = base.join("configs");
     let mutations = base.join("fixture/response-mutations");
     let loops = base.join("fixture/loop-scope");
@@ -17,14 +24,61 @@ fn dynamodb_access_safety_check_json_snapshot() {
         "dynamodb_access_safety",
         &[
             (
+                "metadata",
+                metadata.clone(),
+                metadata.join(".no-mistakes.yml"),
+            ),
+            (
+                "metadata-scope",
+                shadow.clone(),
+                shadow.join(".no-mistakes.yml"),
+            ),
+            ("fallback", fallback.clone(), fallback.join("ignore.yml")),
+            (
+                "alias-policy",
+                aliases.clone(),
+                aliases.join(".no-mistakes.yml"),
+            ),
+            (
+                "alias-policy-ignore",
+                aliases.clone(),
+                aliases.join("ignore.yml"),
+            ),
+            ("alias-ignore", shadow.clone(), shadow.join("ignore.yml")),
+            ("loop-scope", loops.clone(), loops.join(".no-mistakes.yml")),
+            (
+                "factory-scope",
+                scope.clone(),
+                scope.join(".no-mistakes.yml"),
+            ),
+            (
+                "helper-controls",
+                controls.clone(),
+                controls.join(".no-mistakes.yml"),
+            ),
+            (
+                "unresolved",
+                unresolved.clone(),
+                unresolved.join(".no-mistakes.yml"),
+            ),
+            (
+                "unresolved-report",
+                unresolved.clone(),
+                configs.join("unresolved-report.yml"),
+            ),
+            (
+                "unresolved-ignore",
+                unresolved.clone(),
+                configs.join("unresolved-ignore.yml"),
+            ),
+            (
                 "response-mutations",
                 mutations.clone(),
                 mutations.join(".no-mistakes.yml"),
             ),
-            ("loop-scope", loops.clone(), loops.join(".no-mistakes.yml")),
-            ("retry-proof", proof.clone(), proof.join(".no-mistakes.yml")),
             ("ts-fail", ts_fail.clone(), ts_fail.join(".no-mistakes.yml")),
             ("ts-pass", ts_pass.clone(), ts_pass.join(".no-mistakes.yml")),
+            ("retry-proof", proof.clone(), proof.join(".no-mistakes.yml")),
             (
                 "rust-fail",
                 rust_fail.clone(),
@@ -52,6 +106,17 @@ fn dynamodb_access_safety_check_json_snapshot() {
     );
 
     assert_eq!(reports["loop-scope"]["exitCode"], 1);
+    assert_eq!(reports["helper-controls"]["exitCode"], 0);
+    assert_eq!(reports["unresolved-report"]["exitCode"], 1);
+    assert_eq!(reports["unresolved-ignore"]["exitCode"], 0);
+    assert_eq!(
+        reports["unresolved"]["report"]["rules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(reports["alias-ignore"]["exitCode"], 1);
     assert_eq!(reports["ts-fail"]["exitCode"], 1);
     assert_eq!(reports["rust-fail"]["exitCode"], 1);
     assert_eq!(reports["warnings-report"]["exitCode"], 1);

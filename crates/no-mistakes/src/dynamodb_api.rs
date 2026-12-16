@@ -4,7 +4,7 @@ use crate::codebase::analysis_session::AnalysisSession;
 use crate::codebase::check_facts::{
     collect_check_facts_with_graph_files_playwright_sources_and_session, CheckFactPlan,
 };
-use crate::codebase::rules::dynamodb_access_safety::is_dynamodb_source;
+use crate::codebase::rules::dynamodb_access_safety::{self as ddb, factories};
 use crate::codebase::rules::path_filter::retain_scoped;
 use crate::codebase::ts_resolver::normalize_path;
 use crate::codebase::ts_source::{discover_files_from_visible, relative_slash_path};
@@ -58,7 +58,8 @@ pub fn analyze(options: &DynamodbAnalyzeOptions) -> Result<DynamodbAnalyzeReport
     let visible = session.visible_paths(&root);
     let root_visible = visible.paths_for(&root);
     let mut files = discover_files_from_visible(&root, &[], &root_visible);
-    files.retain(|path| is_dynamodb_source(path));
+    files.retain(|path| ddb::is_dynamodb_source(path));
+    let inventory = files.clone();
     retain_scoped(
         &root,
         "dynamodb-analyze",
@@ -69,9 +70,7 @@ pub fn analyze(options: &DynamodbAnalyzeOptions) -> Result<DynamodbAnalyzeReport
     let sources = session
         .existing_sources_for(&root)
         .expect("discovered inventory owns sources");
-    let mut wrappers = options.custom_wrappers.clone();
-    wrappers.sort();
-    wrappers.dedup();
+    let wrappers = ddb::normalized_wrappers(&options.custom_wrappers);
     let mut ts_scans: BTreeMap<PathBuf, Vec<Vec<String>>> = BTreeMap::new();
     let mut extracted = Vec::new();
     let mut rust_files = Vec::new();
@@ -89,6 +88,7 @@ pub fn analyze(options: &DynamodbAnalyzeOptions) -> Result<DynamodbAnalyzeReport
                         DynamoLanguage::TypeScript
                     },
                     operations: Vec::new(),
+                    unresolved_send_lines: Vec::new(),
                     parse_error: Some(format!("{error:#}")),
                 });
                 continue;
@@ -106,11 +106,13 @@ pub fn analyze(options: &DynamodbAnalyzeOptions) -> Result<DynamodbAnalyzeReport
         .map(|(rel, source)| {
             no_mistakes_dynamodb_engine::rust::extract_rust_file_facts(&rel, &source, &wrappers)
         })
-        .filter(|facts| !facts.operations.is_empty() || facts.parse_error.is_some())
+        .filter(|facts| facts.has_evidence())
         .collect();
     extracted.extend(rust_extracted);
     if !ts_scans.is_empty() {
         let ts_files: Vec<PathBuf> = ts_scans.keys().cloned().collect();
+        factories::include_providers(&inventory, &sources, &wrappers, &mut ts_scans);
+        let prepared = ts_scans.keys().cloned().collect();
         let plan = CheckFactPlan {
             dynamodb_access_safety_scans: Arc::new(ts_scans),
             ..Default::default()
@@ -118,25 +120,25 @@ pub fn analyze(options: &DynamodbAnalyzeOptions) -> Result<DynamodbAnalyzeReport
         let fact_map = collect_check_facts_with_graph_files_playwright_sources_and_session(
             &session,
             &root,
-            (ts_files.clone(), Vec::new()),
+            (prepared, Vec::new()),
             plan,
             None,
             sources,
         );
+        let resolver = factories::resolver(&inventory, Some(&session));
         for path in ts_files {
             let rel = relative_slash_path(&root, &path);
-            if let Some(file_facts) = fact_map.ts.get(&path) {
-                if let Some(parse_error) = &file_facts.parse_error {
-                    extracted.push(DynamoFileFacts {
-                        file: rel,
-                        language: DynamoLanguage::TypeScript,
-                        operations: Vec::new(),
-                        parse_error: Some(parse_error.clone()),
-                    });
-                } else if let Some((_, ts_facts)) = file_facts.dynamodb_access_safety.first() {
-                    if !ts_facts.operations.is_empty() || ts_facts.parse_error.is_some() {
-                        extracted.push(ts_facts.clone());
-                    }
+            if let Some(error) = fact_map.ts.get(&path).and_then(|f| f.parse_error.as_ref()) {
+                extracted.push(DynamoFileFacts {
+                    file: rel,
+                    language: DynamoLanguage::TypeScript,
+                    operations: Vec::new(),
+                    unresolved_send_lines: Vec::new(),
+                    parse_error: Some(error.clone()),
+                });
+            } else if let Some(scan) = factories::project(&fact_map, &path, &wrappers, &resolver) {
+                if scan.has_evidence() {
+                    extracted.push(scan);
                 }
             }
         }

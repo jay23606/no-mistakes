@@ -6,9 +6,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 const SDK_MODULES: &[&str] = &["@aws-sdk/client-dynamodb", "@aws-sdk/lib-dynamodb"];
 
-/// Resolved AWS SDK v3 DynamoDB imports and client bindings for one TS/JS file.
+/// AWS SDK v3 bindings and local import candidates.
 #[derive(Debug, Default)]
 pub struct TsDynamoImports {
+    pub(super) local_factories: FxHashMap<String, (String, String)>,
+    pub(super) metadata_commands: FxHashSet<String>,
+    pub(super) possible_commands: FxHashSet<String>,
     pub has_sdk_import: bool,
     pub command_aliases: FxHashMap<String, DynamoOpKind>,
     pub paginator_aliases: FxHashMap<String, DynamoOpKind>,
@@ -29,13 +32,11 @@ impl TsDynamoImports {
                     continue;
                 };
                 if !SDK_MODULES.contains(&source) {
+                    out.collect_candidates(decl);
                     continue;
                 }
                 out.has_sdk_import = true;
-                let Some(specifiers) = &decl.specifiers else {
-                    continue;
-                };
-                for spec in specifiers {
+                for spec in decl.specifiers.iter().flatten() {
                     match spec {
                         ImportDeclarationSpecifier::ImportSpecifier(named) => {
                             let imported = match &named.imported {
@@ -79,6 +80,8 @@ fn register_sdk_symbol(out: &mut TsDynamoImports, imported: &str, local: String)
         out.command_aliases.insert(local, op);
     } else if let Some(op) = map_paginator_symbol(imported) {
         out.paginator_aliases.insert(local, op);
+    } else if super::metadata::is_non_item(imported) {
+        out.metadata_commands.insert(local);
     } else if is_client_symbol(imported) {
         out.client_classes.insert(local);
     }

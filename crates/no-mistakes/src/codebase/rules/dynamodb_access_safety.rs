@@ -12,7 +12,9 @@ use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub(crate) mod factories;
 mod scans;
+pub(crate) use scans::normalized_wrappers;
 pub use scans::required_scans;
 
 pub const RULE_ID: &str = "dynamodb-access-safety";
@@ -105,6 +107,7 @@ fn evaluate_application(
         &mut selected,
     )?;
 
+    let resolver = factories::resolver(files, session);
     let read_results: Vec<_> = selected
         .into_par_iter()
         .map(|file| {
@@ -118,7 +121,7 @@ fn evaluate_application(
             let fact = if file.extension().and_then(|e| e.to_str()) == Some("rs") {
                 Ok(scans::rust_facts_from_source(&rel, &source, &wrappers))
             } else {
-                scans::extract_ts_from_facts(&file, &rel, &source, &wrappers, facts)
+                scans::extract_ts_from_facts(&file, &rel, &source, &wrappers, facts, &resolver)
             };
             Ok::<_, CheckInputFailure>((file, fact))
         })
@@ -145,6 +148,9 @@ fn evaluate_application(
     }
 
     let evaluated = evaluate_facts(RULE_ID, &extracted, schema.as_ref(), &options)?;
+    for finding in evaluated.unanalyzable {
+        diagnostics.unanalyzable(unanalyzable, finding);
+    }
     diagnostics.findings.extend(evaluated.findings);
     diagnostics.advisories.extend(evaluated.advisories);
     let audit = AllowAudit::new(

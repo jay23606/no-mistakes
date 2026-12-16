@@ -111,7 +111,7 @@ impl<'a> TsCollector<'a> {
         ))
     }
 
-    fn record_command_arg(
+    pub(super) fn record_command_arg(
         &mut self,
         call: &CallExpression<'a>,
         arg: &Expression<'a>,
@@ -126,8 +126,16 @@ impl<'a> TsCollector<'a> {
         if let Expression::Identifier(id) = arg {
             let entries = self.lookup_command_var(id.name.as_str());
             if !entries.is_empty() {
-                for (op, captured) in entries {
-                    self.record_captured_op(call.span, op, captured, via.clone());
+                for (kind, captured) in entries {
+                    let super::metadata::CommandKind::Item(op) = kind else {
+                        continue;
+                    };
+                    if op == DynamoOpKind::Unknown {
+                        self.unresolved_send_lines
+                            .push(line_for_offset(self.source, call.span.start as usize));
+                    } else {
+                        self.record_captured_op(call.span, op, captured, via.clone());
+                    }
                 }
                 self.walk_nested_call_args(call);
                 return true;
@@ -159,14 +167,7 @@ impl<'a> TsCollector<'a> {
         if let Expression::StaticMemberExpression(member) = &call.callee {
             let prop = member.property.name.as_str();
             if prop == "send" {
-                if call
-                    .arguments
-                    .first()
-                    .and_then(|a| a.as_expression())
-                    .is_some_and(|arg| self.record_command_arg(call, arg, None))
-                {
-                    return true;
-                }
+                return self.handle_send(call, &member.object);
             } else if matches!(prop, "map" | "forEach") {
                 self.loop_depth += 1;
                 walk::walk_call_expression(self, call);

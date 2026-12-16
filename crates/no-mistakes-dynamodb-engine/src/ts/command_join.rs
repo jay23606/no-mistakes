@@ -1,4 +1,5 @@
 use super::literals::{ObjectEntry, StaticExpr};
+use super::metadata::CommandKind;
 use super::scope::CommandVarEntry;
 use crate::facts::DynamoOpKind;
 use rustc_hash::FxHashMap;
@@ -123,8 +124,11 @@ fn merge_command_input(a: Option<&StaticExpr>, b: Option<&StaticExpr>) -> Option
     })
 }
 
-fn is_scan_op(op: DynamoOpKind) -> bool {
-    matches!(op, DynamoOpKind::Scan | DynamoOpKind::PaginateScan)
+fn is_scan_op(op: CommandKind) -> bool {
+    matches!(
+        op,
+        CommandKind::Item(DynamoOpKind::Scan | DynamoOpKind::PaginateScan)
+    )
 }
 
 pub(super) fn join_command_scopes(
@@ -134,7 +138,7 @@ pub(super) fn join_command_scopes(
     for (scope, other_scope) in curr.iter_mut().zip(other.iter()) {
         for (name, slot) in scope.iter_mut() {
             let Some(other_entries) = other_scope.get(name) else {
-                slot.retain(|(op, _)| is_scan_op(*op));
+                retain_possible_scans(slot);
                 continue;
             };
             if slot.is_empty() || other_entries.is_empty() {
@@ -144,32 +148,46 @@ pub(super) fn join_command_scopes(
                         slot.push((*op_b, in_b.clone()));
                     }
                 }
-                slot.sort_by_key(|(op, _)| *op);
+                retain_possible_scans(slot);
                 continue;
             }
-            for (op_b, in_b) in other_entries {
-                if let Some((_, in_a)) = slot.iter_mut().find(|(op_a, _)| op_a == op_b) {
-                    if in_a != in_b {
-                        *in_a = merge_command_input(in_a.as_ref(), in_b.as_ref());
-                    }
-                } else {
-                    slot.push((*op_b, in_b.clone()));
-                }
-            }
-            slot.sort_by_key(|(op, _)| *op);
+            merge_alternatives(slot, other_entries);
         }
         for (name, other_entries) in other_scope {
             if scope.contains_key(name) {
                 continue;
             }
-            let scans: CommandVarEntry = other_entries
+            let mut scans: CommandVarEntry = other_entries
                 .iter()
                 .filter(|(op, _)| is_scan_op(*op))
                 .cloned()
                 .collect();
             if !scans.is_empty() {
+                scans.push((CommandKind::Missing, None));
                 scope.insert(name.clone(), scans);
             }
         }
     }
+}
+
+// A scan survives a join for enforcement, but its presence on just one
+// path cannot prove a later nullish fallback is unreachable.
+fn retain_possible_scans(slot: &mut CommandVarEntry) {
+    slot.retain(|(op, _)| is_scan_op(*op));
+    if !slot.is_empty() {
+        slot.push((CommandKind::Missing, None));
+    }
+}
+
+pub(super) fn merge_alternatives(slot: &mut CommandVarEntry, other_entries: &CommandVarEntry) {
+    for (op_b, in_b) in other_entries {
+        if let Some((_, in_a)) = slot.iter_mut().find(|(op_a, _)| op_a == op_b) {
+            if in_a != in_b {
+                *in_a = merge_command_input(in_a.as_ref(), in_b.as_ref());
+            }
+        } else {
+            slot.push((*op_b, in_b.clone()));
+        }
+    }
+    slot.sort_by_key(|(op, _)| *op);
 }

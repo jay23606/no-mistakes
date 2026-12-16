@@ -1,11 +1,12 @@
-use super::literals::{capture_static_expr, StaticExpr};
+use super::literals::StaticExpr;
+use super::metadata::CommandKind;
 use super::visit::TsCollector;
-use crate::facts::DynamoOpKind;
 use oxc_ast::ast::{AssignmentExpression, AssignmentTarget, Expression, FormalParameters};
 use oxc_ast_visit::Visit;
+use oxc_syntax::operator::AssignmentOperator;
 use rustc_hash::FxHashMap;
 
-pub(super) type CommandAlternative = (DynamoOpKind, Option<StaticExpr>);
+pub(super) type CommandAlternative = (CommandKind, Option<StaticExpr>);
 pub(super) type CommandVarEntry = Vec<CommandAlternative>;
 
 impl<'a> TsCollector<'a> {
@@ -57,12 +58,6 @@ impl<'a> TsCollector<'a> {
         Vec::new()
     }
 
-    fn eval_command_binding(&self, init: &Expression<'_>) -> CommandVarEntry {
-        self.match_command_new(init)
-            .map(|(op, input)| vec![(op, input.map(|e| capture_static_expr(e, &self.consts)))])
-            .unwrap_or_default()
-    }
-
     pub(super) fn record_command_binding(&mut self, name: &str, init: &Expression<'_>) {
         let entry = self.eval_command_binding(init);
         self.bind_command_var(name.to_owned(), entry);
@@ -72,8 +67,14 @@ impl<'a> TsCollector<'a> {
         match &assign.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let name = id.name.as_str();
+                let fallback = matches!(
+                    assign.operator,
+                    AssignmentOperator::LogicalNullish | AssignmentOperator::LogicalOr
+                );
+                let Some(entry) = self.assigned_command(name, &assign.right, fallback) else {
+                    return;
+                };
                 self.consts.remove(name);
-                let entry = self.eval_command_binding(&assign.right);
                 self.assign_command_var(name, entry);
                 let is_client = super::is_client_init(&assign.right, &self.imports)
                     || matches!(&assign.right, Expression::Identifier(rhs) if self.lookup_client_var(rhs.name.as_str()));
@@ -96,23 +97,16 @@ impl<'a> TsCollector<'a> {
 
     pub(super) fn with_function_scope(
         &mut self,
+        named: bool,
         params: &FormalParameters<'a>,
         propagate: bool,
         walk_fn: impl FnOnce(&mut Self),
     ) {
         self.with_fn_scope_inner(propagate, |this| {
-            let patterns = params
-                .items
-                .iter()
-                .map(|param| &param.pattern)
-                .chain(params.rest.iter().map(|rest| &rest.rest.argument));
-            for id in patterns.flat_map(|pattern| pattern.get_binding_identifiers()) {
-                let name = id.name.as_str().to_owned();
-                this.bind_local_const(name.clone(), StaticExpr::Dynamic);
-                this.bind_command_var(name.clone(), Vec::new());
-                this.bind_client_var(name, false);
-            }
+            let enclosing = this.current_fn.clone();
+            this.bind_parameters(params, named);
             walk_fn(this);
+            this.current_fn = enclosing;
         });
     }
 
