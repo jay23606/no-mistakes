@@ -2,7 +2,7 @@ use super::{relation_part_key, SchemaCatalog};
 mod replay;
 use no_mistakes_postgres_sql::statement_facts::{PendingChange, SqlRelationPresence as Presence};
 pub(super) use replay::already_present;
-use replay::replay;
+pub(super) use replay::{replay, resolve};
 use std::collections::BTreeMap;
 
 /// Resolve against the inventories at ALTER, even if the read uses another path.
@@ -31,15 +31,15 @@ pub(super) fn binding<'a>(
         (Some(rename), None) => rename.source.clone(),
         _ => relation_part_key(&change.table),
     };
-    lookup(catalog, change, path, &name, &Default::default())
+    lookup(catalog, &change.presence, path, &name, &Default::default())
         .ok()
         .flatten()
 }
 
 // Ok(None) proves vacancy. An incomplete inventory cannot prove a guard skipped.
-fn lookup<'a>(
+pub(super) fn lookup<'a>(
     catalog: &SchemaCatalog,
-    change: &PendingChange,
+    presence: &BTreeMap<String, Presence>,
     path: &'a [String],
     name: &str,
     local: &BTreeMap<String, Presence>,
@@ -50,7 +50,7 @@ fn lookup<'a>(
         match local
             .get(&key)
             .or_else(|| local.get(name))
-            .or_else(|| change.presence.get(&key))
+            .or_else(|| presence.get(&key))
         {
             Some(Presence::Absent) => continue,
             Some(Presence::Present | Presence::Occupied) => {}
@@ -91,7 +91,9 @@ pub(super) fn source_owner<'a>(
     } else {
         BTreeMap::new()
     };
-    lookup(catalog, change, path, source, &local).ok().flatten()
+    lookup(catalog, &change.presence, path, source, &local)
+        .ok()
+        .flatten()
 }
 
 pub(super) fn binding_at<'a>(
@@ -100,6 +102,16 @@ pub(super) fn binding_at<'a>(
     defaults: &'a [String],
     earlier: &[PendingChange],
 ) -> Option<&'a str> {
+    // A candidate can be a vacancy when the earlier rename skipped.
+    // Settle that rename on its own path before binding this column change.
+    if change.schema.is_none() && change.column.is_some() && !change.creates_table {
+        let path = match change.path.as_deref()? {
+            [] => defaults,
+            explicit => explicit,
+        };
+        let name = relation_part_key(&change.table);
+        return candidate_owner(catalog, &change.presence, path, &name, earlier, defaults);
+    }
     let Some(rename) = change
         .rename
         .as_ref()
@@ -114,4 +126,32 @@ pub(super) fn binding_at<'a>(
     // The paired source removal belongs to this rename, not its input.
     let prior = &earlier[..earlier.len().saturating_sub(1)];
     source_owner(catalog, change, path, &rename.source, prior, defaults)
+}
+
+/// Replay only the candidate actually reached. A later candidate cannot
+/// weaken an earlier catalog binding or fill a known vacancy there.
+pub(super) fn candidate_owner<'a>(
+    catalog: &SchemaCatalog,
+    presence: &BTreeMap<String, Presence>,
+    path: &'a [String],
+    name: &str,
+    history: &[PendingChange],
+    defaults: &[String],
+) -> Option<&'a str> {
+    let empty = BTreeMap::new();
+    let resolved = std::cell::OnceCell::new();
+    for schema in path {
+        let key = format!("{}.{name}", relation_part_key(schema));
+        let local = if presence.get(&key) == Some(&Presence::RenameCandidate) {
+            resolved.get_or_init(|| replay(catalog, history, defaults))
+        } else {
+            &empty
+        };
+        if let Some(owner) =
+            lookup(catalog, presence, std::slice::from_ref(schema), name, local).ok()?
+        {
+            return Some(owner);
+        }
+    }
+    None
 }

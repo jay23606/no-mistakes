@@ -2,15 +2,27 @@ use super::super::relation_suffix_key;
 use super::{binding, lookup, relation_part_key, BTreeMap, PendingChange, Presence, SchemaCatalog};
 use no_mistakes_postgres_sql::statement_facts::ColumnAction;
 
-pub(super) fn replay(
+pub(in super::super) fn replay(
     catalog: &SchemaCatalog,
     earlier: &[PendingChange],
     defaults: &[String],
 ) -> BTreeMap<String, Presence> {
+    resolve(catalog, earlier, defaults, false)
+}
+
+pub(in super::super) fn resolve(
+    catalog: &SchemaCatalog,
+    earlier: &[PendingChange],
+    defaults: &[String],
+    include_views: bool,
+) -> BTreeMap<String, Presence> {
     let mut local = BTreeMap::new();
     // Resolve both sides of each move before changing either name.
     for item in earlier.iter().filter(|item| {
-        (item.creates_table || item.column.is_none()) && item.action != ColumnAction::RenameSource
+        (item.creates_table || item.column.is_none())
+            && item.action != ColumnAction::RenameSource
+            && (include_views || item.action != ColumnAction::View)
+            && item.schema.as_deref() != Some("pg_temp")
     }) {
         record(catalog, item, defaults, &mut local);
     }
@@ -80,7 +92,7 @@ fn record(
     let resolution = if item.creates_table || (item.schema.is_some() && item.rename.is_none()) {
         binding(catalog, item, defaults).map(Some).ok_or(())
     } else {
-        lookup(catalog, item, path, source, local)
+        lookup(catalog, &item.presence, path, source, local)
     };
     match resolution {
         Ok(Some(owner)) => {
@@ -97,7 +109,13 @@ fn record(
                 // An unknown later schema cannot make a vacant earlier
                 // schema the owner of either side of a rename.
                 if !item.creates_table
-                    && lookup(catalog, item, std::slice::from_ref(owner), source, local) == Ok(None)
+                    && lookup(
+                        catalog,
+                        &item.presence,
+                        std::slice::from_ref(owner),
+                        source,
+                        local,
+                    ) == Ok(None)
                 {
                     continue;
                 }

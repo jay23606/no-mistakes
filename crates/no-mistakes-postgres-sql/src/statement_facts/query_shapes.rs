@@ -5,7 +5,17 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SqlParentLinks {
     pub local: bool,
-    pub edges: BTreeMap<String, bool>,
+    pub edges: Vec<SqlParentEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SqlParentEdge {
+    pub parent: String,
+    pub attached: bool,
+    pub sequence: usize,
+    pub history_len: usize,
+    pub path: Option<Vec<String>>,
+    pub presence: Arc<BTreeMap<String, SqlRelationPresence>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +28,7 @@ pub struct PendingRename {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ColumnAction {
+    View,
     GuardedAdd,
     CopiedColumns,
     Like(String),
@@ -50,6 +61,7 @@ pub struct PendingChange {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PendingDdl {
+    pub views: std::collections::BTreeSet<Vec<String>>,
     pub restored_default: bool,
     pub implicit_path: bool,
     pub changes: Arc<Vec<PendingChange>>,
@@ -59,6 +71,7 @@ pub struct PendingDdl {
     /// A catalog-only rename establishes a name without establishing ancestry.
     pub presence: std::sync::Arc<std::collections::BTreeMap<String, SqlRelationPresence>>,
     /// Only locally established links override final catalog ancestry.
+    pub edge_sequence: usize,
     pub parents: Arc<BTreeMap<String, SqlParentLinks>>,
 }
 

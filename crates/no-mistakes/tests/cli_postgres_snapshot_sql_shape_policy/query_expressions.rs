@@ -64,10 +64,14 @@ fn postgres_session_evidence_check_json_snapshot() {
                 root.join("pending/ownership-multiple.yml"),
             ),
             (
-                "proof", root.join("pending"), root.join("pending/proof.yml"),
+                "proof",
+                root.join("pending"),
+                root.join("pending/proof.yml"),
             ),
             (
-                "repeated", root.join("pending"), root.join("pending/repeated.yml"),
+                "repeated",
+                root.join("pending"),
+                root.join("pending/repeated.yml"),
             ),
             (
                 "ordered",
@@ -131,4 +135,28 @@ fn postgres_session_evidence_check_json_snapshot() {
             ("missing", observed.clone(), observed.join("missing.yml")),
         ],
     );
+}
+
+#[test]
+fn postgres_count_resets_check_json_snapshot() {
+    let root =
+        rules_path("postgres-sql-shape-policy", "fixture", "session-evidence").join("resets");
+    let cases = [
+        "drop",
+        "temp",
+        "rename",
+        "replace",
+        "columns",
+        "edges",
+        "discard",
+        "view",
+        "candidate",
+        "skipped",
+        "rename-edge",
+        "skipped-edge",
+        "temp-edge",
+        "early-edge",
+    ]
+    .map(|name| (name, root.clone(), root.join(format!("{name}.yml"))));
+    assert_saved_fixture("postgres_count_resets", &cases);
 }

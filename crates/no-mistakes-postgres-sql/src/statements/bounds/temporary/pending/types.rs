@@ -97,3 +97,39 @@ pub(super) fn inventory(
     }
     snapshot.into()
 }
+
+impl super::TemporaryRelations {
+    pub(super) fn create_guard(&mut self, statement: &sqlparser::ast::Statement) -> Option<bool> {
+        use crate::statement_facts::SqlRelationPresence as Presence;
+        let sqlparser::ast::Statement::CreateTable(table) = statement else {
+            return Some(false);
+        };
+        if table.temporary {
+            return None;
+        }
+        if !table.if_not_exists {
+            return Some(false);
+        }
+        let name = create_name(&table.name, self.state.search_path.as_deref());
+        match self.state.pending_ddl.presence.get(&name) {
+            Some(Presence::Absent | Presence::RenameCandidate) => Some(true),
+            _ => {
+                self.track_parents(statement);
+                None
+            }
+        }
+    }
+}
+
+pub(super) fn mutation_path(
+    statement: &sqlparser::ast::Statement,
+    temporary: Option<&crate::statement_facts::SqlPossibleTemporary>,
+    state: &super::super::State,
+) -> Option<Vec<String>> {
+    // A live temporary relation ends the search. A drop cannot remove
+    // any permanent namesake that follows it, even across DISCARD ALL.
+    if let (sqlparser::ast::Statement::Drop { .. }, Some(temp)) = (statement, temporary) {
+        return (!temp.uncertain_lifetime).then(|| temp.earlier_schemas.clone());
+    }
+    (!state.unknown_path).then(|| state.search_path.clone().unwrap_or_default())
+}

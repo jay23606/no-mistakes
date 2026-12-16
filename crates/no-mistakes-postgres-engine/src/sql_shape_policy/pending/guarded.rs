@@ -57,7 +57,8 @@ impl GuardedAdd {
         ) {
             return change.guarded_create_start.is_some() || self.replacement || self.active();
         }
-        change.column.as_deref().is_none_or(|name| name == wanted)
+        change.action != ColumnAction::View
+            && change.column.as_deref().is_none_or(|name| name == wanted)
             || self.renamed_away(change, wanted)
     }
 
@@ -85,7 +86,7 @@ impl GuardedAdd {
                         relation_part_key(schema),
                         relation_part_key(&change.table)
                     );
-                    if links.edges.get(&key) == Some(&true) {
+                    if links.edges[0].parent == key && links.edges[0].attached {
                         self.dropped_parent = Some(key);
                     }
                 }

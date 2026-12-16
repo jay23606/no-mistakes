@@ -5,7 +5,6 @@ use super::{state, TemporaryRelations};
 use crate::idents::ident_key;
 pub(super) use alter_table::partition_relation;
 use sqlparser::ast::{ContextModifier, ObjectType, Reset, Set, Statement};
-
 impl TemporaryRelations {
     pub(super) fn lifecycle(
         &mut self,
@@ -74,6 +73,9 @@ impl TemporaryRelations {
                 object_type: sqlparser::ast::DiscardObject::ALL,
             } => {
                 self.state = super::state::State {
+                    pending_ddl: std::mem::take(&mut self.state.pending_ddl),
+                    namesakes: std::mem::take(&mut self.state.namesakes),
+                    physical_views: std::mem::take(&mut self.state.physical_views),
                     retain_uncertain_shadows: self.state.retain_uncertain_shadows,
                     ..super::state::State::default()
                 };
@@ -157,7 +159,6 @@ impl TemporaryRelations {
             _ => {}
         }
     }
-
     fn release_savepoint(&mut self, name: &sqlparser::ast::Ident) {
         if let Some(index) = self
             .savepoints

@@ -2,8 +2,10 @@ mod types;
 use super::TemporaryRelations;
 use crate::idents::ident_key;
 use crate::statement_facts::{ColumnAction, PendingChange};
-use sqlparser::ast::Statement;
-use types::{boolean_type, copied_columns};
+use sqlparser::ast::{
+    ObjectType::{MaterializedView, Table, View},
+    Statement::{self, CreateTable, CreateView},
+};
 use ColumnAction::{Drop, GuardedAdd, Other, RenameSource};
 impl TemporaryRelations {
     pub(in crate::statements) fn track_pending_ddl(
@@ -17,21 +19,10 @@ impl TemporaryRelations {
             return;
         }
         let start = self.state.pending_ddl.changes.len();
-        let mut guarded_create = false;
-        let creates_table = matches!(statement, Statement::CreateTable(_));
-        if let Statement::CreateTable(table) = statement {
-            if table.temporary {
-                return;
-            }
-            if table.if_not_exists {
-                let name = types::create_name(&table.name, self.state.search_path.as_deref());
-                use crate::statement_facts::SqlRelationPresence as Presence;
-                match self.state.pending_ddl.presence.get(&name) {
-                    Some(Presence::Absent | Presence::RenameCandidate) => guarded_create = true,
-                    _ => return self.track_parents(statement),
-                }
-            }
-        }
+        let creates_table = matches!(statement, CreateTable(_) | CreateView(_));
+        let Some(guarded_create) = self.create_guard(statement) else {
+            return;
+        };
         let recursive = matches!(statement, Statement::AlterTable(table) if !table.only);
         let mut record = |name,
                           inherited: Option<String>,
@@ -70,6 +61,7 @@ impl TemporaryRelations {
                 let copy_temporary = copy.and_then(|n| self.possible_temporary(n)).map(Box::new);
                 let target = (creates_table && schema.is_none() && self.state.unknown_path)
                     .then_some(resolved.as_str());
+                let path = types::mutation_path(statement, temp.as_ref(), &self.state);
                 let pending = &mut self.state.pending_ddl;
                 std::sync::Arc::make_mut(&mut pending.changes).push(PendingChange {
                     creates_table,
@@ -85,8 +77,7 @@ impl TemporaryRelations {
                         source,
                         committed: Default::default(),
                     }),
-                    path: (!self.state.unknown_path)
-                        .then(|| self.state.search_path.clone().unwrap_or_default()),
+                    path,
                     presence: if !creates_table && schema.is_none() {
                         pending.presence.clone()
                     } else {
@@ -112,7 +103,7 @@ impl TemporaryRelations {
                                 &table.name,
                                 None,
                                 Some(ident_key(column_name)),
-                                boolean_type(data_type),
+                                types::boolean_type(data_type),
                                 None,
                                 Other,
                             );
@@ -127,7 +118,7 @@ impl TemporaryRelations {
                                 &table.name,
                                 None,
                                 Some(ident_key(&column_def.name)),
-                                boolean_type(&column_def.data_type),
+                                types::boolean_type(&column_def.data_type),
                                 None,
                                 action,
                             );
@@ -163,8 +154,8 @@ impl TemporaryRelations {
                     }
                 }
             }
-            Statement::CreateTable(table) => {
-                if let Some(action) = copied_columns(table, tokens) {
+            CreateTable(table) => {
+                if let Some(action) = types::copied_columns(table, tokens) {
                     record(&table.name, None, None, None, None, action);
                 }
                 for column in &table.columns {
@@ -172,25 +163,31 @@ impl TemporaryRelations {
                         &table.name,
                         None,
                         Some(ident_key(&column.name)),
-                        boolean_type(&column.data_type),
+                        types::boolean_type(&column.data_type),
                         None,
                         Other,
                     );
                 }
             }
+            CreateView(view) if !view.temporary && !super::temporary_name(&view.name) => {
+                record(&view.name, None, None, None, None, ColumnAction::View);
+            }
             Statement::Drop {
                 names,
-                object_type: sqlparser::ast::ObjectType::Table,
+                object_type: kind @ (Table | View | MaterializedView),
                 ..
             } => {
+                let action = match kind {
+                    View | MaterializedView => ColumnAction::View,
+                    _ => Other,
+                };
                 for name in names {
-                    record(name, None, None, None, None, Other);
+                    record(name, None, None, None, None, action.clone());
                 }
             }
             _ => {}
         }
-        // Outside BEGIN a statement commits immediately. Keep its evidence for
-        // checked-only files and let migration reads use the replayed catalog.
+        // Keep autocommit evidence for checked-only files.
         if self.transaction.is_none() {
             let pending = &mut self.state.pending_ddl;
             pending.committed_len = pending.changes.len();

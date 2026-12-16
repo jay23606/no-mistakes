@@ -12,10 +12,33 @@ pub(super) fn default_input<'a>(
     path: &[String],
     pending: &PendingDdl,
 ) -> Option<(Cow<'a, CatalogTable>, &'static str)> {
+    // Bare drops and chained guards need the inventory that was unavailable
+    // when parsing. Only a resolved mutation can supersede the overlay.
+    let resolved = std::cell::OnceCell::new();
     for schema in path {
         let name = format!("{}.{table}", relation_part_key(schema));
-        if pending.presence.get(&name) == Some(&Presence::Absent) {
-            continue;
+        let bare_drop = pending.presence.get(table) == Some(&Presence::Absent);
+        let guarded = matches!(pending.presence.get(&name), Some(Presence::IfPresent(_)));
+        let local = (bare_drop || guarded)
+            .then(|| {
+                resolved.get_or_init(|| super::binding::replay(catalog, &pending.changes, path))
+            })
+            .and_then(|map| map.get(&name));
+        if pending.presence.get(&name) == Some(&Presence::Absent)
+            || (local == Some(&Presence::Absent)
+                && matches!(
+                    pending.presence.get(&name),
+                    None | Some(Presence::RenameCandidate)
+                ))
+        {
+            // A view can fill a vacancy, but an attempted CREATE cannot evict
+            // a table. Consult only surviving permanent views, then settle
+            // unqualified drops on their own statement-time paths.
+            match replacement_view(catalog, pending, path, &name) {
+                Some(true) => return None,
+                Some(false) => continue,
+                None => break,
+            }
         }
         if let Some(input) = catalog.bounded_relation(&name) {
             return Some((Cow::Borrowed(input), BOOLEAN));
@@ -36,7 +59,7 @@ pub(super) fn default_input<'a>(
             return Some(shadow(name));
         }
         let renamed = rename_at(catalog, pending, path, table, schema, &name);
-        if renamed == Some(true) {
+        if renamed == Some(true) || local == Some(&Presence::Present) {
             return Some(shadow(name));
         }
         match pending.presence.get(&name) {
@@ -129,4 +152,22 @@ fn rename_at(
         }
     }
     None
+}
+
+fn replacement_view(
+    catalog: &SchemaCatalog,
+    pending: &PendingDdl,
+    path: &[String],
+    name: &str,
+) -> Option<bool> {
+    let parts = no_mistakes_postgres_sql::decoded_parts(name);
+    if !pending.views.contains(&parts) && !pending.views.contains(&parts[1..]) {
+        return Some(false);
+    }
+    let local = super::binding::resolve(catalog, &pending.changes, path, true);
+    match local.get(name) {
+        Some(Presence::Possible) => None,
+        Some(Presence::Absent) => Some(false),
+        _ => Some(true),
+    }
 }
