@@ -78,10 +78,22 @@ saved and not awaited, then released with no intervening suspension, stays
 quiet too. A configured transaction holds its pool throughout the callback,
 so even a conditional `await pending` can expose the query. A suspension in
 the opposite arm of the same `if` cannot run on that path unless a loop can
-revisit the branch. Loading the iterable runs only once. Returning a saved
-promise or a chain such as `pending.finally(() => client.release())` can
-keep the client checked out until the promise settles. When the rule cannot
-prove the suspension happens only after release, it keeps the finding.
+revisit the branch. Loading the iterable runs only once.
+
+Returning `pending`, a `const` alias, or a chain such as
+`pending.finally(() => client.release())` can keep the client checked out.
+The same applies when a handler returns the saved promise, as in
+`return Promise.resolve().then(() => pending)`. A synchronous release in
+`finally` runs before the function adopts its return value. An `await`
+before that release still lets the query run.
+
+For `return Promise.all([pending])`, the transaction can stay open while
+the query runs. The rule follows saved inputs, including array spreads, to
+`Promise.all`, `allSettled`, `race`, and `any` because the saved query can
+run before the returned promise settles. Returning an unrelated identifier
+or a plain array of promises does not join `pending`. For an unknown helper
+such as `return forward(pending)`, the rule assumes the helper might return
+the promise it received.
 
 A joined mapper can be an inline function or a named repository function.
 

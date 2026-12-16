@@ -102,12 +102,24 @@ impl Flow<'_> {
         });
         let repeats = completed || continued || continued_label;
         if repeats {
+            self.back_edges
+                .extend(next.iter().map(|hold| (end, hold.connect_call_start)));
             self.loop_update(stmt, &mut next, exits);
             self.repeat_test(stmt, &mut next, exits);
+            // A client acquired in the body can first reach the implicit
+            // iterator suspension on the next request for a value.
+            if let Statement::ForOfStatement(iter) = stmt {
+                if iter.r#await {
+                    let at = iter.right.span().end;
+                    self.cover_until(&mut clone_at(&next, at), at + 1);
+                }
+            }
             self.revisit_loop(stmt, body, active, &next, &mut paths);
-            paths.take(Exit::Continue(None));
-            if let Some(name) = label {
-                paths.take(Exit::Continue(Some(name.to_owned())));
+            for name in std::iter::once(None).chain(label.map(|name| Some(name.to_owned()))) {
+                if let Some(holds) = paths.take(Exit::Continue(name)) {
+                    self.back_edges
+                        .extend(holds.iter().map(|hold| (end, hold.connect_call_start)));
+                }
             }
         }
         if let Statement::DoWhileStatement(stmt) = stmt {
@@ -151,7 +163,10 @@ impl Flow<'_> {
         self.replaying_loop = true;
         let mut holds = clone_at(back_edge, body.span().start);
         self.iteration_target(stmt, &mut holds, body.span().start);
-        self.one(body, &mut holds, paths);
+        // Replay fallthrough and continue both carry newly acquired checkouts.
+        if self.one(body, &mut holds, paths) {
+            paths.add(Exit::Continue(None), &holds, body.span().end);
+        }
         self.replaying_loop = false;
     }
 }
