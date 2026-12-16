@@ -2,6 +2,7 @@
 
 pub mod agents_md_max_size;
 pub mod complexity;
+pub mod config_path_references;
 pub mod coverage_patch;
 pub mod crap;
 pub mod csp_allowed_origins;
