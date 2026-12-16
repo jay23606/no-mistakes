@@ -123,6 +123,20 @@ impl super::TemporaryRelations {
     }
 }
 
+pub(super) fn drop_action(
+    action: super::ColumnAction,
+    temporary: Option<&crate::statement_facts::SqlPossibleTemporary>,
+    state: &super::super::State,
+) -> super::ColumnAction {
+    if action == super::ColumnAction::TableDrop
+        && temporary.is_some_and(|t| t.uncertain_lifetime)
+        && !state.unknown_path
+    {
+        return super::ColumnAction::PossibleDrop(state.search_path.clone().unwrap_or_default());
+    }
+    action
+}
+
 pub(super) fn mutation_path(
     statement: &sqlparser::ast::Statement,
     temporary: Option<&crate::statement_facts::SqlPossibleTemporary>,

@@ -60,6 +60,16 @@ fn record(
         .rename
         .as_ref()
         .map_or(dest.as_str(), |r| relation_suffix_key(&r.source));
+    if let ColumnAction::PossibleDrop(path) = &item.action {
+        let path = if path.is_empty() { defaults } else { path };
+        for schema in path {
+            let candidate = key(schema, source);
+            if local.get(&candidate) != Some(&Presence::Absent) {
+                local.insert(candidate, Possible);
+            }
+        }
+        return;
+    }
     let path = match (&item.schema, item.path.as_deref()) {
         (Some(owner), _) => std::slice::from_ref(owner),
         (_, Some([])) => defaults,
@@ -101,16 +111,19 @@ fn record(
         Ok(None) => {}
         Err(()) => {
             for owner in path {
-                // An unknown later schema cannot make a vacant earlier
-                // schema the owner of either side of a rename.
-                if !item.creates_table
-                    && lookup(
-                        catalog,
-                        &item.presence,
-                        std::slice::from_ref(owner),
-                        source,
-                        local,
-                    ) == Ok(None)
+                let candidate = lookup(
+                    catalog,
+                    &item.presence,
+                    std::slice::from_ref(owner),
+                    source,
+                    local,
+                );
+                // An ambiguous CREATE cannot evict a live namesake. Conversely,
+                // a DROP or RENAME cannot select a known vacancy.
+                if (item.creates_table
+                    && !item.incomplete_history
+                    && matches!(candidate, Ok(Some(_))))
+                    || (!item.creates_table && candidate == Ok(None))
                 {
                     continue;
                 }
