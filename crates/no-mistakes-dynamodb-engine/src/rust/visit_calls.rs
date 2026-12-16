@@ -29,6 +29,16 @@ impl<'a> RustCollector<'a> {
         if built.operation == DynamoOpKind::Unknown {
             self.unresolved_send_lines
                 .push(mc.method.span().start().line);
+        } else if accum.indexes.len() > 1 && built.table.known().is_some() {
+            for target in accum.indexes {
+                let mut alternative = built.clone();
+                alternative.consistent_read = target.mode;
+                alternative.consistent_read_uncertain = target.mode_uncertain;
+                alternative.index_name = target.index;
+                alternative.index_name_specified = target.specified;
+                alternative.index_name_uncertain = target.uncertain;
+                self.finish_fact(alternative, &chain, paginator, accum.cursor.clone());
+            }
         } else {
             self.finish_fact(built, &chain, paginator, accum.cursor);
         }
@@ -100,15 +110,20 @@ impl<'a> RustCollector<'a> {
         } else {
             None
         };
+        let pending = single_ident
+            .as_ref()
+            .and_then(|_| init_expr.and_then(|expr| self.future_writes(expr)));
         if let Some(init) = &node.init {
-            if builder.is_none() {
+            if builder.is_none() && pending.is_none() {
                 self.visit_expr(&init.expr);
-            } else {
+            } else if builder.is_some() {
                 let (root, chain) = unwind_method_chain(&init.expr);
                 self.visit_chain_subexprs(root, &chain);
             }
             if let Some((_, diverge)) = &init.diverge {
+                self.push_block_scopes();
                 self.visit_expr(diverge);
+                self.take_branch();
             }
         }
         syn::visit::visit_pat(self, &node.pat);
@@ -121,6 +136,9 @@ impl<'a> RustCollector<'a> {
             );
             self.bind_local_vec(name.clone(), is_single.then_some(vec_len).flatten());
             self.bind_local_builder(name.clone(), is_single.then(|| builder.clone()).flatten());
+        }
+        if let (Some(name), Some(writes)) = (single_ident, pending) {
+            self.bind_future(name, writes);
         }
     }
 

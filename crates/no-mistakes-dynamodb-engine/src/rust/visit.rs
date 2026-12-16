@@ -51,7 +51,7 @@ impl<'ast, 'a> Visit<'ast> for RustCollector<'a> {
     }
 
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
-        self.push_block_scopes();
+        self.start_return_scope();
         self.bind_closure_inputs(node.inputs.iter());
         let prev_ret = self.in_return_position;
         let prev_line = self.direct_return_call_line;
@@ -68,6 +68,9 @@ impl<'ast, 'a> Visit<'ast> for RustCollector<'a> {
         let block_in_return = self.in_return_position;
         let len = node.stmts.len();
         for (idx, stmt) in node.stmts.iter().enumerate() {
+            if self.stopped() && !matches!(stmt, syn::Stmt::Item(_)) {
+                continue;
+            }
             let returns = block_in_return && idx + 1 == len && matches!(stmt, Stmt::Expr(_, None));
             self.in_return_position = returns;
             let tail_line = if returns {
@@ -84,7 +87,7 @@ impl<'ast, 'a> Visit<'ast> for RustCollector<'a> {
             self.direct_return_call_line = prev;
         }
         self.in_return_position = block_in_return;
-        self.pop_block_scopes();
+        self.finish_block();
     }
 
     fn visit_expr_return(&mut self, node: &'ast ExprReturn) {
@@ -93,6 +96,8 @@ impl<'ast, 'a> Visit<'ast> for RustCollector<'a> {
         self.in_return_position = true;
         self.direct_return_call_line = node.expr.as_deref().and_then(unwrap_return_call_line);
         visit::visit_expr_return(self, node);
+        self.record_return(node.expr.as_deref());
+        self.stop_path();
         self.direct_return_call_line = prev;
         self.in_return_position = prev_ret;
     }
@@ -117,22 +122,19 @@ impl<'ast, 'a> Visit<'ast> for RustCollector<'a> {
     }
 
     fn visit_expr_if(&mut self, node: &'ast ExprIf) {
-        self.push_block_scopes();
         let prev_ret = self.in_return_position;
         self.in_return_position = false;
-        if let Expr::Let(expr_let) = &*node.cond {
-            self.visit_expr(&expr_let.expr);
-            self.shadow_pat(&expr_let.pat);
-        } else {
-            self.visit_expr(&node.cond);
-        }
+        self.visit_condition(node);
         self.in_return_position = prev_ret;
         self.visit_block(&node.then_branch);
-        self.pop_block_scopes();
+        let then_writes = self.take_arm();
+        self.push_block_scopes();
         if let Some((_, else_branch)) = &node.else_branch {
             self.in_return_position = prev_ret;
             self.visit_expr(else_branch);
         }
+        let else_writes = self.take_arm();
+        self.finish_if(then_writes, else_writes);
         self.in_return_position = prev_ret;
     }
 
@@ -143,29 +145,35 @@ impl<'ast, 'a> Visit<'ast> for RustCollector<'a> {
 
     fn visit_expr_for_loop(&mut self, node: &'ast ExprForLoop) {
         self.visit_expr(&node.expr);
-        self.push_block_scopes();
+        self.begin_loop(node.label.as_ref(), false);
         self.shadow_pat(&node.pat);
-        self.with_loop(node.span(), |this| visit::visit_block(this, &node.body));
-        self.pop_block_scopes();
+        self.with_loop(node.span(), |this| this.visit_block(&node.body));
+        self.finish_loop(true);
     }
 
     fn visit_expr_while(&mut self, node: &'ast ExprWhile) {
-        self.push_block_scopes();
-        if let Expr::Let(expr_let) = &*node.cond {
-            self.visit_expr(&expr_let.expr);
-            self.shadow_pat(&expr_let.pat);
-            self.with_loop(node.span(), |this| visit::visit_block(this, &node.body));
-        } else {
-            self.with_loop(node.span(), |this| visit::visit_expr_while(this, node));
+        self.begin_loop(node.label.as_ref(), false);
+        self.with_loop(node.span(), |this| this.walk_while(node));
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        // An unexpanded macro may contain the loop's only break.
+        if self.loop_depth > 0 && !super::visit_control::literal_output(node) {
+            self.record_exit(Some(None), false);
         }
-        self.pop_block_scopes();
+        visit::visit_macro(self, node);
     }
 
     fn visit_expr_loop(&mut self, node: &'ast ExprLoop) {
+        self.begin_loop(node.label.as_ref(), false);
         self.with_loop(node.span(), |this| visit::visit_expr_loop(this, node));
+        self.finish_loop(false);
     }
 
     fn visit_expr(&mut self, expr: &'ast Expr) {
+        if self.visit_control_boundary(expr) {
+            return;
+        }
         self.invalidate_mutated_vec(expr);
         if self.visit_send_collect(expr) || self.visit_wrapper_call(expr) {
             return;

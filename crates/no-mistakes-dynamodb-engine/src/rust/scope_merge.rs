@@ -1,4 +1,4 @@
-use super::scope::{BuilderSlot, LocalBuilderEntry};
+use super::scope::LocalBuilderEntry;
 use super::RustCollector;
 use crate::facts::{DynamoOperationFact, DynamoTransactionTarget, StaticValue};
 use std::collections::BTreeSet;
@@ -120,6 +120,8 @@ pub(super) fn merge_local_builder(
     fact.unresolved_builder |= new_fact.unresolved_builder;
 
     let mut accum = ex_accum.clone();
+    // Preserve base-table reads separately from dynamic and named indexes.
+    accum.indexes = super::builder::joined_indexes(ex_fact, ex_accum, new_fact, new_accum);
     accum.dynamic_request_items |= new_accum.dynamic_request_items;
     accum.dynamic_transact_items |= new_accum.dynamic_transact_items;
     for (table, count) in &mut accum.request_item_tables {
@@ -162,36 +164,6 @@ impl<'a> RustCollector<'a> {
         }
         if let Some(current) = self.var_struct_scopes.last_mut() {
             current.insert(name.to_owned(), ty);
-        }
-    }
-
-    pub(super) fn assign_local_builder(&mut self, name: &str, entry: Option<LocalBuilderEntry>) {
-        let last = self.local_builder_scopes.len().saturating_sub(1);
-        let mut hit_outer = false;
-        for idx in (0..self.local_builder_scopes.len()).rev() {
-            let Some(slot) = self.local_builder_scopes[idx].get_mut(name) else {
-                continue;
-            };
-            if idx == last {
-                slot.entry = entry.clone();
-                if slot.declared {
-                    return;
-                }
-                continue;
-            }
-            hit_outer = true;
-            slot.entry = merge_local_builder(slot.entry.as_ref(), entry.as_ref());
-            if slot.declared {
-                break;
-            }
-        }
-        if hit_outer {
-            if let Some(current) = self.local_builder_scopes.last_mut() {
-                current.entry(name.to_owned()).or_insert(BuilderSlot {
-                    entry,
-                    declared: false,
-                });
-            }
         }
     }
 }

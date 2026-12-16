@@ -13,57 +13,17 @@ mod scope;
 mod scope_merge;
 mod visit;
 mod visit_calls;
+mod visit_control;
 
 use crate::facts::{DynamoFileFacts, DynamoLanguage, DynamoOpKind, DynamoOperationFact};
 use builder::apply_chain_setters;
 use receivers::{ImportScope, RustClientContext};
 use rustc_hash::{FxHashMap, FxHashSet};
-use scope::{BuilderAccum, BuilderSlot};
-use syn::visit::Visit;
+use scope::{BuilderAccum, BuilderScope};
 use syn::Expr;
 
-/// Extract normalized DynamoDB operation facts from one Rust source file.
-pub fn extract_rust_file_facts(
-    rel_path: &str,
-    source: &str,
-    custom_wrappers: &[String],
-) -> DynamoFileFacts {
-    if !source.contains("aws_sdk_dynamodb")
-        && !(source.contains("send")
-            && ["table_name", "scan", "query", "_item"]
-                .iter()
-                .any(|hint| source.contains(hint)))
-        && !custom_wrappers.iter().any(|w| source.contains(w.as_str()))
-    {
-        return DynamoFileFacts {
-            file: rel_path.to_owned(),
-            language: DynamoLanguage::Rust,
-            operations: Vec::new(),
-            unresolved_send_lines: Vec::new(),
-            parse_error: None,
-        };
-    }
-    let Ok(file) = syn::parse_file(source) else {
-        return DynamoFileFacts {
-            file: rel_path.to_owned(),
-            language: DynamoLanguage::Rust,
-            operations: Vec::new(),
-            unresolved_send_lines: Vec::new(),
-            parse_error: Some(format!("failed to parse Rust source {rel_path}")),
-        };
-    };
-    let client_ctx = RustClientContext::from_file(&file);
-    let mut collector = RustCollector::new(rel_path, source, custom_wrappers, client_ctx);
-    collector.flow.visit_file(&file);
-    collector.visit_file(&file);
-    DynamoFileFacts {
-        file: rel_path.to_owned(),
-        language: DynamoLanguage::Rust,
-        operations: collector.operations,
-        unresolved_send_lines: collector.unresolved_send_lines,
-        parse_error: None,
-    }
-}
+mod prepared;
+pub use prepared::{extract_rust_file_facts, RustSource};
 
 struct RustCollector<'a> {
     rel_path: &'a str,
@@ -71,6 +31,7 @@ struct RustCollector<'a> {
     custom_wrappers: FxHashSet<String>,
     client_ctx: RustClientContext,
     loop_depth: usize,
+    retesting: bool,
     loop_key: Option<usize>,
     flow: crate::flow_index::FlowIndex,
     fn_bodies: Vec<(usize, usize)>,
@@ -81,7 +42,7 @@ struct RustCollector<'a> {
     local_vec_scopes: Vec<FxHashMap<String, Option<usize>>>,
     client_var_scopes: Vec<FxHashMap<String, bool>>,
     var_struct_scopes: Vec<FxHashMap<String, Option<String>>>,
-    local_builder_scopes: Vec<FxHashMap<String, BuilderSlot>>,
+    local_builder_scopes: Vec<BuilderScope>,
     block_use_scopes: Vec<ImportScope>,
     direct_return_call_line: Option<usize>,
     in_return_position: bool,
@@ -102,6 +63,7 @@ impl<'a> RustCollector<'a> {
             custom_wrappers: custom_wrappers.iter().cloned().collect(),
             client_ctx,
             loop_depth: 0,
+            retesting: false,
             loop_key: None,
             flow: Default::default(),
             fn_bodies: Vec::new(),
@@ -112,7 +74,7 @@ impl<'a> RustCollector<'a> {
             local_vec_scopes: vec![FxHashMap::default()],
             client_var_scopes: vec![FxHashMap::default()],
             var_struct_scopes: vec![FxHashMap::default()],
-            local_builder_scopes: vec![FxHashMap::default()],
+            local_builder_scopes: vec![BuilderScope::default()],
             block_use_scopes: Vec::new(),
             direct_return_call_line: None,
             in_return_position: false,

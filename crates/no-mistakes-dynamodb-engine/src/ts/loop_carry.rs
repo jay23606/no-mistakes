@@ -1,3 +1,4 @@
+mod condition;
 use super::client_scope::BranchSnapshot;
 use super::visit::TsCollector;
 use oxc_ast::ast::{Expression, ForStatement};
@@ -29,6 +30,32 @@ impl<'a> TsCollector<'a> {
         self.pop_client_scope();
         self.pop_command_scope();
         self.pop_const_scope();
+    }
+
+    pub(super) fn walk_do_iteration(&mut self, stmt: &oxc_ast::ast::DoWhileStatement<'a>) {
+        self.visit_statement(&stmt.body);
+        // A continue reaches the condition, including assignments in the test.
+        let frame = self.break_exit_frames.last_mut().expect("do loop frame");
+        for exit in std::mem::take(&mut frame.continue_exits) {
+            if self.reachable {
+                self.join_snapshot(exit);
+            } else {
+                self.install_loop_head(exit);
+                self.reachable = true;
+            }
+        }
+        if !self.reachable {
+            return;
+        }
+        let (repeat, exit) = self.do_test(&stmt.test);
+        if let Some(exit) = exit {
+            self.swap_snapshot(exit);
+            self.record_break_exit(None);
+        }
+        self.reachable = repeat.is_some();
+        if let Some(repeat) = repeat {
+            self.swap_snapshot(repeat);
+        }
     }
 
     fn walk_for_iteration(&mut self, stmt: &ForStatement<'a>) {
