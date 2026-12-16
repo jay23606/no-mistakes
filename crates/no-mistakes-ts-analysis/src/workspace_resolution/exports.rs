@@ -6,32 +6,21 @@ pub fn exports_to_entry_path_for_load(
     exports: &serde_json::Value,
     load: WorkspaceLoadKind,
 ) -> Option<String> {
-    runtime_export_entry(exports, load).or_else(|| fallback_export_entry(exports, load))
+    entry_for_load(exports.get(".").unwrap_or(exports), load, false)
 }
 
-fn runtime_export_entry(exports: &serde_json::Value, load: WorkspaceLoadKind) -> Option<String> {
-    match exports {
-        serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Object(map) => {
-            if let Some(dot) = map.get(".") {
-                return runtime_export_entry(dot, load);
-            }
-            for (key, value) in map {
-                let applies = key == "default"
-                    || match load {
-                        WorkspaceLoadKind::Import => key == "import",
-                        WorkspaceLoadKind::Require => key == "require",
-                        WorkspaceLoadKind::Type => key == "types" || key == "import",
-                    };
-                if applies {
-                    if let Some(resolved) = runtime_export_entry(value, load) {
-                        return Some(resolved);
-                    }
-                }
-            }
-            None
-        }
-        _ => None,
+include!("target.rs");
+
+fn entry_for_load(
+    value: &serde_json::Value,
+    load: WorkspaceLoadKind,
+    internal: bool,
+) -> Option<String> {
+    match package_target(value, load, internal) {
+        PackageTarget::Selected(path) => target_path(path),
+        // Preserve the workspace compatibility fallback only after a miss.
+        PackageTarget::Unmatched => fallback_export_entry(value, load),
+        PackageTarget::Blocked | PackageTarget::Invalid => None,
     }
 }
 
@@ -42,11 +31,10 @@ fn fallback_export_entry(exports: &serde_json::Value, load: WorkspaceLoadKind) -
             if let Some(dot) = map.get(".") {
                 return fallback_export_entry(dot, load);
             }
-            condition_order(load)
-                .iter()
-                .find_map(|key| map.get(*key).and_then(|value| {
-                    fallback_export_entry(value, load)
-                }))
+            condition_order(load).iter().find_map(|key| {
+                map.get(*key)
+                    .and_then(|value| fallback_export_entry(value, load))
+            })
         }
         _ => None,
     }
@@ -71,12 +59,30 @@ pub fn resolve_export_subpath_for_load(
     subpath: &str,
     load: WorkspaceLoadKind,
 ) -> Option<String> {
+    let (value, capture) = matching_subpath(exports, subpath)?;
+    let target = entry_for_load(value, load, subpath.starts_with('#'))?;
+    match capture {
+        None => Some(target),
+        Some(segment) => match target.matches('*').count() {
+            0 => Some(target),
+            1 => Some(target.replacen('*', segment, 1)),
+            _ => None,
+        },
+    }
+}
+
+// Recognition is independent of whether the matched key resolves. A blocked
+// imports key is a known unresolved dependency, never an external package.
+fn matching_subpath<'a, 'b>(
+    exports: &'a serde_json::Value,
+    subpath: &'b str,
+) -> Option<(&'a serde_json::Value, Option<&'b str>)> {
     let serde_json::Value::Object(map) = exports else {
         return None;
     };
 
     if let Some(value) = map.get(subpath) {
-        return exports_to_entry_path_for_load(value, load);
+        return Some((value, None));
     }
 
     let mut patterns = Vec::new();
@@ -102,14 +108,7 @@ pub fn resolve_export_subpath_for_load(
         if capture.is_empty() {
             continue;
         }
-        let Some(target) = exports_to_entry_path_for_load(value, load) else {
-            continue;
-        };
-        match target.matches('*').count() {
-            0 => return Some(target),
-            1 => return Some(target.replacen('*', capture, 1)),
-            _ => {}
-        }
+        return Some((value, Some(capture)));
     }
 
     None

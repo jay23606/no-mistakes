@@ -2056,11 +2056,13 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "oxc_syntax",
+ "percent-encoding",
  "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]
