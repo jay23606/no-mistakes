@@ -62,6 +62,16 @@ modules, merging module filters per target command and failing closed to
 unfiltered crate or workspace runs whenever static soundness breaks (macros,
 build scripts, manifests, unparseable files, or unmatched fixtures).
 
+Default features can make a test or binary runnable indirectly. If the
+default feature enables `formats` and `formats` forwards `image/png`, Cargo
+also enables the optional `image` dependency. A target requiring its implicit
+`image` feature belongs in the plan. Weak forwarding such as `weak?/png`
+leaves an otherwise inactive dependency disabled. Missing this distinction
+can skip a runnable test or schedule one that Cargo refuses to run.
+If a target gate depends on a platform-specific dependency, the plan keeps
+the package and lets Cargo select runnable targets for the build platform.
+A scope limited to an unconditional sibling keeps its named selector.
+
 An exact reference explains why one test needs to run. It cannot rule out
 another reader whose macro arguments or fixture path the planner could
 not resolve. Those readers keep their package in the plan without a module
