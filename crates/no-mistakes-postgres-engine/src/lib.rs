@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod catalog_checks;
 pub mod check_analysis;
 pub mod collect;
+use no_mistakes_rule_kernel::diagnostics;
 pub mod embedded;
 pub mod embedded_dml;
 pub mod executed_source;
