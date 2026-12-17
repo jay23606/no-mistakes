@@ -28,20 +28,35 @@ owner. When only a referenced library changes, the plan runs the owners that
 depend on that library, including through intermediate projects. Independent
 changes can select different owners of the same file.
 
-Without MSBuild, the planner follows the order of SDK imports. A property
-set in the project body cannot undo a linked file already added by
-`Directory.Build.props`. A later settings import can still enable
-`Directory.Build.targets`. If that import is conditional, the planner keeps
-tests that could run in either configuration.
+Without MSBuild, the planner collects top-level properties, including
+properties reached through SDK imports, before it applies compile items, so
+a later property group wins. A property assigned inside a `Target` does not
+replace that evaluation-time value. Within each pass it still follows SDK
+import order: `Directory.Build.props` before the project body and
+`Directory.Build.targets` after it. Each of those imports uses the switch
+value at that position. A property set in the project body cannot undo a
+linked file already added by `Directory.Build.props`. A later settings
+import can still enable `Directory.Build.targets`. If that import is
+conditional, the planner keeps tests that could run in either configuration.
 
 When MSBuild reports the active compilation symbols, the planner can rule
 out inactive C# test aliases. A missing symbol may be added at build time.
 An uncertain alias or source inclusion keeps
 possible tests eligible. An unresolved compile include reports incomplete
-analysis; its literal path prefix can still retain linked candidates outside
-the project directory and project-relative entries after an expanded list
-separator, while a wildcard before the expression keeps candidates beneath its
-last static directory. Malformed project or imported XML produces a warning
+analysis. A literal prefix that ends at a directory boundary keeps candidates
+inside that directory only, so `linked/` does not include `linked-old/`. A
+prefix that ends mid-component, such as `../linked/Suite`, still matches the
+rest of that component. A known property value is expanded before semicolon
+splitting, and an unknown property in the same list stays unresolved, so
+later list entries stay candidates even when they resolve outside the
+project directory. A skipped import drops property values and SDK import switches recorded
+before it, because the unread file could have replaced them; a later
+unconditional literal still applies. Widening for that skipped import happens at its
+position among compile items, so an earlier removal does not drop a file the
+unread import could restore. A wildcard before the expression keeps candidates
+beneath its last static directory. An import that is missing, unreadable,
+or past the visit cap reports the same incomplete-project warning with the
+import path and reason. Malformed project or imported XML produces a warning
 while complete earlier items can still identify linked tests, even inside an
 unclosed item group. When malformed XML precedes the first completed item,
 the recovered project root still allows inherited build files to add linked

@@ -1,5 +1,7 @@
 use super::compile_patterns;
 mod membership;
+mod prefix;
+mod properties;
 mod recovery;
 mod scope;
 mod traversal;
@@ -10,22 +12,30 @@ pub(super) struct Metadata {
     pub(super) uncertain_removed: BTreeSet<PathBuf>,
     pub(super) error: Option<String>,
     pub(super) unresolved_includes: BTreeSet<String>,
+    pub(super) skipped_imports: BTreeSet<String>,
 }
 use crate::codebase::ts_source::SourceStore;
 use roxmltree::{Document, Node};
-use scope::uncertain_scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const CONDITIONAL: u8 = 1;
 const RECOVERED: u8 = 2;
 const POSITIONAL: u8 = 4;
+pub(super) const IMPORT_VISIT_CAP: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Properties,
+    Items,
+}
 
 #[derive(Clone, Copy)]
 struct Visit {
     uncertainty: u8,
     compile_operations: usize,
     setting_operations: usize,
+    items_applied: bool,
 }
 
 fn attribute<'a>(item: Node<'a, '_>, name: &str) -> Option<&'a str> {
@@ -50,6 +60,9 @@ pub(super) fn apply(
         defaults: std::mem::take(files),
         files,
         seen: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        import_switches: Vec::new(),
+        import_switch_at: 0,
         props: Some(true),
         targets: Some(true),
         defaults_unproven: false,
@@ -83,14 +96,34 @@ pub(super) fn apply(
             node.tag_name().name().eq_ignore_ascii_case("Import")
                 && attribute(node, "Sdk").is_some()
         });
+    // Properties are evaluated before items, imports included. A later
+    // property group therefore wins over an earlier compile removal.
     if implicit {
-        items.sdk_props(incomplete);
+        items.sdk_props(incomplete, Phase::Properties);
     }
-    items.document(&project, directory, incomplete);
+    items.walk(&project, directory, incomplete, Phase::Properties);
+    if implicit {
+        items.inherited(
+            "Directory.Build.targets",
+            items.targets,
+            incomplete,
+            Phase::Properties,
+        );
+    }
+    if implicit {
+        items.sdk_props(incomplete, Phase::Items);
+    }
+    items.walk(&project, directory, incomplete, Phase::Items);
+    if implicit {
+        items.inherited(
+            "Directory.Build.targets",
+            items.targets,
+            incomplete,
+            Phase::Items,
+        );
+    }
+    // An explicit SDK import never calls sdk_props, so defaults stay here.
     items.files.append(&mut items.defaults);
-    if implicit {
-        items.inherited("Directory.Build.targets", items.targets, incomplete);
-    }
 }
 
 struct Items<'a> {
@@ -101,6 +134,9 @@ struct Items<'a> {
     files: &'a mut BTreeSet<PathBuf>,
     defaults: BTreeSet<PathBuf>,
     seen: BTreeMap<PathBuf, Visit>,
+    properties: BTreeMap<String, String>,
+    import_switches: Vec<Option<bool>>,
+    import_switch_at: usize,
     // Unknown switches allow inherited additions but cannot prove removals.
     props: Option<bool>,
     targets: Option<bool>,
@@ -110,9 +146,12 @@ struct Items<'a> {
 }
 
 impl Items<'_> {
-    fn sdk_props(&mut self, uncertainty: u8) {
+    fn sdk_props(&mut self, uncertainty: u8, phase: Phase) {
         // SDK defaults are added after Directory.Build.props, before project items.
-        self.inherited("Directory.Build.props", self.props, uncertainty);
+        self.inherited("Directory.Build.props", self.props, uncertainty, phase);
+        if phase != Phase::Items {
+            return;
+        }
         if uncertainty == 0 && !self.defaults_unproven {
             for path in &self.defaults {
                 self.metadata.widened.remove(path);
@@ -122,7 +161,17 @@ impl Items<'_> {
         self.files.append(&mut self.defaults);
     }
 
-    fn inherited(&mut self, name: &str, enabled: Option<bool>, uncertainty: u8) {
+    fn inherited(&mut self, name: &str, enabled: Option<bool>, uncertainty: u8, phase: Phase) {
+        // The item pass replays the switch from the property pass. A later
+        // assignment must not skip an import that already happened.
+        let enabled = if phase == Phase::Properties {
+            self.import_switches.push(enabled);
+            enabled
+        } else {
+            let recorded = self.import_switches.get(self.import_switch_at).copied();
+            self.import_switch_at += 1;
+            recorded.unwrap_or(enabled)
+        };
         if enabled == Some(false) {
             return;
         }
@@ -137,7 +186,7 @@ impl Items<'_> {
             } else {
                 uncertainty
             };
-            self.import(path, uncertain);
+            self.import(path, uncertain, phase);
         }
     }
 
@@ -147,35 +196,5 @@ impl Items<'_> {
         self.defaults_unproven = true;
         // A later import may add an earlier removal back into Compile.
         self.possible_widened(super::default_compile_files(self.inventory, self.directory));
-    }
-
-    fn document(&mut self, document: &Document<'_>, base: &Path, uncertainty: u8) {
-        for item in document.descendants().filter(Node::is_element) {
-            let name = item.tag_name().name();
-            let item_uncertainty = uncertainty
-                | if uncertain_scope(item) {
-                    CONDITIONAL
-                } else {
-                    0
-                };
-            if name.eq_ignore_ascii_case("Import") {
-                self.import_item(item, base, item_uncertainty);
-            } else if item.parent_element().is_some_and(|parent| {
-                parent
-                    .tag_name()
-                    .name()
-                    .eq_ignore_ascii_case("PropertyGroup")
-            }) {
-                self.setting_operations += 1;
-                self.setting(item, item_uncertainty != 0);
-            } else if name.eq_ignore_ascii_case("Compile")
-                && item.parent_element().is_some_and(|parent| {
-                    parent.tag_name().name().eq_ignore_ascii_case("ItemGroup")
-                })
-            {
-                self.compile_operations += 1;
-                self.compile(item, item_uncertainty);
-            }
-        }
     }
 }

@@ -236,3 +236,199 @@ fn malformed_project_retains_default_candidate_uncertainty() {
     assert!(facts.speculative_files.contains(&retained));
     assert!(facts.widened_compile_files.contains(&retained));
 }
+
+fn saved_plan(name: &str) -> PathBuf {
+    normalize_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/test-plan")
+            .join(name),
+    )
+}
+
+fn files_under(root: &Path) -> Vec<PathBuf> {
+    crate::codebase::ts_source::discover_visible_paths(root)
+        .into_iter()
+        .map(|path| normalize_path(&path))
+        .collect()
+}
+
+fn parse_saved(root: &Path, project: &Path) -> super::super::DotnetProjectFacts {
+    let source = std::fs::read_to_string(project).unwrap();
+    parse_project_static(project, &source, &files_under(root))
+}
+
+#[test]
+fn unresolved_directory_prefix_does_not_keep_sibling_directories() {
+    let root = saved_plan("msbuild-include-boundaries");
+    let facts = parse_saved(&root, &root.join("directory/Directory.csproj"));
+    assert!(facts
+        .compile_files
+        .contains(&root.join("linked/InsideTests.cs")));
+    assert!(facts
+        .compile_files
+        .contains(&root.join("linked/SuiteTests.cs")));
+    assert!(!facts
+        .compile_files
+        .contains(&root.join("linked-old/OtherTests.cs")));
+    assert!(facts
+        .unresolved_compile_includes
+        .iter()
+        .any(|include| include.contains("$(Sources)")));
+}
+
+#[test]
+fn unresolved_partial_component_keeps_only_that_component() {
+    let root = saved_plan("msbuild-include-boundaries");
+    let facts = parse_saved(&root, &root.join("partial/Partial.csproj"));
+    assert!(facts
+        .compile_files
+        .contains(&root.join("linked/SuiteTests.cs")));
+    assert!(!facts
+        .compile_files
+        .contains(&root.join("linked/InsideTests.cs")));
+    assert!(!facts
+        .compile_files
+        .contains(&root.join("linked-old/OtherTests.cs")));
+}
+
+#[test]
+fn expanded_include_list_keeps_entries_outside_the_project() {
+    let root = saved_plan("msbuild-include-boundaries");
+    let facts = parse_saved(&root, &root.join("list/List.csproj"));
+    assert!(facts.compile_files.contains(&root.join("linked/First.cs")));
+    assert!(facts
+        .compile_files
+        .contains(&root.join("other/SecondTests.cs")));
+    assert!(!facts
+        .compile_files
+        .contains(&root.join("list/NotListed.cs")));
+    assert!(!facts
+        .compile_files
+        .contains(&root.join("linked/InsideTests.cs")));
+    assert!(facts.unresolved_compile_includes.is_empty());
+}
+
+#[test]
+fn skipped_imports_name_the_path_and_reason() {
+    let root = saved_plan("msbuild-skipped-imports");
+    let missing = parse_saved(&root, &root.join("missing/Missing.csproj"));
+    assert!(missing
+        .compile_files
+        .contains(&root.join("missing/Kept.cs")));
+    assert!(missing.skipped_imports.iter().any(|message| {
+        message.contains("missing.props") && message.contains("file inventory")
+    }));
+
+    let unreadable = parse_saved(&root, &root.join("unreadable/Unreadable.csproj"));
+    assert!(unreadable
+        .compile_files
+        .contains(&root.join("unreadable/Kept.cs")));
+    assert!(unreadable.skipped_imports.iter().any(|message| {
+        message.contains("Broken.props") && message.contains("could not be read")
+    }));
+
+    let cap = parse_saved(&root, &root.join("cap/Cap.csproj"));
+    assert!(cap.compile_files.contains(&root.join("cap/Kept.cs")));
+    assert!(!cap
+        .compile_files
+        .contains(&root.join("cap-linked/HiddenTests.cs")));
+    assert!(cap
+        .skipped_imports
+        .iter()
+        .any(|message| { message.contains("props/65.props") && message.contains("visit cap") }));
+}
+
+#[test]
+fn wildcard_directory_prefix_rejects_sibling_directories() {
+    let root = normalize_path(Path::new("/repo/app"));
+    let inside = normalize_path(Path::new("/repo/linked/Cases/SuiteTests.cs"));
+    let sibling = normalize_path(Path::new("/repo/linked/Cases-old/SuiteTests.cs"));
+    let facts = parse_project_static(
+        &root.join("App.csproj"),
+        r#"<Project><ItemGroup><Compile Include="../linked/Cases/**/Suite$(Flavor).cs" /></ItemGroup></Project>"#,
+        &[inside.clone(), sibling.clone()],
+    );
+    assert!(facts.compile_files.contains(&inside));
+    assert!(!facts.compile_files.contains(&sibling));
+}
+
+#[test]
+fn duplicate_import_upgrade_keeps_intervening_members() {
+    let root = saved_plan("msbuild-duplicate-import-position");
+    let facts = parse_saved(&root, &root.join("z/Tests.csproj"));
+    assert!(facts
+        .compile_files
+        .contains(&root.join("linked/SuiteTests.cs")));
+    assert!(facts
+        .compile_files
+        .contains(&root.join("z/InheritedTests.cs")));
+}
+
+#[test]
+fn later_property_group_wins_over_an_earlier_removal() {
+    let root = normalize_path(Path::new("/repo/app"));
+    let smoke = root.join("SmokeTests.cs");
+    let generated = root.join("GeneratedTests.cs");
+    let facts = parse_project_static(
+        &root.join("App.csproj"),
+        r#"<Project>
+            <PropertyGroup><Omit>SmokeTests.cs</Omit></PropertyGroup>
+            <ItemGroup>
+              <Compile Include="SmokeTests.cs" />
+              <Compile Include="GeneratedTests.cs" />
+              <Compile Remove="$(Omit)" />
+            </ItemGroup>
+            <PropertyGroup><Omit>GeneratedTests.cs</Omit></PropertyGroup>
+          </Project>"#,
+        &[smoke.clone(), generated.clone()],
+    );
+    assert!(facts.compile_files.contains(&smoke));
+    assert!(!facts.compile_files.contains(&generated));
+}
+
+#[test]
+fn skipped_import_does_not_apply_an_earlier_property_removal() {
+    let root = normalize_path(Path::new("/repo/app"));
+    let smoke = root.join("SmokeTests.cs");
+    let facts = parse_project_static(
+        &root.join("App.csproj"),
+        r#"<Project>
+            <PropertyGroup><Omit>SmokeTests.cs</Omit></PropertyGroup>
+            <Import Project="missing.props" />
+            <ItemGroup>
+              <Compile Include="SmokeTests.cs" />
+              <Compile Remove="$(Omit)" />
+            </ItemGroup>
+          </Project>"#,
+        std::slice::from_ref(&smoke),
+    );
+    assert!(facts.compile_files.contains(&smoke));
+    assert!(facts.skipped_imports.iter().any(|message| {
+        message.contains("missing.props") && message.contains("file inventory")
+    }));
+}
+
+#[test]
+fn partial_list_keeps_entries_from_a_known_property() {
+    let root = normalize_path(Path::new("/repo/app"));
+    let second = normalize_path(Path::new("/repo/other/SecondTests.cs"));
+    let first = normalize_path(Path::new("/repo/linked/First.cs"));
+    let facts = parse_project_static(
+        &root.join("App.csproj"),
+        r#"<Project>
+            <PropertyGroup>
+              <OptionalSources>First.cs;../other/SecondTests.cs</OptionalSources>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="../linked/$(OptionalSources);$(GeneratedSources)" />
+            </ItemGroup>
+          </Project>"#,
+        &[first.clone(), second.clone()],
+    );
+    assert!(facts.compile_files.contains(&first));
+    assert!(facts.compile_files.contains(&second));
+    assert!(facts
+        .unresolved_compile_includes
+        .iter()
+        .any(|include| include.contains("$(GeneratedSources)")));
+}
