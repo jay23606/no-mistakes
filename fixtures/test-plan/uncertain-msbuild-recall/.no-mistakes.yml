@@ -1,0 +1,36 @@
+tests:
+  dotnet:
+    projects:
+      wildcard:
+        project: wildcard/Wildcard.csproj
+        test: true
+      list:
+        project: list/ListRecall.csproj
+        test: true
+      ownership:
+        project: ownership/z/Checks.csproj
+        test: true
+        include: ["ownership/z/Scenarios.cs"]
+      owner-guess:
+        project: ownership/OwnerGuess.csproj
+        test: false
+      inherited:
+        project: inherited/Inherited.csproj
+        test: true
+      sdk-owner:
+        project: sdk/a/Checks.csproj
+        test: true
+        include: ["sdk/a/ScenarioTests.cs"]
+      sdk-library:
+        project: sdk/z/Library.csproj
+        test: false
+      scope-owner:
+        project: scope/z/Checks.csproj
+        test: true
+        include: ["scope/z/CallerTests.cs"]
+      scope-other:
+        project: scope/a/Other.csproj
+        test: false
+      library:
+        project: ownership/a/Library.csproj
+        test: false

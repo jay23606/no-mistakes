@@ -2,16 +2,31 @@ use super::compile_patterns;
 mod membership;
 mod recovery;
 mod scope;
+mod traversal;
 #[derive(Default)]
 pub(super) struct Metadata {
     pub(super) speculative: BTreeSet<PathBuf>,
+    pub(super) widened: BTreeSet<PathBuf>,
+    pub(super) uncertain_removed: BTreeSet<PathBuf>,
     pub(super) error: Option<String>,
+    pub(super) unresolved_includes: BTreeSet<String>,
 }
 use crate::codebase::ts_source::SourceStore;
 use roxmltree::{Document, Node};
 use scope::uncertain_scope;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+const CONDITIONAL: u8 = 1;
+const RECOVERED: u8 = 2;
+const POSITIONAL: u8 = 4;
+
+#[derive(Clone, Copy)]
+struct Visit {
+    uncertainty: u8,
+    compile_operations: usize,
+    setting_operations: usize,
+}
 
 fn attribute<'a>(item: Node<'a, '_>, name: &str) -> Option<&'a str> {
     item.attributes()
@@ -34,9 +49,12 @@ pub(super) fn apply(
         sources,
         defaults: std::mem::take(files),
         files,
-        seen: BTreeSet::new(),
+        seen: BTreeMap::new(),
         props: Some(true),
         targets: Some(true),
+        defaults_unproven: false,
+        compile_operations: 0,
+        setting_operations: 0,
     };
     let recovered;
     let project = match Document::parse(xml) {
@@ -53,7 +71,11 @@ pub(super) fn apply(
     };
     // A malformed suffix may re-include any removed file. Recovered
     // additions are possible members, never proof that an alias is active.
-    let incomplete = items.metadata.error.is_some();
+    let incomplete = if items.metadata.error.is_some() {
+        RECOVERED
+    } else {
+        0
+    };
     // Only implicit SDK imports wrap the project body.
     let root = project.root_element();
     let implicit = attribute(root, "Sdk").is_some()
@@ -78,20 +100,29 @@ struct Items<'a> {
     sources: Option<&'a SourceStore>,
     files: &'a mut BTreeSet<PathBuf>,
     defaults: BTreeSet<PathBuf>,
-    seen: BTreeSet<PathBuf>,
+    seen: BTreeMap<PathBuf, Visit>,
     // Unknown switches allow inherited additions but cannot prove removals.
     props: Option<bool>,
     targets: Option<bool>,
+    defaults_unproven: bool,
+    compile_operations: usize,
+    setting_operations: usize,
 }
 
 impl Items<'_> {
-    fn sdk_props(&mut self, uncertain: bool) {
+    fn sdk_props(&mut self, uncertainty: u8) {
         // SDK defaults are added after Directory.Build.props, before project items.
-        self.inherited("Directory.Build.props", self.props, uncertain);
+        self.inherited("Directory.Build.props", self.props, uncertainty);
+        if uncertainty == 0 && !self.defaults_unproven {
+            for path in &self.defaults {
+                self.metadata.widened.remove(path);
+                self.metadata.speculative.remove(path);
+            }
+        }
         self.files.append(&mut self.defaults);
     }
 
-    fn inherited(&mut self, name: &str, enabled: Option<bool>, conditional: bool) {
+    fn inherited(&mut self, name: &str, enabled: Option<bool>, uncertainty: u8) {
         if enabled == Some(false) {
             return;
         }
@@ -101,84 +132,49 @@ impl Items<'_> {
             .map(|dir| dir.join(name))
             .find(|p| self.inventory.contains(p))
         {
-            self.import(path, conditional || enabled.is_none());
+            let uncertain = if enabled.is_none() {
+                uncertainty | CONDITIONAL
+            } else {
+                uncertainty
+            };
+            self.import(path, uncertain);
         }
     }
 
     fn fallback(&mut self) {
         self.props = None;
         self.targets = None;
+        self.defaults_unproven = true;
         // A later import may add an earlier removal back into Compile.
-        self.possible(super::default_compile_files(self.inventory, self.directory));
+        self.possible_widened(super::default_compile_files(self.inventory, self.directory));
     }
 
-    fn import(&mut self, path: PathBuf, conditional: bool) {
-        if self.seen.len() >= 64 || !self.inventory.contains(&path) {
-            self.fallback();
-            return;
-        }
-        if !self.seen.insert(path.clone()) {
-            return;
-        }
-        let xml = SourceStore::read_optional(self.sources, &path);
-        if let Some(document) = xml.as_deref().and_then(|xml| Document::parse(xml).ok()) {
-            self.document(
-                &document,
-                path.parent().unwrap_or(self.directory),
-                conditional,
-            );
-        } else {
-            self.fallback();
-        }
-    }
-
-    fn setting(&mut self, item: Node<'_, '_>, uncertain: bool) {
-        let name = item.tag_name().name();
-        let switch = if name.eq_ignore_ascii_case("ImportDirectoryBuildProps") {
-            &mut self.props
-        } else if name.eq_ignore_ascii_case("ImportDirectoryBuildTargets") {
-            &mut self.targets
-        } else {
-            return;
-        };
-        let value = item
-            .text()
-            .and_then(|text| text.trim().to_ascii_lowercase().parse().ok());
-        *switch = value.filter(|_| !uncertain || *switch == value);
-    }
-
-    fn import_item(&mut self, item: Node<'_, '_>, base: &Path, uncertain: bool) {
-        if let Some(value) = attribute(item, "Project") {
-            let sdk = attribute(item, "Sdk").map(|_| scope::sdk_path(value));
-            if sdk.as_deref() == Some("sdk.props") {
-                self.sdk_props(uncertain);
-            } else if sdk.as_deref() == Some("sdk.targets") {
-                self.inherited("Directory.Build.targets", self.targets, uncertain);
-            } else {
-                self.import(super::resolve_msbuild_path(base, value), uncertain);
-            }
-        }
-    }
-
-    fn document(&mut self, document: &Document<'_>, base: &Path, conditional: bool) {
+    fn document(&mut self, document: &Document<'_>, base: &Path, uncertainty: u8) {
         for item in document.descendants().filter(Node::is_element) {
             let name = item.tag_name().name();
-            let uncertain = conditional || uncertain_scope(item);
+            let item_uncertainty = uncertainty
+                | if uncertain_scope(item) {
+                    CONDITIONAL
+                } else {
+                    0
+                };
             if name.eq_ignore_ascii_case("Import") {
-                self.import_item(item, base, uncertain);
+                self.import_item(item, base, item_uncertainty);
             } else if item.parent_element().is_some_and(|parent| {
                 parent
                     .tag_name()
                     .name()
                     .eq_ignore_ascii_case("PropertyGroup")
             }) {
-                self.setting(item, uncertain);
+                self.setting_operations += 1;
+                self.setting(item, item_uncertainty != 0);
             } else if name.eq_ignore_ascii_case("Compile")
                 && item.parent_element().is_some_and(|parent| {
                     parent.tag_name().name().eq_ignore_ascii_case("ItemGroup")
                 })
             {
-                self.compile(item, uncertain);
+                self.compile_operations += 1;
+                self.compile(item, item_uncertainty);
             }
         }
     }

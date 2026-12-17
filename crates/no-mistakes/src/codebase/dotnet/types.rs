@@ -20,7 +20,10 @@ pub(crate) struct DotnetProjectFacts {
     pub is_test: bool,
     pub defines: Option<BTreeSet<String>>,
     pub speculative_files: BTreeSet<PathBuf>,
+    pub widened_compile_files: BTreeSet<PathBuf>,
+    pub uncertain_removed_files: BTreeSet<PathBuf>,
     pub xml_error: Option<String>,
+    pub unresolved_compile_includes: BTreeSet<String>,
     pub compile_files: BTreeSet<PathBuf>,
     pub project_references: BTreeSet<PathBuf>,
     pub package_references: BTreeSet<String>,
@@ -30,6 +33,7 @@ pub(crate) struct DotnetProjectFacts {
 pub(crate) struct DotnetFileFacts {
     pub path: PathBuf,
     pub project: Option<PathBuf>,
+    pub uncertain_resolution_projects: BTreeSet<PathBuf>,
     pub namespace: Option<String>,
     pub usings: Vec<String>,
     pub declarations: Vec<String>,

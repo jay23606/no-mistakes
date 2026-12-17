@@ -17,6 +17,22 @@ pub(crate) fn dotnet_project_scope(
     allowed
 }
 
+pub(crate) fn dotnet_file_scope(
+    facts: &crate::codebase::dotnet::DotnetFactMap,
+    file: &crate::codebase::dotnet::DotnetFileFacts,
+) -> std::collections::BTreeSet<PathBuf> {
+    let mut allowed = std::collections::BTreeSet::new();
+    if let Some(project) = &file.project {
+        allowed.extend(dotnet_project_scope(facts, project));
+    }
+    for project in &file.uncertain_resolution_projects {
+        if Some(project) != file.project.as_ref() {
+            allowed.extend(dotnet_project_scope(facts, project));
+        }
+    }
+    allowed
+}
+
 fn scoped_dotnet_target_files(
     facts: &crate::codebase::dotnet::DotnetFactMap,
     targets: &std::collections::BTreeSet<PathBuf>,
@@ -25,11 +41,18 @@ fn scoped_dotnet_target_files(
     targets
         .iter()
         .filter(|target| {
-            facts
-                .files
-                .get(*target)
-                .and_then(|file| file.project.as_ref())
-                .is_some_and(|project| allowed_projects.contains(project))
+            allowed_projects.iter().any(|project| {
+                facts.projects.get(project).is_some_and(|project_facts| {
+                    project_facts.uncertain_removed_files.contains(*target)
+                        || (project_facts.compile_files.contains(*target)
+                            && (!project_facts.speculative_files.contains(*target)
+                                || facts
+                                    .files
+                                    .get(*target)
+                                    .and_then(|file| file.project.as_ref())
+                                    == Some(project)))
+                })
+            })
         })
         .cloned()
         .collect()
