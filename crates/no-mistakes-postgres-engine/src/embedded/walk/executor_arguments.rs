@@ -19,6 +19,7 @@ pub(super) struct ArgumentSnapshot {
     start: usize,
     owner: usize,
     direct: bool,
+    first_start: u32,
     first_end: u32,
     targets: Vec<(String, BindingState)>,
 }
@@ -34,7 +35,18 @@ impl ScopeVisitor<'_> {
         if confirmed.is_none() && pending.is_none() || call.arguments.len() < 2 {
             return None;
         }
-        let argument = first_call_argument(call)?;
+        let sql_index = self
+            .forwarded
+            .sql_slots
+            .get(&(call.span.start, call.span.end))
+            .map(|(sql, _)| *sql)
+            .unwrap_or(0);
+        let argument = call
+            .arguments
+            .get(sql_index)
+            .and_then(|argument| argument.as_expression())
+            .map(no_mistakes_ts_facts::syntax_helpers::unwrap_ts_wrappers)
+            .or_else(|| first_call_argument(call))?;
         let targets = self
             .builder_result_names(argument)
             .into_iter()
@@ -58,6 +70,7 @@ impl ScopeVisitor<'_> {
             start: self.argument_effects.len(),
             owner: self.function_scopes.last().copied().unwrap_or(0),
             direct: matches!(unwrap_ts_wrappers(argument), Expression::Identifier(_)),
+            first_start: argument.span().start,
             first_end: argument.span().end,
             targets,
         })
@@ -72,13 +85,28 @@ impl ScopeVisitor<'_> {
         let mut changed_name = None;
         let mut opaque = false;
         for effect in &self.argument_effects[snapshot.start..] {
-            if effect.owner != snapshot.owner || effect.position < snapshot.first_end {
+            if effect.owner != snapshot.owner {
                 continue;
             }
             for (name, original) in &snapshot.targets {
                 let same_object = original
                     .builder_identity
                     .map_or(effect.name == *name, |id| effect.identity == Some(id));
+                if same_object && effect.position <= call.span.start {
+                    // Passing the object to this invocation is not a mutation
+                    // of it; the callee's visible body already accounts for
+                    // what a proven executor or forwarder does.
+                    continue;
+                }
+                if same_object
+                    && effect.position >= snapshot.first_start
+                    && effect.position < snapshot.first_end
+                {
+                    // A mutation inside the SQL argument expression itself is
+                    // part of the expression's own recovery; applying its
+                    // effect again would count it twice.
+                    continue;
+                }
                 if same_object {
                     // Re-evaluating a conditional/helper first argument could
                     // select another object after a later argument changed its guard.

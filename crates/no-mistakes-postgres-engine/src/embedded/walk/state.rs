@@ -36,6 +36,44 @@ pub(crate) struct BindingState {
     pub(crate) sql_source_positions: Vec<super::super::EmbeddedSqlSourcePosition>,
 }
 
+#[derive(Default)]
+pub(super) struct ForwardedState {
+    pub(super) functions: crate::fx::FxHashMap<String, crate::forwarding::ForwardedSummary>,
+    pub(super) inner_calls: crate::fx::FxHashMap<crate::forwarding::Span, String>,
+    pub(super) obligation_spans:
+        crate::fx::FxHashMap<crate::forwarding::Span, crate::forwarding::Span>,
+    pub(super) written: crate::fx::FxHashSet<String>,
+    pub(super) external: crate::fx::FxHashSet<String>,
+    pub(super) wrappers: crate::fx::FxHashSet<String>,
+    pub(super) unproven: crate::fx::FxHashSet<String>,
+    /// Confirmed forwarded applications: outer call span to its SQL argument
+    /// index and optional bind-array argument index.
+    pub(super) sql_slots: crate::fx::FxHashMap<crate::forwarding::Span, (usize, Option<usize>)>,
+}
+
+impl ForwardedState {
+    /// Outer call span to SQL argument index for every confirmed forwarder.
+    pub(super) fn sql_index_slots(&self) -> crate::fx::FxHashMap<(u32, u32), usize> {
+        self.sql_slots
+            .iter()
+            .map(|(span, (sql, _))| (*span, *sql))
+            .collect()
+    }
+}
+
+impl From<crate::forwarding::ForwardedFunctions> for ForwardedState {
+    fn from(collected: crate::forwarding::ForwardedFunctions) -> Self {
+        Self {
+            functions: collected.functions,
+            inner_calls: collected.inner_calls,
+            written: collected.written,
+            external: collected.external,
+            wrappers: collected.wrappers,
+            ..Default::default()
+        }
+    }
+}
+
 pub(crate) struct ScopeVisitor<'a> {
     #[cfg(feature = "test-instrumentation")]
     pub(super) lock_summary_passes: usize,
@@ -85,6 +123,7 @@ pub(crate) struct ScopeVisitor<'a> {
     pub(super) preproof_references: crate::fx::FxHashSet<(u32, String)>,
     pub(super) escaped_forwarded: crate::fx::FxHashSet<(u32, String)>,
     pub(super) forwarded_bodies: crate::fx::FxHashMap<(u32, String), oxc_span::Span>,
+    pub(super) forwarded: ForwardedState,
     pub(super) executor_alias_refs:
         crate::fx::FxHashMap<u32, crate::fx::FxHashMap<String, Vec<oxc_span::Span>>>,
     pub(super) executor_reference_spans: crate::fx::FxHashSet<(u32, u32)>,

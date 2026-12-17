@@ -45,7 +45,7 @@ mod returned_literal_tests;
 #[path = "returned_param_tests.rs"]
 mod returned_param_tests;
 #[path = "support.rs"]
-mod support;
+pub(super) mod support;
 #[path = "tags_tests.rs"]
 mod tags_tests;
 use support::{assert_markers, fixture};
@@ -132,6 +132,7 @@ pub(super) fn collect_with_helpers(
     candidates: &crate::fx::FxHashSet<Span>,
     include_all_calls: bool,
     helpers: bool,
+    forwarded_sql_slots: &crate::fx::FxHashMap<Span, usize>,
 ) -> AnnotationHeads {
     super::collect_prepared(
         program,
@@ -139,6 +140,7 @@ pub(super) fn collect_with_helpers(
         super::HeadCallSpans {
             confirmed: executor_calls.collect(),
             pending: Default::default(),
+            forwarded_sql_slots: forwarded_sql_slots.clone(),
         },
         candidates,
         include_all_calls,

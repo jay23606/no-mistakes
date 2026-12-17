@@ -1,5 +1,6 @@
 //! One original AST syntax collection for requested annotation facts.
 use super::Syntax;
+use crate::fx::FxHashMap;
 use oxc_ast::ast::Program;
 use oxc_ast_visit::Visit;
 
@@ -8,12 +9,14 @@ pub(in crate::query_annotation::heads) fn collect_with_helpers(
     collect_append_tags: bool,
     helpers: bool,
     collect_helper_heads: bool,
+    forwarded_sql_slots: &FxHashMap<super::Span, usize>,
 ) -> Syntax {
     if let Some(observer) = no_mistakes_rule_kernel::diagnostics::current() {
         observer.increment("postgres.annotation.head_syntax_visits", 1);
     }
     let mut syntax = Syntax {
         collect_append_tags,
+        forwarded_sql_slots: forwarded_sql_slots.clone(),
         collect_literal_tables: collect_helper_heads
             && program.source_text.contains("as")
             && program.source_text.contains("const"),

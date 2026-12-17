@@ -18,7 +18,6 @@ pub fn field<'a>(expression: &'a Expression<'a>, name: &str) -> Option<(&'a str,
     };
     Some((id.name.as_str(), span(id.span)))
 }
-
 #[derive(Clone, Copy)]
 pub enum Head {
     Literal,
@@ -114,12 +113,12 @@ pub fn bounded_head<'a>(mut expression: &'a Expression<'a>, depth: u8) -> Head {
     super::text::head(expression, concatenated, appended, opaque_append)
         .map_or(Head::Unproven, Head::Text)
 }
-
 use crate::fx::{FxHashMap, FxHashSet};
 mod append_visits;
 mod async_visits;
 mod collect;
 pub(super) use collect::collect_with_helpers;
+mod call_visits;
 mod const_visits;
 mod context;
 mod destructure;
@@ -140,6 +139,11 @@ pub(super) struct Syntax {
     pub collect_literal_tables: bool,
     pub literal_tables: super::literal_tables::Tables,
     pub collect_helper_heads: bool,
+    /// Confirmed forwarded applications from the embedded walk: outer call
+    /// span to its SQL argument index. Shadowed or unproven callees never
+    /// appear, so substitution follows the walk's resolution exactly.
+    pub forwarded_sql_slots: FxHashMap<Span, usize>,
+    pub forwarded_call_heads: FxHashMap<Span, Head>,
     pub async_returns: FxHashMap<Span, super::async_returns::Candidate>,
     pub async_callers: Vec<super::async_returns::Caller>,
     pub async_awaits: Vec<Span>,

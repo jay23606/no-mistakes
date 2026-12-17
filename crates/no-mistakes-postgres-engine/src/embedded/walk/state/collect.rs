@@ -1,5 +1,5 @@
-use super::super::{executors::MemberQueryProof, imported};
-use super::{CollectedCalls, ScopeVisitor};
+use super::super::{executors::MemberQueryProof, imported, namespace_imports};
+use super::{CollectedCalls, ForwardedState, ScopeVisitor};
 use crate::embedded::{
     bindings::sql_statement_type_bindings, helpers, relative::PendingRelativeSpan,
     scoped_bindings::ScopedExecutors, EmbeddedSqlOptions, SqlProjectionDemand,
@@ -21,10 +21,8 @@ pub(crate) fn collect_calls<'a>(
         exact_sql_origins,
         ratchet_member_sql,
     } = demand;
-    let imported_namespace_names =
-        super::super::namespace_imports::configured_namespaces(program, options);
-    let imported_value_origins =
-        super::super::namespace_imports::configured_values(program, options, bindings);
+    let imported_namespace_names = namespace_imports::configured_namespaces(program, options);
+    let imported_value_origins = namespace_imports::configured_values(program, options, bindings);
     let (imported_names, constant_namespaces) = imported::value_import_names(program);
     let vitest_it_imports = if head_calls_only {
         Default::default()
@@ -85,6 +83,7 @@ pub(crate) fn collect_calls<'a>(
         preproof_references: Default::default(),
         escaped_forwarded: Default::default(),
         forwarded_bodies: Default::default(),
+        forwarded: ForwardedState::from(crate::forwarding::collect(program)),
         executor_alias_refs: Default::default(),
         executor_reference_spans: Default::default(),
         executor_direct_refs: Default::default(),
@@ -145,7 +144,7 @@ pub(crate) fn collect_calls<'a>(
         visitor.finish_const_splices();
     }
     visitor.finish_executor_references();
-    visitor.discard_direct_forwarded_bodies();
+    visitor.discard_forwarded_obligations();
     super::super::observability::record(&visitor.calls);
     let sites = std::mem::take(&mut *visitor.imported_sites.borrow_mut()).into_list();
     let site_groups = visitor.site_groups.borrow().clone();
@@ -192,6 +191,7 @@ pub(crate) fn collect_calls<'a>(
         pending_calls: visitor.pending_calls,
         diagnostic_member_queries: visitor.diagnostic_member_queries,
         confirmed_order: visitor.confirmed_order,
+        forwarded_sql_slots: visitor.forwarded.sql_index_slots(),
         unproven_member_queries: visitor.unproven_member_queries,
     }
 }

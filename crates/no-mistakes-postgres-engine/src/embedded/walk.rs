@@ -13,6 +13,8 @@ mod executor_references;
 mod executors;
 mod finite_identifiers;
 mod flow;
+mod forwarded_functions;
+mod forwarded_reflect;
 mod forwarded_wrappers;
 mod frozen_alias;
 mod guarded_sql;
@@ -121,7 +123,6 @@ impl<'a> Visit<'a> for ScopeVisitor<'a> {
     fn visit_new_expression(&mut self, expression: &ast::NewExpression<'a>) {
         self.walk_closed_new(expression);
     }
-
     fn visit_tagged_template_expression(&mut self, template: &ast::TaggedTemplateExpression<'a>) {
         self.visit_builder_template(template);
     }
@@ -138,7 +139,6 @@ impl<'a> Visit<'a> for ScopeVisitor<'a> {
     fn visit_computed_member_expression(&mut self, member: &ast::ComputedMemberExpression<'a>) {
         self.walk_computed_member(member);
     }
-
     fn visit_return_statement(&mut self, statement: &ast::ReturnStatement<'a>) {
         flow::returned(self, statement);
     }
