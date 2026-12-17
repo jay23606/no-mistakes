@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cargo, curl, main, publishCargo, sparseIndexPath } from "./publish-cargo.mts";
+import { cargo, curl, main, publishCargo, sleepSync, sparseIndexPath } from "./publish-cargo.mts";
 import { readWorkflow } from "./workflow-contract.mts";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -11,6 +11,24 @@ const metadataFixture = readFileSync(
   path.join(root, ".github/scripts/fixtures/publish-cargo/metadata-partial.json"),
   "utf8",
 );
+const cargoIndexTimeoutLog = readFileSync(
+  path.join(root, ".github/scripts/fixtures/publish-cargo/cargo-index-timeout.log"),
+  "utf8",
+);
+const cargoUploadConflictLog = readFileSync(
+  path.join(root, ".github/scripts/fixtures/publish-cargo/cargo-upload-conflict.log"),
+  "utf8",
+);
+const cargoMultipleUploadTimeoutLog = readFileSync(
+  path.join(
+    root,
+    ".github/scripts/fixtures/publish-cargo/cargo-index-timeout-multiple-uploads.log",
+  ),
+  "utf8",
+).replace("    Uploaded alpha", "\u001b[1m\u001b[92m    Uploaded\u001b[0m alpha");
+const alphaIndexTimeoutLog = cargoIndexTimeoutLog
+  .replaceAll("no-mistakes-rules-actions", "alpha")
+  .replaceAll("v0.110.0", "v1.2.3");
 
 function harness(metadata, index) {
   const cargo = [];
@@ -21,14 +39,26 @@ function harness(metadata, index) {
     runCargo(args) {
       cargo.push(args);
       if (args[0] === "metadata") return { status: 0, stdout: metadata, stderr: "" };
-      return { status: index.publishStatus ?? 0, stdout: "", stderr: "" };
+      const attempt = cargo.filter((call) => call[0] === "publish").length - 1;
+      return (
+        index.publishResults?.[attempt] ?? {
+          status: index.publishStatus ?? 0,
+          stdout: "",
+          stderr: "",
+        }
+      );
     },
+    writeOutput() {},
     runCurl(args) {
       const url = args.at(-1);
       urls.push(url);
       const crate = url.split("/").at(-1);
       const output = args[args.indexOf("--output") + 1];
-      const versions = index.versions?.[crate] ?? [];
+      const versionIndex =
+        typeof index.versions === "function"
+          ? index.versions(urls.length - 1, url)
+          : index.versions;
+      const versions = versionIndex?.[crate] ?? [];
       const body = versions.map((vers) => JSON.stringify({ vers })).join("\n");
       writeFileSync(output, body ? `${body}\n` : "");
       return { status: 0, stdout: String(index.status?.[crate] ?? 200), stderr: "" };
@@ -36,8 +66,8 @@ function harness(metadata, index) {
   };
 }
 
-function publishWithFixture(index) {
-  const mocks = harness(metadataFixture, index);
+function publishWithFixture(index, options = {}) {
+  const mocks = { ...harness(metadataFixture, index), ...options };
   const result = publishCargo("1.2.3", mocks);
   return { result, ...mocks };
 }
@@ -127,6 +157,185 @@ test("propagates a cargo publish failure", () => {
   ]);
 });
 
+test("retries a crates.io index-wait timeout after rereading the sparse index", () => {
+  const logs = [];
+  const originalLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  let outcome;
+  try {
+    outcome = publishWithFixture({
+      versions: (lookup) =>
+        lookup < 4 ? {} : { alpha: ["1.2.3"], beta: ["1.2.3"], restricted: ["1.2.3"] },
+      publishResults: [
+        { status: 1, stdout: "", stderr: alphaIndexTimeoutLog },
+        { status: 0, stdout: "", stderr: "" },
+      ],
+    });
+  } finally {
+    console.log = originalLog;
+  }
+
+  assert.equal(outcome.result.exitCode, 0);
+  const publishCalls = outcome.cargo.filter((args) => args[0] === "publish");
+  assert.equal(publishCalls.length, 2);
+  assert.deepEqual(publishCalls[1], [
+    "publish",
+    "--locked",
+    "--workspace",
+    "--no-verify",
+    "--exclude",
+    "alpha",
+    "--exclude",
+    "beta",
+    "--exclude",
+    "restricted",
+  ]);
+  assert.deepEqual(outcome.result.pending, ["gamma"]);
+  assert.deepEqual(outcome.result.excluded, ["alpha", "beta", "restricted"]);
+  assert.equal(outcome.urls.length, 8);
+  assert.ok(
+    logs.some(
+      (line) => line.includes("crates.io index-wait timeout") && line.includes("attempt 2 of 5"),
+    ),
+  );
+});
+
+test("waits for an accepted upload to reach the index before retrying", () => {
+  const delays = [];
+  const outcome = publishWithFixture(
+    {
+      versions: (lookup, url) =>
+        url.endsWith("/alpha") && lookup >= 5 ? { alpha: ["1.2.3"] } : {},
+      publishResults: [
+        { status: 1, stdout: "", stderr: alphaIndexTimeoutLog },
+        { status: 0, stdout: "", stderr: "" },
+      ],
+    },
+    { sleep: (milliseconds) => delays.push(milliseconds) },
+  );
+
+  assert.equal(outcome.result.exitCode, 0);
+  const publishCalls = outcome.cargo.filter((args) => args[0] === "publish");
+  assert.equal(publishCalls.length, 2);
+  assert.deepEqual(publishCalls[1], [
+    "publish",
+    "--locked",
+    "--workspace",
+    "--no-verify",
+    "--exclude",
+    "alpha",
+  ]);
+  assert.deepEqual(outcome.result.excluded, ["alpha"]);
+  assert.deepEqual(delays, [1000]);
+  assert.equal(outcome.urls.length, 12);
+});
+
+test("waits for every uploaded crate from the timed-out attempt", () => {
+  const delays = [];
+  const lookups = new Map();
+  const outcome = publishWithFixture(
+    {
+      versions: (lookup, url) => {
+        const crate = url.split("/").at(-1);
+        const count = (lookups.get(crate) ?? 0) + 1;
+        lookups.set(crate, count);
+        if (crate === "alpha" && count >= 2) return { alpha: ["1.2.3"] };
+        if (crate === "beta" && count >= 3) return { beta: ["1.2.3"] };
+        return {};
+      },
+      publishResults: [
+        { status: 1, stdout: "", stderr: cargoMultipleUploadTimeoutLog },
+        { status: 0, stdout: "", stderr: "" },
+      ],
+    },
+    { sleep: (milliseconds) => delays.push(milliseconds) },
+  );
+
+  assert.equal(outcome.result.exitCode, 0);
+  const publishCalls = outcome.cargo.filter((args) => args[0] === "publish");
+  assert.equal(publishCalls.length, 2);
+  assert.deepEqual(publishCalls[1], [
+    "publish",
+    "--locked",
+    "--workspace",
+    "--no-verify",
+    "--exclude",
+    "alpha",
+    "--exclude",
+    "beta",
+  ]);
+  assert.deepEqual(outcome.result.pending, ["gamma", "restricted"]);
+  assert.deepEqual(delays, [1000]);
+  assert.equal(outcome.urls.length, 12);
+});
+
+test("fails instead of reuploading an accepted crate that stays unindexed", () => {
+  const delays = [];
+  const outcome = publishWithFixture(
+    {
+      versions: () => ({}),
+      publishResults: [
+        { status: 1, stdout: "", stderr: alphaIndexTimeoutLog },
+        { status: 0, stdout: "", stderr: "" },
+      ],
+    },
+    { sleep: (milliseconds) => delays.push(milliseconds) },
+  );
+
+  assert.equal(outcome.result.exitCode, 1);
+  assert.equal(outcome.cargo.filter((args) => args[0] === "publish").length, 1);
+  assert.deepEqual(
+    delays,
+    [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000, 30000, 30000, 30000, 30000, 30000, 30000],
+  );
+  assert.equal(
+    delays.reduce((total, delay) => total + delay, 0),
+    300000,
+  );
+  assert.equal(outcome.urls.length, 64);
+});
+
+test("stops when the timeout output does not identify a workspace upload", () => {
+  const { result, cargo } = publishWithFixture({
+    publishResults: [
+      { status: 1, stdout: "", stderr: cargoIndexTimeoutLog },
+      { status: 0, stdout: "", stderr: "" },
+    ],
+  });
+
+  assert.equal(result.exitCode, 1);
+  assert.equal(cargo.filter((args) => args[0] === "publish").length, 1);
+});
+
+test("the default index polling sleep is synchronous and bounded by its input", () => {
+  assert.equal(sleepSync(0), undefined);
+});
+
+test("does not retry a cargo publish failure outside the index-wait timeout", () => {
+  const { result, cargo, urls } = publishWithFixture({
+    publishResults: [
+      { status: 1, stdout: "", stderr: cargoUploadConflictLog },
+      { status: 0, stdout: "", stderr: "" },
+    ],
+  });
+
+  assert.equal(result.exitCode, 1);
+  assert.equal(cargo.filter((args) => args[0] === "publish").length, 1);
+  assert.equal(urls.length, 4);
+});
+
+test("bounds crates.io index-wait timeout retries", () => {
+  const timedOut = { status: 1, stdout: "", stderr: alphaIndexTimeoutLog };
+  const { result, cargo, urls } = publishWithFixture({
+    versions: (lookup) => (lookup < 4 ? {} : { alpha: ["1.2.3"] }),
+    publishResults: [timedOut, timedOut, timedOut, timedOut, timedOut, { status: 0 }],
+  });
+
+  assert.equal(result.exitCode, 1);
+  assert.equal(cargo.filter((args) => args[0] === "publish").length, 5);
+  assert.equal(urls.length, 20);
+});
+
 test("process wrappers use bounded UTF-8 output and propagate spawn errors", () => {
   const calls = [];
   const spawn = (command, args, options) => {
@@ -142,6 +351,39 @@ test("process wrappers use bounded UTF-8 output and propagate spawn errors", () 
   assert.equal(calls[1][2].encoding, "utf8");
   const missing = new Error("missing executable");
   assert.throws(() => curl([], { spawn: () => ({ error: missing }) }), /missing executable/);
+});
+
+test("publish forwards captured cargo stdout and stderr", () => {
+  const writes = [];
+  const stdoutWrite = process.stdout.write;
+  const stderrWrite = process.stderr.write;
+  const originalLog = console.log;
+  const mocks = harness(metadataFixture, {});
+  const runCargo = mocks.runCargo;
+  mocks.runCargo = (args) =>
+    args[0] === "publish"
+      ? { status: 0, stdout: "cargo out", stderr: "cargo err" }
+      : runCargo(args);
+  delete mocks.writeOutput;
+  process.stdout.write = (chunk) => {
+    writes.push(["stdout", String(chunk)]);
+    return true;
+  };
+  process.stderr.write = (chunk) => {
+    writes.push(["stderr", String(chunk)]);
+    return true;
+  };
+  console.log = () => {};
+  try {
+    assert.equal(publishCargo("1.2.3", mocks).exitCode, 0);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    console.log = originalLog;
+  }
+
+  assert.ok(writes.some(([stream, chunk]) => stream === "stdout" && chunk === "cargo out"));
+  assert.ok(writes.some(([stream, chunk]) => stream === "stderr" && chunk === "cargo err"));
 });
 
 test("fails when cargo metadata fails", () => {
@@ -208,6 +450,8 @@ test("the release workflow runs current publish tooling against the validated re
   const node = job.steps.find((step) => step.name === "Install Node.js");
   assert.match(node.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
   assert.equal(node.with["node-version"], 24);
+  const rust = job.steps.find((step) => step.name === "Install Rust");
+  assert.equal(rust.with.toolchain, "stable");
   const stepNames = job.steps.map((step) => step.name);
   assert.ok(
     stepNames.indexOf("Isolate Cargo publish tooling") <
