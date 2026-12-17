@@ -1,6 +1,7 @@
 use super::{describe_lines, RULE_ID, TARGET};
 use no_mistakes_rule_kernel::finding::RuleFinding;
 
+#[derive(Clone)]
 pub struct FileCoverage<'a> {
     file: &'a str,
     covered: usize,
@@ -28,6 +29,10 @@ impl<'a> FileCoverage<'a> {
 }
 
 impl FileCoverage<'_> {
+    pub fn file(&self) -> &str {
+        self.file
+    }
+
     fn misses(&self, raw: bool) -> usize {
         let count = self.missed.len() + if raw { self.excused.len() } else { 0 };
         if count <= self.allowance {
@@ -52,6 +57,35 @@ impl FileCoverage<'_> {
 }
 
 pub(super) fn evaluate_pool(
+    files: &[FileCoverage<'_>],
+    entry: Option<&str>,
+    min: u32,
+    message: Option<&str>,
+) -> (Vec<RuleFinding>, Vec<bool>) {
+    let findings = pool_findings(files, entry, min, message);
+    let mut used = vec![false; files.len()];
+    // Probe removals greedily in order against one working pool: once a
+    // removal is accepted the allowance stays zeroed, so two overlapping
+    // exceptions cannot each look removable only because the other still
+    // covers the shortfall.
+    let mut working = files.to_vec();
+    for index in 0..working.len() {
+        if working[index].allowance == 0
+            || (working[index].missed.is_empty() && working[index].excused.is_empty())
+        {
+            continue;
+        }
+        let allowance = working[index].allowance;
+        working[index].allowance = 0;
+        if pool_findings(&working, entry, min, message) != findings {
+            working[index].allowance = allowance;
+            used[index] = true;
+        }
+    }
+    (findings, used)
+}
+
+fn pool_findings(
     files: &[FileCoverage<'_>],
     entry: Option<&str>,
     min: u32,

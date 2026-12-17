@@ -1,4 +1,7 @@
 use super::check_json_snapshot::{assert_saved_fixture_report, rules_path};
+
+#[path = "cli_snapshot_coverage_patch_cases.rs"]
+mod cases;
 use git2::{IndexAddOption, Repository, Signature};
 
 pub(super) fn committed_base(base: &std::path::Path) -> tempfile::TempDir {
@@ -21,7 +24,15 @@ fn coverage_patch_json_matches_snapshot() {
     let patch = rules_path("coverage-patch", "fixture", "patch");
     let repository = committed_base(&base);
     let root = repository.path();
-    for file in ["src/main.ts", "src/no-report.ts", "src/deletion.ts"] {
+    for file in [
+        "src/main.ts",
+        "src/no-report.ts",
+        "src/deletion.ts",
+        "src/overlap-a.ts",
+        "src/overlap-b.ts",
+        "src/covered.ts",
+        "src/unproven.ts",
+    ] {
         std::fs::copy(patch.join(file), root.join(file)).unwrap();
     }
     let config =
@@ -58,6 +69,14 @@ fn coverage_patch_json_matches_snapshot() {
         "invalid-utf8",
         "threshold",
         "baseline",
+        "used-exception",
+        "unused-exception",
+        "redundant-exception",
+        "redundant-exception-file",
+        "overlapping-exceptions",
+        "unproven-diff",
+        "unproven-file",
+        "partial-exception",
         "missing",
         "malformed",
         "missing-input",
@@ -91,6 +110,7 @@ fn coverage_patch_json_matches_snapshot() {
     assert_eq!(results["invalid-exception"]["exitCode"], 2);
     assert_eq!(results["threshold"]["exitCode"], 0);
     assert_eq!(results["baseline"]["exitCode"], 0);
+    cases::assert_unused_exception_cases(&results);
     assert_eq!(results["outside"]["exitCode"], 0);
     for case in [
         "invalid-threshold",
@@ -441,47 +461,5 @@ fn coverage_patch_line_suppression_excuses_only_its_own_line() {
             .as_array()
             .unwrap()
             .is_empty());
-    }
-}
-
-#[test]
-fn coverage_patch_aggregate_check_json_snapshot() {
-    let base = rules_path("coverage-patch", "fixture", "aggregate/base");
-    let patch = rules_path("coverage-patch", "fixture", "aggregate/patch");
-    let repository = committed_base(&base);
-    let root = repository.path();
-    for file in ["small.ts", "large.ts", "excused.mts"] {
-        std::fs::copy(patch.join(file), root.join(file)).unwrap();
-    }
-    let cases = [
-        "default",
-        "diff",
-        "file",
-        "fail",
-        "overlap",
-        "named",
-        "invalid",
-        "partial",
-        "independent",
-        "excused",
-        "shadowed",
-    ]
-    .map(|case| (case, root.to_owned(), root.join(format!("{case}.yml"))));
-    let results = assert_saved_fixture_report("coverage_patch_aggregate", &cases, &[], &[]);
-    for case in ["default", "diff", "overlap", "excused", "shadowed"] {
-        assert_eq!(results[case]["exitCode"], 0, "{case}");
-    }
-    for case in ["file", "fail", "independent"] {
-        assert_eq!(results[case]["exitCode"], 1, "{case}");
-        let findings = results[case]["report"]["rules"].as_array().unwrap();
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0]["file"], "small.ts");
-        assert_eq!(findings[0]["uncoveredLines"], serde_json::json!([1]));
-    }
-    let message = results["fail"]["report"]["rules"][0]["message"]
-        .as_str()
-        .unwrap();
-    for detail in ["entry 1", "4/5", "large.ts 4/4", "small.ts 0/1"] {
-        assert!(message.contains(detail), "{message}");
     }
 }
