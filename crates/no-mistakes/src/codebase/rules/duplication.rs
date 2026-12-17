@@ -16,6 +16,7 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod bash_tokens;
 mod languages;
 mod prepare;
 use prepare::{prepare_file, Input, PreparedFile};

@@ -230,3 +230,25 @@ fn rust_declarations_and_overlaps_leave_disjoint_logic_matches() {
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0]["file"], "src/logic.rs");
 }
+
+#[test]
+fn bash_command_boundaries_match_snapshot() {
+    let root = rules_path("duplication", "fixture", "followups");
+    let result = assert_saved_fixture_report(
+        "duplication_bash_boundaries",
+        &[("bash", root.clone(), root.join("bash-boundaries.yml"))],
+        &[],
+        &["--include-suppressed"],
+    );
+    let rules = result["bash"]["report"]["rules"].as_array().unwrap();
+    let messages = rules
+        .iter()
+        .map(|finding| finding["message"].as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(messages.contains("b_comment.sh"));
+    assert!(messages.contains("c_semicolon.sh"));
+    assert!(messages.contains("b_continued.sh"));
+    assert!(messages.contains("after-dot/b_semicolon.sh:1–4 (17 matching tokens"));
+    assert!(!messages.contains("split/d_arguments.sh"));
+}
