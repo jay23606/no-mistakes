@@ -192,3 +192,63 @@ fn incomplete_message(report: &serde_json::Value) -> String {
     assert_eq!(incomplete[0]["consumer"], RULE);
     incomplete[0]["message"].as_str().unwrap().to_owned()
 }
+
+#[test]
+fn scenario_manifests_follow_scoped_imports() {
+    let root = rules_path(RULE, "fixture", "scenario-manifest");
+    let sibling = root.join("project/app");
+    let reports = assert_saved_fixture_report(
+        "postgres_sql_statement_policy_manifest_sibling",
+        &[("sibling", sibling.clone(), sibling.join("sibling.yml"))],
+        &[],
+        &[],
+    );
+    assert_eq!(reports["sibling"]["exitCode"], 0, "{reports}");
+    for (case, args) in [
+        ("local", &[][..]),
+        ("commonjs", &[][..]),
+        ("forced", &["--tsconfig", "forced.json"][..]),
+    ] {
+        let reports = assert_saved_fixture_report(
+            &format!("postgres_sql_statement_policy_manifest_{case}"),
+            &[(case, root.clone(), root.join(format!("{case}-query.yml")))],
+            &[],
+            args,
+        );
+        assert_eq!(reports[case]["exitCode"], 0, "{reports}");
+    }
+}
+
+#[test]
+fn scenario_manifests_preserve_redirect_alias_ownership() {
+    let root = rules_path(RULE, "fixture", "scenario-manifest");
+    let reports = assert_saved_fixture_report(
+        "postgres_sql_statement_policy_manifest_redirects",
+        &["redirect-only", "redirect-mixed"]
+            .map(|case| (case, root.clone(), root.join(format!("{case}.yml")))),
+        &[],
+        &[],
+    );
+    assert_eq!(reports["redirect-only"], reports["redirect-mixed"]);
+    assert_eq!(
+        reports["redirect-only"]["report"]["rules"][0]["file"],
+        "invalid.ts"
+    );
+}
+
+#[test]
+fn scenario_manifests_respect_broken_child_config() {
+    let root = rules_path(RULE, "fixture", "scenario-manifest");
+    let reports = assert_saved_fixture_report(
+        "postgres_sql_statement_policy_manifest_broken_child",
+        &[("broken", root.clone(), root.join("broken-child.yml"))],
+        &[],
+        &[],
+    );
+    let message = incomplete_message(&reports["broken"]);
+    assert!(
+        message.contains("project/shared/child/ids.mts"),
+        "{message}"
+    );
+    assert!(message.contains("@plans/local"), "{message}");
+}

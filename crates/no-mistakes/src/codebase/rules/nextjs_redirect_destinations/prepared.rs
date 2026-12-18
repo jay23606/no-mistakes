@@ -2,12 +2,17 @@ use crate::codebase::analysis_session::AnalysisSession;
 use crate::codebase::ts_resolver::{ScopedImportResolver, TsConfigCatalog};
 use crate::codebase::ts_source::SourceStore;
 use crate::config::v2::NoMistakesConfig;
+use crate::codebase::ts_resolver::{ImportResolverFacade, WorkspaceFallbackResolver};
+use crate::codebase::workspaces::IndexedWorkspaceMap;
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
 
 /// Borrowed ordinary project projection, prepared by the request boundary.
 #[doc(hidden)]
 pub struct PreparedConfigResolver<'a> {
     resolver: ScopedImportResolver<'a>,
+    workspace: Option<Arc<IndexedWorkspaceMap>>,
+    next: Option<ScopedImportResolver<'a>>,
 }
 
 impl<'a> PreparedConfigResolver<'a> {
@@ -19,12 +24,80 @@ impl<'a> PreparedConfigResolver<'a> {
     ) -> Self {
         let visible: crate::fx::PathSet = files.iter().cloned().collect();
         Self {
+            workspace: None,
+            next: None,
             resolver: ScopedImportResolver::new_in_session(catalog, &visible, session),
         }
     }
 
+    /// Prepare extra project ownership only for manifest imports. Ordinary
+    /// consumers retain the original catalog even when both rules are enabled.
+    #[doc(hidden)]
+    pub fn manifest_catalog(
+        root: &Path,
+        config: &NoMistakesConfig,
+        ordinary: &TsConfigCatalog,
+        sources: &SourceStore,
+        ordinary_roots: impl FnOnce() -> Vec<PathBuf>,
+        workspace: impl FnOnce() -> Arc<IndexedWorkspaceMap>,
+        paths: impl Fn(&Path) -> Arc<Vec<PathBuf>>,
+    ) -> Option<TsConfigCatalog> {
+        if ordinary.is_forced() {
+            return None;
+        }
+        let mut roots = super::super::postgres_sql_statement_policy::manifest_project_roots(root, config);
+        roots.retain(|project| project != root);
+        if roots.is_empty() {
+            return None;
+        }
+        let mut visible = paths(root);
+        for project in &roots {
+            if !project.starts_with(root) {
+                Arc::make_mut(&mut visible).extend(paths(project).iter().cloned());
+            }
+        }
+        // A failed config still blocks parent aliases. Seed the original
+        // candidates, including those that did not load successfully.
+        roots.extend(ordinary_roots());
+        Some(TsConfigCatalog::from_visible_and_sources_with_workspace(
+            root, &roots, &visible, sources, &workspace(),
+        ))
+    }
+
+    #[doc(hidden)]
+    pub fn for_request(
+        manifest_catalog: Option<&'a TsConfigCatalog>,
+        catalog: &'a TsConfigCatalog,
+        files: &[PathBuf],
+        session: &'a AnalysisSession,
+        config: &NoMistakesConfig,
+        manifest_inputs: impl FnOnce() -> (Arc<Vec<PathBuf>>, Arc<IndexedWorkspaceMap>),
+    ) -> Option<Self> {
+        let next = config.rule_configured(super::RULE_ID);
+        if !super::super::postgres_sql_statement_policy::needs_manifest_imports(config) {
+            return next.then(|| Self::new(catalog, files, session));
+        }
+        let (visible, workspace) = manifest_inputs();
+        // The snapshot includes skipped directories, while discovery can add
+        // explicitly included sibling projects outside the request root.
+        let paths: crate::fx::PathSet = visible.iter().chain(files).cloned().collect();
+        Some(Self {
+            resolver: ScopedImportResolver::new_in_session(manifest_catalog.unwrap_or(catalog), &paths, session),
+            workspace: Some(workspace),
+            next: next.then(|| Self::new(catalog, files, session).resolver),
+        })
+    }
+
+    pub(crate) fn imports(&self) -> Option<WorkspaceFallbackResolver<'_>> {
+        Some(WorkspaceFallbackResolver::new(
+            &self.resolver,
+            self.workspace.as_deref()?,
+            self.resolver.visible_files()?,
+        ))
+    }
+
     pub(super) fn resolve_alias(&self, specifier: &str, from: &Path) -> Option<Option<PathBuf>> {
-        self.resolver.resolve_path_alias(specifier, from)
+        self.next.as_ref().unwrap_or(&self.resolver).resolve_path_alias(specifier, from)
     }
 }
 
@@ -44,11 +117,18 @@ pub(crate) fn with_standalone<T>(
     // unrelated malformed manifests must not block config extraction.
     let workspace = crate::codebase::package_analysis::load_indexed_from_source_store(root, sources)
         .unwrap_or_default();
+    let workspace = Arc::new(workspace);
     let catalog = TsConfigCatalog::from_visible_and_sources_with_workspace(
         root, &roots, files, sources, &workspace,
     );
     let session = AnalysisSession::new(crate::diagnostics::current());
-    let resolver = PreparedConfigResolver::new(&catalog, files, &session);
+    let manifests = PreparedConfigResolver::manifest_catalog(
+        root, config, &catalog, sources, || roots, || Arc::clone(&workspace), |_| sources.inventory().paths(),
+    );
+    let resolver = PreparedConfigResolver::for_request(
+        manifests.as_ref(), &catalog, files, &session, config,
+        || (sources.inventory().paths(), workspace),
+    ).expect("standalone config resolver requires a configured consumer");
     run(&resolver)
 }
 

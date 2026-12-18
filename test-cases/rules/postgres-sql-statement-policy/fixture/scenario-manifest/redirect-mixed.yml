@@ -1,0 +1,27 @@
+projects:
+  app:
+    root: project/app
+  shared:
+    root: project/shared
+rules:
+  - rule: nextjs-redirect-destinations
+    scope: repository
+    options:
+      configPath: project/app/next.config.ts
+      appRoot: project/app/pages
+  - rule: nextjs-redirect-destinations
+    name: shared-redirects
+    projects: [shared]
+    options: {}
+  - rule: postgres-sql-statement-policy
+    projects: [app]
+    include: ["query.ts"]
+    options:
+      importSpecifier: "@example/db"
+      executorNames: [query]
+      bannedStatements: []
+      planEvidence:
+        shapes: [distinct]
+        scenarioManifests:
+          - file: project/app/nested.mts
+            binding: EXPLAIN_SCENARIO_IDS

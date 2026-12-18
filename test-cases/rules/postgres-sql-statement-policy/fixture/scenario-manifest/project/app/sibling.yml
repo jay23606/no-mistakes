@@ -1,0 +1,18 @@
+projects:
+  app:
+    root: .
+  shared:
+    root: ../shared
+rules:
+  - rule: postgres-sql-statement-policy
+    projects: [app, shared]
+    include: ["query.ts", "nested.mts", "local.mts"]
+    options:
+      importSpecifier: "@example/db"
+      executorNames: [query]
+      bannedStatements: []
+      planEvidence:
+        shapes: [distinct]
+        scenarioManifests:
+          - file: nested.mts
+            binding: EXPLAIN_SCENARIO_IDS
