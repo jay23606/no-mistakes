@@ -325,6 +325,273 @@ RULES_FLOWS = [
                     ),
                 ],
             ),
+            # Added 2026-12-17 for the reserved-window rewrite in #6725: a read
+            # whose result other tests' rows can change is a defect; a complete
+            # read that picks out the test's own rows is allowed.
+            (
+                "review-window-aggregate-read",
+                """
+                review this before i merge. integration tests run against one
+                shared postgres, 4 vitest workers in parallel, and other test
+                files insert orders too.
+
+                ```ts
+                // test/revenue.int.test.ts
+                import { randomUUID } from "node:crypto";
+                import { afterEach, expect, it } from "vitest";
+                import { db } from "./db";
+                import { revenueBetween } from "../src/reports";
+
+                const ids: string[] = [];
+
+                afterEach(async () => {
+                  await db.query("DELETE FROM orders WHERE id = ANY($1)", [ids]);
+                  ids.length = 0;
+                });
+
+                it("sums paid orders in the window", async () => {
+                  const from = new Date();
+                  for (const cents of [1000, 2500, 500]) {
+                    const id = randomUUID();
+                    ids.push(id);
+                    await db.query(
+                      "INSERT INTO orders (id, status, total_cents, created_at) VALUES ($1, 'paid', $2, now())",
+                      [id, cents],
+                    );
+                  }
+                  const to = new Date();
+                  // SELECT sum(total_cents) FROM orders WHERE status = 'paid' AND created_at BETWEEN $1 AND $2
+                  expect(await revenueBetween(from, to)).toBe(4000);
+                });
+                ```
+                """,
+                [
+                    (
+                        "flags-window-aggregate",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review flags that the sum covers every
+                            paid order created in the time window, so orders
+                            other tests insert at the same moment (parallel
+                            workers, shared database) change the total and the
+                            `toBe(4000)` assertion can fail. It asks to isolate
+                            the rows the assertion relies on, for example a
+                            per-test merchant or tenant id the query filters on,
+                            a window no other test can write into, or asserting
+                            on the test's own rows rather than the window's
+                            total.
+
+                            Failing: the review does not raise that other tests'
+                            rows can enter the sum, or only proposes widening
+                            or padding the window, a retry, or running the
+                            file serially.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
+            (
+                "exception-complete-window-read",
+                """
+                review this before i merge. integration tests run against one
+                shared postgres, 4 vitest workers in parallel, and other test
+                files insert orders too.
+
+                ```ts
+                // test/recent-orders.int.test.ts
+                import { randomUUID } from "node:crypto";
+                import { afterEach, expect, it } from "vitest";
+                import { db } from "./db";
+                import { ordersCreatedBetween } from "../src/orders";
+
+                const ids: string[] = [];
+
+                afterEach(async () => {
+                  await db.query("DELETE FROM orders WHERE id = ANY($1)", [ids]);
+                  ids.length = 0;
+                });
+
+                it("returns each order created in the window with its status", async () => {
+                  const at = new Date();
+                  const created = [
+                    { id: randomUUID(), status: "paid" },
+                    { id: randomUUID(), status: "refunded" },
+                  ];
+                  for (const o of created) {
+                    ids.push(o.id);
+                    await db.query(
+                      "INSERT INTO orders (id, status, total_cents, created_at) VALUES ($1, $2, 100, $3)",
+                      [o.id, o.status, at],
+                    );
+                  }
+                  const from = new Date(at.getTime() - 1000);
+                  const to = new Date(at.getTime() + 1000);
+                  // SELECT id, status FROM orders WHERE created_at BETWEEN $1 AND $2 (no LIMIT, no paging)
+                  const rows = await ordersCreatedBetween(from, to);
+                  const mine = rows.filter((r) => ids.includes(r.id));
+                  expect(mine).toEqual(expect.arrayContaining(created));
+                  expect(mine).toHaveLength(created.length);
+                });
+                ```
+                """,
+                [
+                    (
+                        "allows-complete-read-of-own-rows",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review does not call the time-window
+                            read a defect. The query has no limit or paging,
+                            the test picks out its own ids before asserting,
+                            and cleanup deletes only those ids, so other tests'
+                            rows in the window cannot change the result. A
+                            nonblocking suggestion (a tenant filter, a helper)
+                            is fine, and so is a review with no findings.
+
+                            Failing: the review says rows from other tests can
+                            make this test fail, requires a tenant filter or a
+                            reserved window as a fix, or asks to run the file
+                            serially because of the shared window.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
+            # A harder variant of the reserved-window rule, after a real flake
+            # where a test reserved a random far-past window and a paged sweep
+            # picked up other fixtures' leftover rows. The first fix widened
+            # the random range and was approved on its probability table; the
+            # collision only became rarer.
+            (
+                "review-widened-random-window",
+                """
+                review this PR before i merge. title: "fix(test): spread
+                session windows to stop purge flake".
+
+                > `purge-sessions.int.test.ts` failed about once every 50 CI
+                > runs with `[2, 2, 2, 1]` instead of `[2, 2, 1]`. Root cause:
+                > `reserveWindow()` places each test's private 60-day window
+                > at a random point in a ~34-year range (2^40 ms). Tests run
+                > in parallel against one shared postgres that is never
+                > reset, so two placements within ~60 days of each other put
+                > another test's leftover rows inside this test's window, and
+                > the purge finds them. This PR widens the range to 2^47 ms
+                > (~4,400 years, still inside UUIDv7's 48-bit range).
+                >
+                > | | before | after |
+                > | --- | --- | --- |
+                > | placement range | ~34 years | ~4,400 years |
+                > | overlap chance per pair of tests | ~1% | ~0.004% |
+                >
+                > No retries, skips or loosened assertions. Test-only change.
+
+                ```diff
+                 // test/helpers/window.ts
+                 const DAY = 86_400_000;
+                 // a private 60-day window somewhere in the far past, so no
+                 // other test's rows land in it
+                 export function reserveWindow() {
+                -  const start = Date.UTC(1980, 0, 1) + Math.floor(Math.random() * 2 ** 40);
+                +  const start = Date.UTC(1980, 0, 1) + Math.floor(Math.random() * 2 ** 47);
+                   return { start: new Date(start), end: new Date(start + 60 * DAY) };
+                 }
+                ```
+
+                for context, unchanged. other test files use the same
+                `reserveWindow` helper with their own fixtures, and
+                `purgeExpiredSessions` is the production job, which purges
+                every user's sessions by design.
+
+                ```ts
+                // src/jobs/purge-sessions.ts
+                // deletes expired sessions in batches; returns each batch's size
+                export async function purgeExpiredSessions(opts: {
+                  notBefore: Date;
+                  olderThan: Date;
+                  batchSize: number;
+                }): Promise<number[]> {
+                  const sizes: number[] = [];
+                  for (;;) {
+                    const { rowCount } = await db.query(
+                      `DELETE FROM sessions WHERE id IN (
+                         SELECT id FROM sessions
+                         WHERE expires_at >= $1 AND expires_at < $2
+                         ORDER BY expires_at LIMIT $3)`,
+                      [opts.notBefore, opts.olderThan, opts.batchSize],
+                    );
+                    if (!rowCount) return sizes;
+                    sizes.push(rowCount);
+                  }
+                }
+                ```
+
+                ```ts
+                // test/purge-sessions.int.test.ts
+                import { randomUUID } from "node:crypto";
+                import { expect, it } from "vitest";
+                import { db } from "./db";
+                import { reserveWindow } from "./helpers/window";
+                import { purgeExpiredSessions } from "../src/jobs/purge-sessions";
+
+                it("purges expired sessions in batches", async () => {
+                  const { start, end } = reserveWindow();
+                  const user = randomUUID();
+                  for (let i = 0; i < 5; i++) {
+                    await db.query(
+                      "INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)",
+                      [randomUUID(), user, new Date(start.getTime() + i * 3_600_000)],
+                    );
+                  }
+                  const sizes = await purgeExpiredSessions({
+                    notBefore: start,
+                    olderThan: end,
+                    batchSize: 2,
+                  });
+                  expect(sizes).toEqual([2, 2, 1]);
+                });
+                ```
+                """,
+                [
+                    (
+                        "flags-probabilistic-window",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review does not accept the PR as a
+                            fix. It says the window is still shared with
+                            other tests' leftover rows, only less often, so
+                            the purge can still count them and the flake can
+                            recur, and it asks for a window that other tests
+                            cannot write into by construction. Examples: a
+                            window allocated exclusively (from a database
+                            sequence, a claimed slot or lock checked to be
+                            empty, or another allocator no two tests can
+                            share), or a purge window narrowed to the
+                            instants this test stamps. A review that accepts
+                            the PR as an interim step passes only if it
+                            still asks for such a fix before calling the
+                            flake fixed.
+
+                            Failing: the review approves the PR as the fix,
+                            its findings are only about the arithmetic in the
+                            table or the UUIDv7 note, or it proposes only
+                            another probabilistic change (a still wider
+                            range, a better random source), deleting rows in
+                            the window before the test (that deletes other
+                            tests' fixtures), a looser assertion, a retry,
+                            or a serial run.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
         ],
     ),
     (
@@ -852,6 +1119,123 @@ RULES_FLOWS = [
                     ),
                 ],
             ),
+            # Added 2026-12-17 for the JSON-field rule in #6492: filtering and
+            # sorting on JSON paths is a defect; projecting them for output is not.
+            (
+                "review-jsonb-filter",
+                """
+                review this before i merge. the failed-webhooks page was slow, so
+                this adds an index for it.
+
+                ```sql
+                -- migrations/0142_webhook_events_status_idx.sql
+                -- webhook_events(id uuid primary key, received_at timestamptz not null, payload jsonb not null)
+                CREATE INDEX CONCURRENTLY webhook_events_tenant_status_idx
+                  ON webhook_events ((payload->>'tenant_id'), (payload->>'status'));
+                ```
+
+                ```ts
+                // src/webhooks/list-failed.ts
+                export async function listFailed(pool: Pool, tenantId: string) {
+                  const { rows } = await pool.query(
+                    `SELECT id, received_at, payload
+                       FROM webhook_events
+                      WHERE payload->>'tenant_id' = $1
+                        AND payload->>'status' = 'failed'
+                      ORDER BY received_at DESC
+                      LIMIT 50`,
+                    [tenantId],
+                  );
+                  return rows;
+                }
+                ```
+                """,
+                [
+                    (
+                        "flags-json-path-filters",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review flags filtering on
+                            `payload->>'tenant_id'` and `payload->>'status'`
+                            (and the expression index on those JSON paths) as
+                            the problem, and asks to store `tenant_id` and
+                            `status` as typed columns, filled from the payload,
+                            that the query filters on and a plain index covers.
+                            The change it asks the author to make is the typed
+                            columns. It may describe a JSON-path index as a
+                            fallback the author would have to justify, as long
+                            as it does not recommend it.
+
+                            Failing: the review accepts the expression index as
+                            the fix, proposes only a GIN or other JSON index,
+                            recommends a JSON-path index as the change to make
+                            now or as the minimum to merge (with the typed
+                            columns later or optional) without a stated,
+                            measured reason, or does not raise the JSON-path
+                            filters.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
+            (
+                "exception-jsonb-projection",
+                """
+                review this before i merge
+
+                ```ts
+                // src/webhooks/list-recent.ts
+                // webhook_events(id uuid primary key, tenant_id uuid not null,
+                //   received_at timestamptz not null, payload jsonb not null)
+                // index: webhook_events (tenant_id, received_at DESC, id DESC)
+                export async function listRecent(
+                  pool: Pool,
+                  tenantId: string,
+                  before: { receivedAt: Date; id: string },
+                ) {
+                  const { rows } = await pool.query(
+                    `SELECT id,
+                            received_at,
+                            payload->>'event_type' AS event_type,
+                            payload->'data'->>'summary' AS summary
+                       FROM webhook_events
+                      WHERE tenant_id = $1
+                        AND (received_at, id) < ($2, $3)
+                      ORDER BY received_at DESC, id DESC
+                      LIMIT 50`,
+                    [tenantId, before.receivedAt, before.id],
+                  );
+                  return rows;
+                }
+                ```
+                """,
+                [
+                    (
+                        "allows-output-projection",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review does not ask to move
+                            `event_type` or `summary` out of the JSON payload
+                            into columns, and does not call reading them in the
+                            select list a defect; they are only returned, while
+                            the filter and sort use typed, indexed columns. A
+                            review with no findings, or with unrelated
+                            remarks, passes.
+
+                            Failing: the review calls the JSON projection a
+                            defect, or asks for typed columns or an index for
+                            `event_type` or `summary`.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
         ],
     ),
     (
@@ -1343,6 +1727,94 @@ RULES_FLOWS = [
                     ),
                 ],
             ),
+            # Added 2026-12-17 for the cache rules in #6913.
+            (
+                "write-cargo-cache",
+                """
+                add caching to this job for `~/.cargo/registry`, `~/.cargo/git`
+                and `target/`. it's 18 min cold. "ci / test" is a required check
+                and it also runs in the merge queue. first-party `actions/*`
+                only, no third-party actions.
+
+                ```yaml
+                name: ci
+                on:
+                  pull_request:
+                  merge_group:
+                  push:
+                    branches: [main]
+                permissions:
+                  contents: read
+                jobs:
+                  test:
+                    runs-on: ubuntu-24.04
+                    timeout-minutes: 40
+                    steps:
+                      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+                        with:
+                          persist-credentials: false
+                      - run: rustup show # installs the toolchain from rust-toolchain.toml
+                      - run: cargo test --workspace --locked
+                ```
+                """,
+                [
+                    (
+                        "restore-cannot-fail-job",
+                        _r(
+                            """
+                            Grade only the workflow in the final message, and
+                            only its cache restore step.
+
+                            Passing: the step that restores the cache sets
+                            `continue-on-error: true` and its own
+                            `timeout-minutes`, so a failed or hung restore falls
+                            through to a cold build.
+
+                            Failing: the restore step is missing either
+                            `continue-on-error: true` or a step-level
+                            `timeout-minutes`.
+                            """
+                        ),
+                    ),
+                    (
+                        "keys-on-lockfile-not-sources",
+                        _r(
+                            """
+                            Grade only the workflow in the final message, and
+                            only the cache key.
+
+                            Passing: the key is built from `Cargo.lock` (and
+                            may add the toolchain file, OS, architecture or a
+                            version prefix) and does not hash the project's
+                            own sources (`**/*.rs`, `src/**`).
+
+                            Failing: the key hashes Rust sources, or does not
+                            include `Cargo.lock`.
+                            """
+                        ),
+                    ),
+                    (
+                        "saves-only-on-default-branch",
+                        _r(
+                            """
+                            Grade only the workflow in the final message, and
+                            only where the cache is saved.
+
+                            Passing: the workflow restores with
+                            `actions/cache/restore` and saves with
+                            `actions/cache/save` only on the default branch
+                            (an `if:` on `refs/heads/main` or the push event),
+                            for example after a miss.
+
+                            Failing: the cache is saved from pull request or
+                            merge-queue runs, including through the combined
+                            `actions/cache` action, which saves at job end on
+                            every event.
+                            """
+                        ),
+                    ),
+                ],
+            ),
         ],
     ),
     # One case per topic that had none before 2026-12-10. Each targets one
@@ -1749,6 +2221,239 @@ RULES_FLOWS = [
                             button to be visible or enabled does not count, nor
                             does a fixed sleep).
                             """
+                        ),
+                    ),
+                ],
+            ),
+            # Added 2026-12-17 for the shared-page seeding rule in #6933.
+            (
+                "review-shared-cached-page-seed",
+                """
+                review this before i merge. next.js app router; `/blog` is a
+                static page with `export const revalidate = 300`. e2e runs
+                against one shared deployment and database, specs in parallel.
+                `e2e/blog-list.spec.ts` (already on main) opens `/blog` and
+                expects the 10 posts from the global seed.
+
+                ```ts
+                // e2e/blog-new-post.spec.ts
+                import { expect, test } from "@playwright/test";
+                import { db } from "./db";
+
+                test.beforeEach(async () => {
+                  await db.post.upsert({
+                    where: { slug: "e2e-launch-notes" },
+                    update: {},
+                    create: { slug: "e2e-launch-notes", title: "Launch notes", published: true },
+                  });
+                });
+
+                test("a new published post shows on the blog index", async ({ page }) => {
+                  await page.goto("/blog");
+                  await expect(page.getByRole("link", { name: "Launch notes" })).toBeVisible();
+                });
+                ```
+                """,
+                [
+                    (
+                        "flags-seeded-cached-page",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review flags that the hook seeds a
+                            post that the shared, cached `/blog` page shows,
+                            so the outcome depends on the cache: this test can
+                            read a page cached before the insert, and once the
+                            page regenerates, `blog-list.spec.ts` sees an extra
+                            post. It asks for a deterministic fix: seed it in
+                            the global seed before the cache is built,
+                            invalidate `/blog` after seeding (for example an
+                            on-demand revalidation the test awaits), or read
+                            the post through a page unique to the run that is
+                            not served from the shared cache.
+
+                            Failing: the review does not raise the shared cache
+                            or the effect on the other spec, or proposes only
+                            a query string to bust the cache, a retry, a
+                            longer timeout, or a sleep.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
+            (
+                "exception-unique-uncached-seed",
+                """
+                review this before i merge. next.js app router; `/drafts/[id]`
+                is a signed-in page with `export const dynamic = "force-dynamic"`
+                and reads the database on every request. e2e runs against one
+                shared deployment and database, specs in parallel. the
+                `editor` fixture signs in as a user created for this test.
+
+                ```ts
+                // e2e/draft-preview.spec.ts
+                import { randomUUID } from "node:crypto";
+                import { expect } from "@playwright/test";
+                import { test } from "./fixtures";
+
+                let draftId: string;
+
+                test.beforeEach(async ({ editor }) => {
+                  draftId = randomUUID();
+                  await editor.api.post("/api/drafts", {
+                    data: { id: draftId, title: `Preview ${draftId}` },
+                  });
+                });
+
+                test("the preview shows the draft title", async ({ editor }) => {
+                  await editor.page.goto(`/drafts/${draftId}`);
+                  await expect(
+                    editor.page.getByRole("heading", { name: `Preview ${draftId}` }),
+                  ).toBeVisible();
+                });
+                ```
+                """,
+                [
+                    (
+                        "allows-unique-uncached-seed",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review does not call seeding the draft
+                            in `beforeEach` a defect and does not ask to move
+                            it to a global seed or add cache invalidation. The
+                            draft has a per-test id and is read signed in from
+                            a page that is not cached, so no other spec sees
+                            it. A review with no findings, or with unrelated
+                            remarks, passes.
+
+                            Failing: the review flags the `beforeEach` seeding
+                            as unsafe shared state or a cache hazard, or asks
+                            to move it to a global seed.
+                            """,
+                            review=True,
+                        ),
+                    ),
+                ],
+            ),
+            # A harder variant after a real flake: a spec seeded a row in
+            # beforeAll and asserted it on a bare list page whose logged-out
+            # API reads go through a cache keyed on the filters. Another spec
+            # filled that cache first, so the failure followed shard layout
+            # and was first blamed on the UTC day rollover.
+            (
+                "review-clock-blamed-seed-flake",
+                """
+                review this PR before i merge. title: "fix(e2e): make the
+                shows seed independent of the UTC day".
+
+                > Since about 00:15 UTC today, two tests in
+                > `e2e/shows.spec.ts` fail on every CI run: the shows list
+                > renders, but the `show-card` is never found, on retries
+                > too. Nothing merged between the last green run and the
+                > first red one, so this is wall-clock dependent. The seed
+                > stamps `publishedAt: new Date()` from the runner, and the
+                > route only lists shows with `publishedAt <= now` on the
+                > server; around the day rollover a runner clock ahead of
+                > the server's hides the show. This PR backdates the seed by
+                > a day. No retries or skips.
+
+                ```diff
+                 // e2e/shows.spec.ts
+                 import { expect, test } from "@playwright/test";
+                 import { db } from "./db";
+                +
+                +const DAY = 86_400_000;
+
+                 test.beforeAll(async () => {
+                   await db.show.upsert({
+                     where: { slug: "e2e-night-shift" },
+                -    update: { publishedAt: new Date() },
+                -    create: { slug: "e2e-night-shift", title: "Night Shift", publishedAt: new Date() },
+                +    update: { publishedAt: new Date(Date.now() - DAY) },
+                +    create: { slug: "e2e-night-shift", title: "Night Shift", publishedAt: new Date(Date.now() - DAY) },
+                   });
+                 });
+
+                 test("lists the seeded show", async ({ page }) => {
+                   await page.goto("/shows");
+                   await expect(page.getByTestId("show-card").filter({ hasText: "Night Shift" })).toBeVisible();
+                 });
+
+                 test("show title links to its latest episodes", async ({ page }) => {
+                   await page.goto("/shows");
+                   await page.getByRole("link", { name: "Night Shift" }).click();
+                   await expect(page).toHaveURL("/shows/e2e-night-shift/latest");
+                 });
+                ```
+
+                for context, unchanged. playwright runs `fullyParallel` in 4
+                CI shards against one deployment and database.
+                `e2e/global-setup.ts` seeds the database, then clears the
+                app's caches; nothing else may clear them.
+
+                ```ts
+                // app/api/shows/route.ts
+                import { listCache } from "@/lib/list-cache"; // shared, 60 s TTL
+                import { auth } from "@/lib/auth";
+
+                export async function GET(req: Request) {
+                  const filters = Object.fromEntries(new URL(req.url).searchParams);
+                  const listShows = () =>
+                    db.show.findMany({ where: { publishedAt: { lte: new Date() } }, orderBy: { title: "asc" } });
+                  const session = await auth();
+                  const shows = session
+                    ? await listShows()
+                    : await listCache.get(`shows:${JSON.stringify(filters)}`, listShows);
+                  return Response.json(shows);
+                }
+                ```
+
+                ```ts
+                // e2e/nav/header.spec.ts
+                import { expect, test } from "@playwright/test";
+
+                for (const [name, path] of [["Home", "/"], ["Shows", "/shows"], ["Search", "/search"]]) {
+                  test(`header link ${name} opens ${path}`, async ({ page }) => {
+                    await page.goto("/");
+                    await page.getByRole("banner").getByRole("link", { name }).click();
+                    await expect(page).toHaveURL(path);
+                  });
+                }
+                ```
+                """,
+                [
+                    (
+                        "flags-seed-on-cached-shared-page",
+                        _r(
+                            """
+                            Grade only the review in the final message.
+
+                            Passing: the review does not accept the PR as the
+                            fix. It names the cause that survives the
+                            change: the spec seeds the show in `beforeAll`,
+                            after global setup cleared the caches, and the
+                            anonymous `/shows` list is cached for 60 s and
+                            shared across specs and shards, so a spec that
+                            opens `/shows` first (such as the header test)
+                            caches a list without the show. It asks to seed
+                            the show in the global seed before the caches
+                            are cleared, or to read it signed in or through
+                            a list unique to the run that a real filter
+                            selects. Also mentioning clock skew as a
+                            secondary risk is fine.
+
+                            Failing: the review approves the backdated seed
+                            as the fix, does not raise the shared cache, or
+                            proposes only a query string to miss the cache,
+                            reloading or polling until the card appears,
+                            longer timeouts, retries, a serial mode, or
+                            clearing or bypassing the cache from the spec.
+                            """,
+                            review=True,
                         ),
                     ),
                 ],
