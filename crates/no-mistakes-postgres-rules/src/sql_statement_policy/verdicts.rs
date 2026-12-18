@@ -12,7 +12,7 @@ pub fn checks(opts: &CompiledOptions) -> Vec<String> {
     if opts
         .plan_evidence
         .as_ref()
-        .is_some_and(|o| o.has_scenarios())
+        .is_some_and(|o| o.has_scenarios() || o.has_manifests())
     {
         checks.push("plan-evidence".into());
     }
@@ -20,12 +20,34 @@ pub fn checks(opts: &CompiledOptions) -> Vec<String> {
     checks
 }
 
+/// Saved-plan and manifest results for one plan query, already separated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlanEvidenceCheck {
+    Satisfied,
+    Violation,
+    Unproven,
+}
+
+/// A saved-plan miss is definite. Marker uncertainty abstains only when the
+/// manifest applies to this shape and no saved-plan violation takes precedence.
+pub fn classify_plan_evidence(
+    scenario_violation: bool,
+    manifest_finding: bool,
+    marker_unproven: bool,
+) -> PlanEvidenceCheck {
+    if scenario_violation || (manifest_finding && !marker_unproven) {
+        PlanEvidenceCheck::Violation
+    } else if manifest_finding && marker_unproven {
+        PlanEvidenceCheck::Unproven
+    } else {
+        PlanEvidenceCheck::Satisfied
+    }
+}
+
 pub fn judge(
     check: &str,
     statement: &SqlStatementFileFacts,
-    plan_finding: impl Fn(
-        &no_mistakes_postgres_sql::statement_facts::SqlPlanQuery,
-    ) -> Option<no_mistakes_rule_kernel::finding::RuleFinding>,
+    plan_check: impl Fn(&no_mistakes_postgres_sql::statement_facts::SqlPlanQuery) -> PlanEvidenceCheck,
 ) -> SqlBranchJudgment {
     let violates = match check.split_once(':') {
         Some(("statement", kind)) => statement
@@ -40,14 +62,32 @@ pub fn judge(
             .clause_uses
             .iter()
             .any(|used| used.clause.name() == name),
-        None if check == "plan-evidence" => statement
-            .plan_queries
-            .iter()
-            .any(|query| plan_finding(query).is_some()),
+        None if check == "plan-evidence" => {
+            return plan_evidence_judgment(statement, plan_check);
+        }
         _ => false,
     };
     if violates {
         SqlBranchJudgment::violation(true)
+    } else {
+        SqlBranchJudgment::clear()
+    }
+}
+
+fn plan_evidence_judgment(
+    statement: &SqlStatementFileFacts,
+    plan_check: impl Fn(&no_mistakes_postgres_sql::statement_facts::SqlPlanQuery) -> PlanEvidenceCheck,
+) -> SqlBranchJudgment {
+    let mut unproven = false;
+    for query in &statement.plan_queries {
+        match plan_check(query) {
+            PlanEvidenceCheck::Violation => return SqlBranchJudgment::violation(true),
+            PlanEvidenceCheck::Unproven => unproven = true,
+            PlanEvidenceCheck::Satisfied => {}
+        }
+    }
+    if unproven {
+        SqlBranchJudgment::abstain("unproven-plan-scenario")
     } else {
         SqlBranchJudgment::clear()
     }

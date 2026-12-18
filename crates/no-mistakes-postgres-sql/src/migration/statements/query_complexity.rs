@@ -128,5 +128,48 @@ fn plan_scenario(line: usize, tokens: &[TokenWithSpan]) -> Option<String> {
     scenario
 }
 
+pub(crate) fn embedded_plan_scenario(tokens: &[TokenWithSpan], start: Location) -> Option<String> {
+    let mut index = tokens.partition_point(|token| token.span.start < start);
+    while index > 0 && matches!(tokens[index - 1].token, Token::Whitespace(_)) {
+        index -= 1;
+    }
+    for token in &tokens[index..] {
+        match &token.token {
+            Token::Whitespace(Whitespace::MultiLineComment(body)) => {
+                return scenario_id_from_block_comment(body);
+            }
+            Token::Whitespace(_) => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub(super) fn scenario_id_from_block_comment(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    // The tokenizer usually omits the outer delimiters. Strip a pair only when
+    // both ends are present, so a nested `/*` left after the real closer is
+    // not credited as the marker.
+    let body = if trimmed.starts_with("/*") && trimmed.ends_with("*/") {
+        trimmed
+            .strip_prefix("/*")
+            .unwrap_or(trimmed)
+            .strip_suffix("*/")
+            .unwrap_or(trimmed)
+            .trim()
+    } else {
+        trimmed
+    };
+    let rest = body.strip_prefix("plan-scenario:")?.trim();
+    valid_scenario_id(rest).then(|| rest.to_string())
+}
+
+fn valid_scenario_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 #[cfg(all(test, any(nm_shard_all, nm_shard_0)))]
 mod tests;
