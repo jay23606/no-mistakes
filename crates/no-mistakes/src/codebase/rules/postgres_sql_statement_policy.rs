@@ -59,6 +59,39 @@ pub(crate) fn check_with_files_sources_and_facts(
     sources: &crate::codebase::ts_source::SourceStore,
     facts: &crate::codebase::check_facts::CheckFactMap,
 ) -> Result<Vec<RuleFinding>> {
+    let scope = manifest::Scope {
+        files: all_files,
+        session: None,
+    };
+    check_in_scope(root, config, all_files, sources, facts, &scope)
+}
+
+/// `visible` is the request's repository-wide path inventory, used only to
+/// resolve manifest imports; `all_files` stays the rule's SQL candidate list.
+pub(crate) fn check_with_files_sources_facts_and_visibility(
+    root: &Path,
+    config: &NoMistakesConfig,
+    all_files: &[PathBuf],
+    sources: &crate::codebase::ts_source::SourceStore,
+    facts: &crate::codebase::check_facts::CheckFactMap,
+    visible: &[PathBuf],
+    session: &crate::codebase::analysis_session::AnalysisSession,
+) -> Result<Vec<RuleFinding>> {
+    let scope = manifest::Scope {
+        files: visible,
+        session: Some(session),
+    };
+    check_in_scope(root, config, all_files, sources, facts, &scope)
+}
+
+fn check_in_scope(
+    root: &Path,
+    config: &NoMistakesConfig,
+    all_files: &[PathBuf],
+    sources: &crate::codebase::ts_source::SourceStore,
+    facts: &crate::codebase::check_facts::CheckFactMap,
+    scope: &manifest::Scope<'_>,
+) -> Result<Vec<RuleFinding>> {
     let mut findings = super::PostgresFindings::default();
     for (index, rule) in config.rule_applications(RULE_ID).into_iter().enumerate() {
         let opts: Options = rule.try_rule_options()?;
@@ -78,6 +111,7 @@ pub(crate) fn check_with_files_sources_and_facts(
             &compiled,
             &files,
             sources,
+            scope,
             view.as_ref()
                 .map_or(facts as &dyn SqlFactContext, |view| view),
         )?);
