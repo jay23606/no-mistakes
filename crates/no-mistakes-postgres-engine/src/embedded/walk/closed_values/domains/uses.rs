@@ -3,6 +3,7 @@ use super::{
     FxHashMap, FxHashSet, IdentifierReference, Statement, TSTypeQuery, TemplateLiteral,
 };
 use oxc_ast_visit::{walk, Visit};
+mod finds;
 // Unknown uses can mutate the array through aliases, even after a function's
 // declaration. Admit only the exact reads modeled by this analysis.
 #[derive(Default)]
@@ -53,11 +54,15 @@ impl<'a> Visit<'a> for Uses {
             if decl.kind.is_const() {
                 self.allow(&s.right);
             }
-            if let Some(BindingPattern::BindingIdentifier(id)) =
-                decl.declarations.first().map(|d| &d.id)
+            // A destructured element may hold an object, so each bound name
+            // counts as the element: writing through it changes the array.
+            for name in decl
+                .declarations
+                .first()
+                .map_or_else(Vec::new, |d| super::binding_names(&d.id))
             {
                 self.elements.push((
-                    id.name.to_string(),
+                    name.to_string(),
                     s.span.start,
                     s.span.end,
                     xs.name.to_string(),
@@ -101,6 +106,7 @@ impl<'a> Visit<'a> for Uses {
                 }
             }
         }
+        let found = self.elements.len();
         for pair in stmts.windows(2) {
             if let Some((start, check, end)) = find::guard(&pair[0], &pair[1]) {
                 self.guards.insert(start, end);
@@ -126,6 +132,7 @@ impl<'a> Visit<'a> for Uses {
                 }
             }
         }
+        self.destructured_finds(stmts, found);
         walk::walk_statements(self, stmts);
     }
 }

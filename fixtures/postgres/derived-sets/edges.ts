@@ -1,0 +1,204 @@
+import { query } from '@example/db'
+
+const ROOT = [
+  { table: 'a_votes', live: true, kind: 'x' },
+  { table: 'b_votes', live: false, kind: 'y' },
+] as const
+const EFFECTFUL = [{ table: 'a_votes', live: true, kind: 'x' }] as const
+const SECOND = [{ table: 'a_votes' }] as const
+let LATER = [{ table: 'a_votes' }]
+const MUTATED = [{ table: 'a_votes' }]
+MUTATED.push({ table: 'b_votes' })
+
+// Each set is built from ROOT. The expansions are bounded, so only the sets that cannot be closed report.
+
+const FILTER_EQ = [...ROOT.filter(c => c.kind === 'x').map(c => ({ table: c.table }))]
+for (const row of FILTER_EQ) await query(`SELECT 1 FROM ${row.table}`)
+const FILTER_NE = [...ROOT.filter(c => c.kind !== 'x').map(c => ({ table: c.table }))]
+for (const row of FILTER_NE) await query(`SELECT 1 FROM ${row.table}`)
+const FILTER_NOT = [...ROOT.filter(c => !c.live)]
+for (const row of FILTER_NOT) await query(`SELECT 1 FROM ${row.table}`)
+const FILTER_AND = [...ROOT.filter(c => c.live && c.kind === 'x')]
+for (const row of FILTER_AND) await query(`SELECT 1 FROM ${row.table}`)
+const FILTER_OR = [...ROOT.filter(c => c.live || c.kind === 'y')]
+for (const row of FILTER_OR) await query(`SELECT 1 FROM ${row.table}`)
+const FLAT_PLAIN = [...ROOT.flatMap(c => ({ table: c.table }))]
+for (const row of FLAT_PLAIN) await query(`SELECT 1 FROM ${row.table}`)
+const FLAT_PAIR = [...ROOT.flatMap(c => [{ table: c.table }, { table: c.table }])]
+for (const row of FLAT_PAIR) await query(`SELECT 1 FROM ${row.table}`)
+const BARE = [...ROOT.map(c => c)]
+for (const row of BARE) await query(`SELECT 1 FROM ${row.table}`)
+const CHAINED = [...ROOT.filter(c => c.live).map(c => ({ table: c.table }))]
+for (const row of CHAINED) await query(`SELECT 1 FROM ${row.table}`)
+const SLICED = [...EFFECTFUL.slice(0)]
+for (const row of SLICED) await query(`SELECT 1 FROM ${row.table}`)
+const FUNCTION_EXPR = [...EFFECTFUL.map(function (c) { return c })]
+for (const row of FUNCTION_EXPR) await query(`SELECT 1 FROM ${row.table}`)
+const TWO_ARGS = [...EFFECTFUL.map(c => c, null)]
+for (const row of TWO_ARGS) await query(`SELECT 1 FROM ${row.table}`)
+const NO_ARGS = [...EFFECTFUL.map()]
+for (const row of NO_ARGS) await query(`SELECT 1 FROM ${row.table}`)
+const DESTRUCTURED = [...ROOT.map(({ table }) => ({ table }))]
+for (const row of DESTRUCTURED) await query(`SELECT 1 FROM ${row.table}`)
+const TWO_PARAMS = [...ROOT.map((c, i) => c)]
+for (const row of TWO_PARAMS) await query(`SELECT 1 FROM ${row.table}`)
+const NON_BOOLEAN_FILTER = [...ROOT.filter(c => c.kind)]
+for (const row of NON_BOOLEAN_FILTER) await query(`SELECT 1 FROM ${row.table}`)
+const MISSING_FIELD = [...ROOT.map(c => ({ table: c.nope }))]
+for (const row of MISSING_FIELD) await query(`SELECT 1 FROM ${row.table}`)
+const FIELD_OF_STRING = [...ROOT.map(c => ({ table: c.table.length }))]
+for (const row of FIELD_OF_STRING) await query(`SELECT 1 FROM ${row.table}`)
+const OPTIONAL_FIELD = [...ROOT.map(c => ({ table: c?.table }))]
+for (const row of OPTIONAL_FIELD) await query(`SELECT 1 FROM ${row.table}`)
+const OBJECT_SPREAD = [...ROOT.map(c => ({ ...c }))]
+for (const row of OBJECT_SPREAD) await query(`SELECT 1 FROM ${row.table}`)
+const COMPUTED_KEY = [...ROOT.map(c => ({ [c.table]: c.table }))]
+for (const row of COMPUTED_KEY) await query(`SELECT 1 FROM ${row.table}`)
+const TEMPLATE_OF_BOOLEAN = [...ROOT.map(c => ({ table: `${c.live}` }))]
+for (const row of TEMPLATE_OF_BOOLEAN) await query(`SELECT 1 FROM ${row.table}`)
+const MIXED_COMPARE = [...ROOT.filter(c => c.kind === c.live)]
+for (const row of MIXED_COMPARE) await query(`SELECT 1 FROM ${row.table}`)
+const NULLISH = [...ROOT.filter(c => c.live ?? true)]
+for (const row of NULLISH) await query(`SELECT 1 FROM ${row.table}`)
+const LOOSE_EQUALS = [...ROOT.filter(c => c.kind == 'x')]
+for (const row of LOOSE_EQUALS) await query(`SELECT 1 FROM ${row.table}`)
+const NUMBER_RESULT = [...ROOT.map(c => 1)]
+for (const row of NUMBER_RESULT) await query(`SELECT 1 FROM ${row.table}`)
+const CONDITION_NOT_BOOLEAN = [...ROOT.map(c => (c.kind ? c : c))]
+for (const row of CONDITION_NOT_BOOLEAN) await query(`SELECT 1 FROM ${row.table}`)
+const ARRAY_SPREAD_IN_CALLBACK = [...ROOT.flatMap(c => [...[c]])]
+for (const row of ARRAY_SPREAD_IN_CALLBACK) await query(`SELECT 1 FROM ${row.table}`)
+const OTHER_ROOT = [...LATER.map(c => c)]
+for (const row of OTHER_ROOT) await query(`SELECT 1 FROM ${row.table}`)
+const CONDITIONAL_ROOT = [...(true ? SECOND : SECOND).map(c => c)]
+for (const row of CONDITIONAL_ROOT) await query(`SELECT 1 FROM ${row.table}`)
+const NESTED_ROWS = [...ROOT.map(c => [c.table])]
+for (const row of NESTED_ROWS) await query(`SELECT 1 FROM ${row.table}`)
+const EMPTY_SET = [...ROOT.filter(c => false)]
+for (const row of EMPTY_SET) await query(`SELECT 1 FROM ${row.table}`)
+const FROM_MUTATED = [...MUTATED.map(c => c)]
+for (const row of FROM_MUTATED) await query(`SELECT 1 FROM ${row.table}`)
+
+const HOLEY = [...ROOT.map(c => c), , ]
+for (const row of HOLEY) await query(`SELECT 1 FROM ${row.table}`)
+declare function build(): { table: string }[]
+const CALLED_SPREAD = [...build()]
+for (const row of CALLED_SPREAD) await query(`SELECT 1 FROM ${row.table}`)
+const COMBINED = [...FILTER_EQ, { table: 'a_votes' }]
+for (const row of COMBINED) await query(`SELECT 1 FROM ${row.table}`)
+
+// A filter keeps the root's own objects, so exporting it exports the root too.
+export const KEPT = [...ROOT.filter(c => c.live)]
+export async function lookupRoot(name: string) {
+  const hit = ROOT.find(c => c.table === name)
+  if (!hit) return
+  await query(`SELECT 1 FROM ${hit.table}`)
+}
+
+// Destructuring forms after a found row.
+const FOUND = [{ table: 'a_votes', column: 'a_id' }, { table: 'b_votes', column: 'b_id' }]
+const SPLIT = [{ table: 'a_votes', column: 'a_id' }]
+export async function renamed(name: string) {
+  const hit = FOUND.find(c => c.table === name)
+  if (!hit) throw new Error('missing')
+  const { table: target } = hit
+  await query(`SELECT 1 FROM ${target}`)
+}
+export async function withRest(name: string) {
+  const hit = SPLIT.find(c => c.table === name)
+  if (!hit) throw new Error('missing')
+  const { table, ...rest } = hit
+  await query(`SELECT 1 FROM ${table}`, [rest])
+}
+export async function plainObject(object: { table: string }) {
+  const { table } = object
+  await query(`SELECT 1 FROM ${table}`)
+}
+
+// A method that can write to its root is not a read-only chain.
+const FILL_ROOT = [{ table: 'a_votes' }]
+const FILLED = [...FILL_ROOT.fill({ table: 'b_votes' }).map(c => c)]
+for (const row of FILL_ROOT) await query(`SELECT 1 FROM ${row.table}`)
+
+// A callback that returns a nested object shares it with the root.
+const NESTED_ROOT = [{ cfg: { table: 'a_votes' } }]
+const SHARED_COPY = [...NESTED_ROOT.map(r => ({ table: r.cfg.table, cfg: r.cfg }))]
+SHARED_COPY[0].cfg.table = 'b_votes'
+const READ_ONLY = [...NESTED_ROOT.map(r => ({ table: r.cfg.table }))]
+for (const row of READ_ONLY) await query(`SELECT 1 FROM ${row.table}`)
+
+// A destructured name that holds an object is not a plain field read.
+const WITH_OBJECT = [...NESTED_ROOT.map(r => ({ table: r.cfg.table, config: r.cfg }))]
+export async function keepsObject(name: string) {
+  const hit = WITH_OBJECT.find(c => c.table === name)
+  if (!hit) return
+  const { table, config } = hit
+  config.table = 'b_votes'
+  await query(`SELECT 1 FROM ${table}`)
+}
+
+// A callback that writes through its element makes the root unsafe, even
+// though the spread is rejected.
+const WRITTEN_ROOT = [{ table: 'a_votes' }]
+const WRITER = [...WRITTEN_ROOT.map(c => { c.table = 'b_votes'; return c })]
+for (const row of WRITTEN_ROOT) await query(`SELECT 1 FROM ${row.table}`)
+
+// A flatMap that returns a field of its element shares the root's objects.
+const ITEMS_ROOT = [{ items: [{ table: 'a_votes' }] }]
+const FLAT_SHARED = [...ITEMS_ROOT.flatMap(r => r.items)]
+FLAT_SHARED[0].table = 'b_votes'
+const FLAT_COPY = [...ITEMS_ROOT.flatMap(r => r.items)]
+for (const row of FLAT_COPY) await query(`SELECT 1 FROM ${row.table}`)
+
+// Doubling a one-member set stays bounded.
+const SEED = ['a']
+const DOUBLED = [
+  ...SEED.map(x => `${x}${x}`).map(x => `${x}${x}`).map(x => `${x}${x}`).map(x => `${x}${x}`)
+    .map(x => `${x}${x}`).map(x => `${x}${x}`).map(x => `${x}${x}`).map(x => `${x}${x}`)
+    .map(x => `${x}${x}`).map(x => `${x}${x}`),
+]
+for (const name of DOUBLED) await query(`SELECT 1 FROM ${name}`)
+
+// A write through a destructured loop element reaches the array.
+const LOOP_ROOT = [{ cfg: { table: 'a_votes' } }]
+for (const { cfg } of LOOP_ROOT) cfg.table = 'b_votes'
+const FROM_LOOP = [...LOOP_ROOT.map(r => ({ table: r.cfg.table }))]
+for (const row of FROM_LOOP) await query(`SELECT 1 FROM ${row.table}`)
+
+// The last of two equal keys wins, and a rest parameter is not an element.
+const DUPLICATE_KEY = [...ROOT.map(c => ({ table: 'a_votes', table: c.live }))]
+for (const row of DUPLICATE_KEY) await query(`SELECT 1 FROM ${row.table}`)
+const REST_PARAM = [...ROOT.map((...c) => c)]
+for (const row of REST_PARAM) await query(`SELECT 1 FROM ${row.table}`)
+
+// A rejected block body can still return its element, which aliases the root.
+const BLOCK_ROOT = [{ table: 'a_votes' }]
+const BLOCK_ALIAS = [...BLOCK_ROOT.map(c => { return c })]
+BLOCK_ALIAS[0].table = 'b_votes'
+const BLOCK_COPY = [...BLOCK_ROOT.map(c => ({ table: c.table }))]
+for (const row of BLOCK_COPY) await query(`SELECT 1 FROM ${row.table}`)
+
+// A call under `!` can write through the element.
+declare function retarget(row: { table: string }): boolean
+const NEGATED_ROOT = [{ table: 'a_votes' }]
+const NEGATED = [...NEGATED_ROOT.filter(c => !retarget(c))]
+for (const row of NEGATED_ROOT) await query(`SELECT 1 FROM ${row.table}`)
+
+// A projection of primitive fields copies them, so exporting it leaves its root
+// and the sibling set built from that root provable.
+const PRIM_ROOT = [{ table: 'a_votes' }, { table: 'b_votes' }]
+export const PRIM_EXPORTED = [...PRIM_ROOT.map(c => ({ table: c.table }))]
+const PRIM_SIBLING = [...PRIM_ROOT.map(c => ({ table: ({ t: c.table }).t }))]
+export async function primitiveSibling(name: string) {
+  const found = PRIM_SIBLING.find(c => c.table === name)
+  if (!found) return
+  await query(`SELECT 1 FROM ${found.table}`)
+}
+// Control: returning the element itself shares it, so an exported copy exports the root.
+const ALIAS_ROOT = [{ table: 'a_votes' }, { table: 'b_votes' }]
+export const ALIAS_EXPORTED = [...ALIAS_ROOT.map(c => c)]
+export async function aliasRoot(name: string) {
+  const found = ALIAS_ROOT.find(c => c.table === name)
+  if (!found) return
+  await query(`SELECT 1 FROM ${found.table}`)
+}
