@@ -118,6 +118,7 @@ fn named_duplicates_only_conflict_across_documents() {
     let root = fixture("names-duplicate");
     let a = root.join(".no-mistakes/rules/a.yml");
     let b = root.join(".no-mistakes/rules/b.yml");
+    // Other rules may repeat a name in one file; only shrink-only rows may not.
     assert_eq!(
         load_v2_config_with_path_from_visible(&root, None, std::slice::from_ref(&a))
             .unwrap()
@@ -129,7 +130,10 @@ fn named_duplicates_only_conflict_across_documents() {
     let error = load_v2_config_with_path_from_visible(&root, None, &[a, b])
         .unwrap_err()
         .to_string();
-    assert!(error.contains("rules/a.yml") && error.contains("rules/b.yml"));
+    assert!(
+        error.contains("rules/a.yml:") && error.contains("rules/b.yml:"),
+        "{error}"
+    );
 }
 
 #[test]
