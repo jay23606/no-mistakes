@@ -43,7 +43,15 @@ impl<'a> ScopeVisitor<'a> {
             }
         }
         resolve::initialize_vars(declaration, self);
+        let previous_choice = self.member_query_proof.immutable_choice;
+        self.member_query_proof.immutable_choice = matches!(
+            declaration.kind,
+            ast::VariableDeclarationKind::Const
+                | ast::VariableDeclarationKind::Using
+                | ast::VariableDeclarationKind::AwaitUsing
+        );
         walk::walk_variable_declaration(self, declaration);
+        self.member_query_proof.immutable_choice = previous_choice;
         self.declaring_const = previous;
         self.declaring_plain_const = previous_plain;
     }

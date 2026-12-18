@@ -61,6 +61,8 @@ pub(super) type UndeclaredReceiverTypes = HashMap<String, super::UndeclaredExecu
 /// Binding name to the source spans in which it is an executor.
 #[derive(Debug, Default)]
 pub struct ScopedExecutors {
+    pub(super) factories: std::collections::HashSet<String>,
+    pub(super) provisional_factories: HashMap<String, Vec<u32>>,
     pub(super) parameters: super::receiver_types::Parameters,
     spans: HashMap<String, Vec<Span>>,
     pub(super) transactions: HashMap<String, Vec<Span>>,
@@ -120,6 +122,8 @@ pub fn collect(program: &Program<'_>, options: &EmbeddedSqlOptions) -> ScopedCol
             visitor.finish_parameters(program, options);
         }
     }
+    visitor.found.factories = visitor.factories;
+    visitor.found.provisional_factories = visitor.provisional_factories;
     ScopedCollection {
         executors: visitor.found,
         candidates,
