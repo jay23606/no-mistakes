@@ -1,0 +1,193 @@
+use super::scope::Handle;
+use super::Flow;
+use syn::visit::Visit;
+use syn::{
+    Block, Expr, ExprAssign, ExprAsync, ExprAwait, ExprBinary, ExprCall, ExprClosure, ExprForLoop,
+    ExprIf, ExprLoop, ExprMatch, ExprReturn, ExprWhile, ImplItemFn, ItemFn, ItemImpl, ItemMod,
+    Local, TraitItemFn,
+};
+
+impl<'ast> Visit<'ast> for Flow<'_> {
+    fn visit_item_mod(&mut self, module: &'ast ItemMod) {
+        let Some((_, items)) = &module.content else {
+            return;
+        };
+        let nested = self.bindings.nested(items, &self.locals);
+        let bindings = std::mem::replace(&mut self.bindings, nested);
+        let helpers = std::mem::replace(&mut self.helpers, super::helpers::collect(items));
+        let locals = std::mem::take(&mut self.locals);
+        syn::visit::visit_item_mod(self, module);
+        self.locals = locals;
+        self.helpers = helpers;
+        self.bindings = bindings;
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast ItemFn) {
+        self.enter(&item.sig, &item.block);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
+        self.locals
+            .push(crate::prepared::rust_sql::bindings::Bindings::generics(
+                &item.generics,
+            ));
+        syn::visit::visit_item_impl(self, item);
+        self.locals.pop();
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast ImplItemFn) {
+        self.enter(&item.sig, &item.block);
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast TraitItemFn) {
+        if let Some(body) = &item.default {
+            self.enter(&item.sig, body);
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast Block) {
+        self.scopes.push(std::collections::BTreeMap::new());
+        let dead = self.dead;
+        self.dead = false;
+        for stmt in &block.stmts {
+            if self.dead {
+                break;
+            }
+            self.visit_stmt(stmt);
+        }
+        let ended = self.dead;
+        self.dead = dead || ended;
+        self.scopes.pop();
+    }
+
+    fn visit_local(&mut self, local: &'ast Local) {
+        syn::visit::visit_local(self, local);
+        if !self.dead {
+            self.bind_local(local);
+        }
+    }
+
+    fn visit_expr_await(&mut self, expr: &'ast ExprAwait) {
+        if let Expr::MethodCall(call) = peel(&expr.base) {
+            if matches!(call.method.to_string().as_str(), "commit" | "rollback") {
+                if let Some(Handle::Transaction { id, .. }) =
+                    super::scope::place_handle(&self.scopes, &call.receiver)
+                {
+                    super::scope::close_id(&mut self.scopes, id);
+                }
+            }
+        }
+        if self.in_fn && !self.dead {
+            super::apply::note_await(
+                &self.scopes,
+                &self.bindings,
+                &self.locals,
+                &self.helpers,
+                self.calls,
+                &self.starts,
+                self.function,
+                self.depth == 0 && !self.may_exit,
+                expr,
+            );
+        }
+        syn::visit::visit_expr_await(self, expr);
+    }
+
+    fn visit_expr_return(&mut self, expr: &'ast ExprReturn) {
+        syn::visit::visit_expr_return(self, expr);
+        self.dead = true;
+    }
+
+    fn visit_expr_assign(&mut self, expr: &'ast ExprAssign) {
+        syn::visit::visit_expr_assign(self, expr);
+        let Expr::Path(path) = &*expr.left else {
+            return;
+        };
+        let Some(name) = path.path.get_ident() else {
+            return;
+        };
+        let handle = self.classified(&expr.right);
+        if let Some(source) = super::scope::moved_name(&expr.right) {
+            if name != source.as_str() && matches!(handle, Handle::Transaction { .. }) {
+                super::scope::close_name(&mut self.scopes, &source);
+            }
+        }
+        super::scope::replace(&mut self.scopes, &name.to_string(), handle);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if self.in_fn && !self.dead && is_drop(self, call) {
+            if let Some(arg) = call.args.first().and_then(super::scope::moved_name) {
+                if let Some(Handle::Transaction { id, .. }) =
+                    super::scope::lookup(&self.scopes, &arg)
+                {
+                    super::scope::close_id(&mut self.scopes, id);
+                }
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_if(&mut self, expr: &'ast ExprIf) {
+        super::control::visit_if(self, expr);
+    }
+
+    fn visit_expr_loop(&mut self, expr: &'ast ExprLoop) {
+        super::control::isolate(self, |flow| syn::visit::visit_expr_loop(flow, expr));
+    }
+
+    fn visit_expr_for_loop(&mut self, expr: &'ast ExprForLoop) {
+        super::control::visit_for(self, expr);
+    }
+
+    fn visit_expr_while(&mut self, expr: &'ast ExprWhile) {
+        super::control::visit_while(self, expr);
+    }
+
+    fn visit_expr_match(&mut self, expr: &'ast ExprMatch) {
+        super::control::visit_match(self, expr);
+    }
+
+    fn visit_expr_closure(&mut self, expr: &'ast ExprClosure) {
+        self.locals
+            .push(crate::prepared::rust_sql::bindings::Bindings::closure(expr));
+        super::control::isolate(self, |flow| syn::visit::visit_expr_closure(flow, expr));
+        self.locals.pop();
+    }
+
+    fn visit_expr_async(&mut self, expr: &'ast ExprAsync) {
+        super::control::isolate(self, |flow| syn::visit::visit_expr_async(flow, expr));
+    }
+
+    fn visit_expr_binary(&mut self, expr: &'ast ExprBinary) {
+        if matches!(expr.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) {
+            self.visit_expr(&expr.left);
+            if !self.dead {
+                super::control::isolate(self, |flow| flow.visit_expr(&expr.right));
+            }
+            return;
+        }
+        syn::visit::visit_expr_binary(self, expr);
+        super::control::compound_assign(self, expr);
+    }
+}
+
+fn peel(expr: &Expr) -> &Expr {
+    match expr {
+        Expr::Try(inner) => peel(&inner.expr),
+        Expr::Paren(inner) => peel(&inner.expr),
+        other => other,
+    }
+}
+
+fn is_drop(flow: &Flow<'_>, call: &ExprCall) -> bool {
+    let Some(path) = crate::prepared::rust_sql::callee::path(&call.func) else {
+        return false;
+    };
+    let Some(name) = path.get_ident() else {
+        return false;
+    };
+    name == "drop"
+        && !flow.locals.iter().any(|scope| scope.shadows("drop"))
+        && crate::prepared::rust_sql::resolve(&flow.bindings, &flow.locals, path, false).is_none()
+}

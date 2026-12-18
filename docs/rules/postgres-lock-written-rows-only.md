@@ -20,6 +20,22 @@ check already acquires the required parent KEY SHARE lock.
 | `share-lock-then-write` | A known `FOR SHARE` followed by an update or delete, or `FOR KEY SHARE` followed by a delete or an update to a schema-proven key column, on the same row in the same transaction. | Choose a lock mode that matches the write, or use the conditional write directly. |
 | `redundant-prelock` | Advisory-only: a discarded `SELECT 1 FOR UPDATE` immediately precedes a conditional write with the same provable key. | Remove the unused pre-lock and let the conditional write decide the race. |
 
+<!-- cspell:ignore sqlx -->
+
+Configured Rust SQLx calls use the same checks when `importSpecifier` is
+`sqlx` and `executorNames` is nonempty. A proof requires an awaited `fetch`
+or `execute` on a local `begin().await` or a `&mut sqlx::Transaction`
+parameter, including a same-file helper the caller awaits. A pool or
+connection call, a builder that is never awaited, dynamic SQL, a shadowed
+executor, an `if` with disagreeing transaction bindings, a write after a path
+that can return, a write in an unpolled `async` block, loop, or closure, a
+compound row-key assignment, and a helper parameter shadowed before it is
+bound stay unresolved. A match arm or loop that assigns a row key leaves that
+key unresolved. An always-evaluated condition or the input to a `match` keeps its
+assignment. Branches that build the same query with different binds still count
+as an execution and do not prove the row. A second await of the same query origin drops the
+transaction proof. Catalog replay and other drivers stay out of this proof.
+
 The four established checks default to `advise`. The two sequence checks are
 opt-in and stay disabled unless listed in `checks`. `fail` emits a failing
 finding for `share-lock-then-write`; `redundant-prelock` accepts only `advise`

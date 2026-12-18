@@ -640,7 +640,25 @@ or with no file selector.
 ### Effort and unresolved SQL
 
 Runs at `max` only. Configuring `effort: low` is accepted: `check` warns `requested effort low; effective effort max because this rule has no low implementation` and still runs at `max`. The rule checks configured TS/JS executor calls and
-transaction-local write sets. Standalone SQL files are outside this rule’s scope except for `row-lock-in-trigger-function`, which checks SQL files matched by `sqlInclude`.
+transaction-local write sets. With `importSpecifier: sqlx` and nonempty
+`executorNames`, it also checks awaited Rust `query`, `query_as`, and
+`query_scalar` calls, including inline macros. Credit requires a proven
+`sqlx::Transaction`: a local `begin().await` on a pool, connection, or
+transaction, or a `&mut sqlx::Transaction` parameter. Reborrows, moves, and a
+same-file helper whose caller awaits `fetch` or `execute` keep that identity
+and the caller's bind. An unawaited builder, a pool or connection call inside
+a transaction scope, dynamic SQL, a shadowed executor, a name-only parameter,
+a cross-file helper, another driver, and catalog replay stay unproven. So does
+an `if` that leaves a different transaction binding on each continuing path, a
+write after a path that can return, a write in an unpolled `async` block, a
+loop, or a closure, a compound assignment of a row key, and a helper parameter
+shadowed in the helper body before it is bound. A match arm or loop that
+assigns a row key leaves that key unresolved. An always-evaluated condition or
+the input to a `match` keeps its assignment. Branches that build the same query with
+different binds still count as an execution and do not prove the row. A second await of the same
+query origin drops the single transaction proof. See
+[Rust SQLx executors](../docs/configuration/rules.md#rust-sqlx-executors).
+Standalone SQL files are outside this rule’s scope except for `row-lock-in-trigger-function`, which checks SQL files matched by `sqlInclude`.
 SQL or transaction membership that cannot be resolved follows the shared
 unanalyzable policy: `unanalyzable: report` (default) fails, `advise` adds a
 non-failing advisory, and `ignore` omits the diagnostic. The legacy

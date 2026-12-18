@@ -7,6 +7,15 @@ need a stable operation name rather than an opaque SQL string.
 
 ## What it catches/requires
 
+<!-- cspell:ignore sqlx -->
+
+Configured Rust SQLx calls use the same comment when `importSpecifier` is
+`sqlx` and the awaited `fetch` or `execute` runs on literal SQL. A builder
+that is never awaited stays unproven. A second await of the same query origin,
+and branches that build the same query with different binds, still count as an
+execution, so a missing leading comment stays a finding.
+Dynamic SQL follows `unanalyzableSql`. Other drivers stay on their own executors.
+
 Executed PostgreSQL SQL must begin with a non-empty block comment. At `max`,
 `BEGIN`, `COMMIT`, and `ROLLBACK` are exempt; line comments do not satisfy the contract.
 

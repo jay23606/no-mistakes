@@ -19,6 +19,15 @@ slow-query logs and `EXPLAIN ANALYZE` can name the statement. Line comments
 (`-- name`) do not count. Complete literal `BEGIN`, `COMMIT`, and `ROLLBACK`
 commands are exempt at both effort levels.
 
+With `importSpecifier: sqlx` and nonempty `executorNames`, awaited Rust
+`fetch` and `execute` calls use the same leading `/* name */` comment. A
+builder that is never awaited, a shadowed executor, and a cross-file helper
+stay unproven. A second await of the same query origin, and branches that build
+the same query with different binds, still count as an execution, so a missing
+leading `/* name */` on awaited literal SQL stays a finding. Dynamic SQL follows `unanalyzableSql`. Other drivers and
+catalog replay stay out. See
+[Rust SQLx executors](../docs/configuration/rules.md#rust-sqlx-executors).
+
 If a member call uses a receiver type imported from the configured executor
 module but omitted from `executorTypeNames`, the rule reports an undeclared
 executor type under `unanalyzable: report`, advises under `advise`, and stays
