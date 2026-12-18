@@ -41,7 +41,7 @@ fn blocks(escape: &super::Escape, call: &MemberCall, origin: &Origin) -> bool {
     ordered_escape(ordered, escape, origin)
 }
 
-fn capture_blocks(escape: &super::Escape, call: &MemberCall, _origin: &Origin) -> bool {
+pub(super) fn capture_blocks(escape: &super::Escape, call: &MemberCall, _origin: &Origin) -> bool {
     // A top-level `const { query } = ns` copies the function during module
     // evaluation, before any function body runs. A later function does not
     // reach that copy. A copy inside a function is unordered with other
@@ -83,6 +83,7 @@ fn captured_call(capture: &QueryCapture) -> MemberCall {
 impl ScopeVisitor<'_> {
     pub(in crate::embedded::walk) fn downgrade_escaped_member_calls(&mut self) {
         self.discard_replaced_parameters();
+        self.check_choice_reads();
         let blocked = self
             .member_query_proof
             .calls

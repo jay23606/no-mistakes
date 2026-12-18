@@ -111,7 +111,46 @@ pub(super) fn record_choice(
 ) {
     let span = call.callee.span();
     let name = visitor.source[span.start as usize..span.end as usize].to_owned();
-    if !choice.groups.is_empty() {
+    // Source-only extraction consumes confirmed calls without a project resolver.
+    // Confirm local proofs now, then revoke them if a write reaches the lookup.
+    // An intersection can succeed locally even though an imported member
+    // might resolve to any. Defer whenever the proof consulted the resolver.
+    let external = std::cell::Cell::new(false);
+    if !choice.reads.is_empty()
+        && choice.groups.is_empty()
+        && choice.gap.is_none()
+        && choice
+            .request()
+            .prove(
+                std::path::Path::new(""),
+                &visitor.scoped.parameters.module,
+                &|_, _, _| {
+                    external.set(true);
+                    None
+                },
+                &|_| None,
+            )
+            .is_ok()
+        && !external.get()
+    {
+        super::push_confirmed(visitor, call, name);
+        let site = unproven_site(
+            visitor,
+            call,
+            &call.callee,
+            visitor.calls.last().expect("confirmed call"),
+        );
+        visitor.record_local_choice(choice, (call.span.start, call.span.end), site);
+        return;
+    }
+    if !choice.groups.is_empty() || !choice.reads.is_empty() {
+        if !choice.reads.is_empty() {
+            visitor
+                .member_query_proof
+                .typed
+                .requests
+                .insert(visitor.next_seq, choice.request());
+        }
         let owners = choice.groups.keys().flatten().copied().collect();
         visitor
             .member_query_proof

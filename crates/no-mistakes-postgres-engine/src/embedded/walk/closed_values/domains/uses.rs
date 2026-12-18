@@ -93,6 +93,9 @@ impl<'a> Visit<'a> for Uses {
         for stmt in stmts {
             if let Statement::VariableDeclaration(decl) = stmt {
                 for d in &decl.declarations {
+                    if let Some(row) = destructured_row(d).filter(|_| decl.kind.is_const()) {
+                        self.field_reads.insert(row.span.start);
+                    }
                     if let BindingPattern::BindingIdentifier(id) = &d.id {
                         if d.type_annotation.is_some() {
                             self.locals.push((
@@ -117,7 +120,7 @@ impl<'a> Visit<'a> for Uses {
                         Some(Expression::CallExpression(c)),
                     ) = (&d.id, d.init.as_ref().map(unwrap_ts_wrappers))
                     {
-                        if let Some(((receiver, parameter), xs, _, _)) = find::shape(c) {
+                        if let Some(((receiver, parameter), xs, _, _)) = find::shape(c, |_| None) {
                             self.safe.insert(receiver);
                             self.safe.insert(parameter);
                             self.field_reads.insert(check);
@@ -177,5 +180,25 @@ impl Uses {
         }
         domains.guards = self.guards;
         self.unsafe_names
+    }
+}
+
+// Exclude defaults, computed keys and rest patterns from plain field reads.
+pub(super) fn destructured_row<'a>(
+    d: &'a super::VariableDeclarator<'a>,
+) -> Option<&'a IdentifierReference<'a>> {
+    let BindingPattern::ObjectPattern(pattern) = &d.id else {
+        return None;
+    };
+    if pattern.rest.is_some()
+        || pattern.properties.iter().any(|p| {
+            p.key.is_computed() || !matches!(p.value, BindingPattern::BindingIdentifier(_))
+        })
+    {
+        return None;
+    }
+    match unwrap_ts_wrappers(d.init.as_ref()?) {
+        Expression::Identifier(id) => Some(id),
+        _ => None,
     }
 }
