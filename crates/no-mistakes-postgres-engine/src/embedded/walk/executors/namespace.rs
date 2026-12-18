@@ -7,6 +7,7 @@ mod aggregate;
 mod arguments;
 mod captures;
 mod identity;
+mod parameter;
 mod proof;
 pub(super) use identity::Origin;
 
@@ -37,6 +38,7 @@ enum EscapeKind {
 
 #[derive(Default)]
 pub(crate) struct MemberQueryProof {
+    pub(in crate::embedded::walk) typed: crate::embedded::receiver_types::Pending,
     pub(in crate::embedded::walk) scope_ids: Vec<u32>,
     pub(in crate::embedded::walk) next_scope_id: u32,
     pub(in crate::embedded::walk) function_ids: Vec<u32>,
@@ -91,7 +93,7 @@ impl ScopeVisitor<'_> {
         call: &CallExpression<'_>,
         receiver: &Expression<'_>,
     ) {
-        let origins = self.receiver_origins(receiver);
+        let origins = self.member_origins(receiver);
         let retain_literal_on_escape = !self.executor_options.track_transaction_helpers
             && !origins.is_empty()
             && origins
@@ -160,7 +162,7 @@ impl ScopeVisitor<'_> {
             }
             _ => {}
         }
-        let mut origins = self.receiver_origins(receiver);
+        let mut origins = self.member_origins(receiver);
         if kind == EscapeKind::MemberWrite && origins.is_empty() {
             origins = self.aggregate_member_origins(receiver).to_vec();
         }

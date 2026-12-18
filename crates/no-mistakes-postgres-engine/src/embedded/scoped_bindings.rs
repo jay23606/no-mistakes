@@ -61,6 +61,7 @@ pub(super) type UndeclaredReceiverTypes = HashMap<String, super::UndeclaredExecu
 /// Binding name to the source spans in which it is an executor.
 #[derive(Debug, Default)]
 pub struct ScopedExecutors {
+    pub(super) parameters: super::receiver_types::Parameters,
     spans: HashMap<String, Vec<Span>>,
     pub(super) transactions: HashMap<String, Vec<Span>>,
     pub(super) transaction_isolation:
@@ -68,6 +69,7 @@ pub struct ScopedExecutors {
     pub(super) transaction_parameters: crate::fx::FxHashSet<u32>,
     pub(super) transaction_callback_starts: crate::fx::FxHashSet<u32>,
     pub(super) opaque_transaction_calls: crate::fx::FxHashSet<u32>,
+    pub(super) callback_owners: HashMap<u32, Vec<u32>>,
     pub(super) transaction_callbacks: crate::fx::FxHashSet<u32>,
     pub(super) delayed: std::collections::HashSet<u32>,
     pub(super) undeclared: HashMap<u32, HashMap<String, UndeclaredReceiverTypes>>,
@@ -106,12 +108,17 @@ pub fn collect(program: &Program<'_>, options: &EmbeddedSqlOptions) -> ScopedCol
     let candidates = std::mem::take(&mut imports.candidates);
     let mut visitor = ScopeCollector::from_imports(imports, program.source_text.contains("let"));
     visitor.track_resource_transactions = options.track_transaction_helpers;
-    if visitor.needs_walk() {
+    let typed = !options.executor_type_names.is_empty() && !options.import_specifier.is_empty();
+    visitor.typed = typed;
+    if visitor.needs_walk() || typed {
         visitor.visit_program(program);
         visitor.finish_callback_transactions();
         visitor.finish_transaction_parameters();
         visitor.finish_undeclared_annotations();
         visitor.finish_delayed_receivers();
+        if typed {
+            visitor.finish_parameters(program, options);
+        }
     }
     ScopedCollection {
         executors: visitor.found,

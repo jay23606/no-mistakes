@@ -257,3 +257,54 @@ fn deferred_query_does_not_prove_relative_callback_membership() {
     assert_eq!(deferred.len(), 1, "{facts:#?}");
     assert!(!deferred[0].call.executor_transaction_known, "{facts:#?}");
 }
+
+#[test]
+fn named_callback_keeps_factory_proof() {
+    let mut options = scoped("@example/db");
+    options.track_transaction_helpers = true;
+    let root = crate::test_support::fixture_root("postgres-transaction-callbacks");
+    let path = root.join("relative-named.ts");
+    let source = std::fs::read_to_string(&path).expect("fixture");
+    let mut facts = extract_embedded_sql_from_source(&path, &source, &options);
+    assert!(facts.calls.is_empty());
+    project(&mut facts, Some(&root), Some(root.join("transaction.ts")));
+    assert_eq!(sqls(&facts), ["TRUNCATE named_callback"]);
+    assert!(facts.unproven_member_queries.is_empty());
+}
+
+#[test]
+fn relative_mixed_unions_need_independent_factory_proof() {
+    let mut options = scoped("@example/db");
+    options.track_transaction_helpers = true;
+    let root = crate::test_support::fixture_root("postgres-transaction-callbacks");
+    let path = root.join("relative-mixed.ts");
+    let source = std::fs::read_to_string(&path).expect("fixture");
+    let mut facts = extract_embedded_sql_from_source(&path, &source, &options);
+    project(&mut facts, Some(&root), Some(root.join("transaction.ts")));
+    assert_eq!(sqls(&facts), ["TRUNCATE factory_callback"]);
+    assert_eq!(facts.unproven_member_queries.len(), 2);
+}
+
+#[test]
+fn mixed_callback_uses_factory_transaction_for_both_statements() {
+    let mut options = scoped("@example/db");
+    options.track_transaction_helpers = true;
+    let root = crate::test_support::fixture_root("postgres-transaction-callbacks");
+    let path = root.join("relative-mixed-lock.ts");
+    let source = std::fs::read_to_string(&path).expect("fixture");
+    let mut facts = extract_embedded_sql_from_source(&path, &source, &options);
+    let mut outside = facts.clone();
+    project(
+        &mut outside,
+        Some(&root),
+        Some(root.parent().unwrap().join("other.ts")),
+    );
+    assert!(outside.calls.is_empty());
+    project(&mut facts, Some(&root), Some(root.join("transaction.ts")));
+    assert_eq!(facts.calls.len(), 2);
+    let id = facts.calls[0].transaction_id.expect("factory transaction");
+    assert!(facts
+        .calls
+        .iter()
+        .all(|call| call.transaction_id == Some(id) && call.executor_transaction_known));
+}

@@ -453,3 +453,35 @@ fn embedded_plan_identity_check_json_snapshot() {
         5
     );
 }
+
+#[test]
+fn member_receiver_types_check_json_snapshot() {
+    let rule = "postgres-sql-statement-policy";
+    assert_saved_fixture_report(
+        "postgres_member_receiver_types",
+        &[
+            (
+                "package",
+                rules_path(rule, "fixture", "member-package"),
+                rules_path(rule, "configs", "member-package.yml"),
+            ),
+            (
+                "review",
+                rules_path(rule, "fixture", "member-review"),
+                rules_path(rule, "configs", "member-review.yml"),
+            ),
+            (
+                "edges",
+                rules_path(rule, "fixture", "member-edges"),
+                rules_path(rule, "configs", "member-types.yml"),
+            ),
+            (
+                "parameters",
+                rules_path(rule, "fixture", "member-types"),
+                rules_path(rule, "configs", "member-types.yml"),
+            ),
+        ],
+        &[],
+        &[],
+    );
+}

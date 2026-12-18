@@ -15,12 +15,14 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
         {
           "file": "src/a-direct.ts",
           "line": 2,
+          "reason": "db: object is not a configured executor",
           "receiver": "context.db",
           "sourceLine": "context.db[\"query\"](\"SELECT id FROM users\");"
         },
         {
           "file": "src/b-relative.ts",
           "line": 4,
+          "reason": "object is not a configured executor",
           "receiver": "client",
           "sourceLine": "client.query(\"SELECT id FROM users\");"
         }
