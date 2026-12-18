@@ -95,8 +95,18 @@ fn pinned_hash(rule: &RuleDef, _: &ValidationContext<'_>) -> Result<()> {
     )
 }
 
-fn job_timeouts(rule: &RuleDef, _: &ValidationContext<'_>) -> Result<()> {
+fn job_timeouts(rule: &RuleDef, context: &ValidationContext<'_>) -> Result<()> {
     let options: rules::github_actions_job_timeouts::Options = rule.strict_rule_options()?;
+    if options.allow_only_shrinks && options.max_minutes.is_none() {
+        return Err(invalid(
+            &rule.rule,
+            option("allowOnlyShrinks"),
+            "requires maxMinutes",
+        ));
+    }
+    if options.allow_only_shrinks && context.config.allow_shrink_check {
+        validate_allow_shrink(rule, context)?;
+    }
     if options.max_minutes == Some(0) {
         return Err(invalid(
             &rule.rule,
@@ -126,6 +136,10 @@ fn job_timeouts(rule: &RuleDef, _: &ValidationContext<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn validate_allow_shrink(rule: &RuleDef, context: &ValidationContext<'_>) -> Result<()> {
+    super::allow_shrink::validate(rule, context)
 }
 
 fn step_timeouts(rule: &RuleDef, _: &ValidationContext<'_>) -> Result<()> {

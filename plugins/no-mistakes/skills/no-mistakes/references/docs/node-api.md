@@ -54,6 +54,13 @@ The package exports `CrapRuleOptions`, `CrapScope`, and `CrapUnknownCoverage`.
 
 [`duplication`](../rules/duplication.md) also runs in async check reports. The package exports its rule options.
 
+`check({ base })` and a batched check report with `base` compare shrink-only
+allow lists with the merge base of that ref and HEAD, the same way as
+`check --base`. Two check reports that differ only by `base` are prepared
+separately, so each report uses its own ref. A missing base or an unreadable
+base config rejects the call before findings. An application outside the
+loaded file fails the same way, and the error names that file.
+
 With `includeSqlVerdicts: true`, async `check()` and the check reports in
 `analyzeProject()` expose `sqlSkippedStatements` when the SQL verdict ledger
 contains unresolved executor sites. The counts match

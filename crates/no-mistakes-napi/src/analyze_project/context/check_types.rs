@@ -6,25 +6,31 @@ struct SharedCheckPreparationOptions<'a> {
     live_catalog: bool,
     effort: Option<no_mistakes::config::v2::Effort>,
     selection: no_mistakes::codebase::rules::rule_selectors::RuleSelection,
+    base: Option<String>,
 }
 
 fn requested_check_preparation<'a>(
     options: &'a AnalyzeProjectOptions,
     config_path: Option<&'a Path>,
 ) -> Result<SharedCheckPreparationOptions<'a>> {
-    let selection = options
+    let parsed = options
         .reports
         .iter()
         .find(|request| request.report_type == "check")
-        .map(|request| -> Result<_> {
-            let parsed: ProjectOptions = serde_json::from_str(&project_options(request, options)?)?;
+        .map(|request| -> Result<ProjectOptions> {
+            Ok(serde_json::from_str(&project_options(request, options)?)?)
+        })
+        .transpose()?;
+    let (selection, base) = match parsed {
+        Some(parsed) => (
             no_mistakes::codebase::rules::rule_selectors::RuleSelection::parse(
                 &parsed.only,
                 &parsed.skip,
-            )
-        })
-        .transpose()?
-        .unwrap_or_default();
+            )?,
+            parsed.base.filter(|base| !base.trim().is_empty()),
+        ),
+        None => Default::default(),
+    };
     Ok(SharedCheckPreparationOptions {
         test_body_selection: None,
         config_path,
@@ -39,6 +45,7 @@ fn requested_check_preparation<'a>(
         }),
         effort: requested_check_effort(options)?,
         selection,
+        base,
     })
 }
 
@@ -66,20 +73,39 @@ struct SharedCheckContext {
     graph_plan: Option<no_mistakes::codebase::dependencies::graph::GraphBuildPlan>,
 }
 
+fn requests_allow_shrink(config: &no_mistakes::config::v2::NoMistakesConfig) -> bool {
+    config.rules.iter().any(|rule| {
+        rule.enabled
+            && rule.rule == no_mistakes::codebase::rules::github_actions_job_timeouts::RULE_ID
+            && rule
+                .options
+                .get("allowOnlyShrinks")
+                .and_then(|value| value.as_bool())
+                == Some(true)
+    })
+}
+
 fn prepare_selected_config(
     session: &no_mistakes::codebase::analysis_session::AnalysisSession,
     root: &Path,
     mut config: std::sync::Arc<no_mistakes::config::v2::NoMistakesConfig>,
     check: &SharedCheckPreparationOptions<'_>,
 ) -> Result<std::sync::Arc<no_mistakes::config::v2::NoMistakesConfig>> {
-    if !check.selection.is_empty() || check.effort.is_some() {
+    let compare_allow = check.base.is_some() || requests_allow_shrink(&config);
+    if compare_allow || !check.selection.is_empty() || check.effort.is_some() {
         let selected = std::sync::Arc::make_mut(&mut config);
-        selected.effort_override = check.effort;
-        check.selection.apply_to_config(
-            root,
-            selected,
-            &session.visible_paths(root).paths_for(root),
-        );
+        if compare_allow {
+            selected.allow_shrink_check = true;
+            selected.allow_shrink_base = check.base.clone();
+        }
+        if !check.selection.is_empty() || check.effort.is_some() {
+            selected.effort_override = check.effort;
+            check.selection.apply_to_config(
+                root,
+                selected,
+                &session.visible_paths(root).paths_for(root),
+            );
+        }
     }
     no_mistakes::codebase::rules::validate_rule_options_for_session(
         session,

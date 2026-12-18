@@ -1,0 +1,63 @@
+use super::*;
+use serde_json::json;
+
+fn shrink_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-cases/rules/github-actions-job-timeouts/allow-shrink")
+}
+
+fn analyze(request: serde_json::Value) -> napi::Result<String> {
+    let options = json!({
+        "root": shrink_dir(),
+        "config": shrink_dir().join("head-shrink.yml"),
+        "reports": [request],
+    });
+    crate::analyze_project::analyze_project_json_impl(crate::options::test_json_arg(
+        options.to_string(),
+    ))
+}
+
+#[test]
+fn analyze_project_compares_allow_lists_with_the_merge_base_of_a_report_base() {
+    let report = json!({"type": "check", "base": "HEAD"});
+    let batch: serde_json::Value = serde_json::from_str(&analyze(report).unwrap()).unwrap();
+    assert_eq!(batch["reports"][0]["result"]["rules"], json!([]), "{batch}");
+}
+
+#[test]
+fn analyze_project_rejects_a_shrink_only_allow_list_without_a_base() {
+    let error = analyze(json!({"type": "check"})).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("requires check --base"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn analyze_project_ignores_a_blank_base() {
+    let error = analyze(json!({"type": "check", "base": "  "})).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("requires check --base"),
+        "{error:#}"
+    );
+}
+
+fn prepared_base(request: serde_json::Value) -> Option<String> {
+    let options: AnalyzeProjectOptions = serde_json::from_value(json!({
+        "root": shrink_dir(),
+        "reports": [request]
+    }))
+    .unwrap();
+    requested_check_preparation(&options, None).unwrap().base
+}
+
+#[test]
+fn check_preparation_keeps_a_base_and_drops_a_blank_or_absent_one() {
+    assert_eq!(
+        prepared_base(json!({"type": "check", "base": "origin/main"})),
+        Some("origin/main".to_string())
+    );
+    assert_eq!(prepared_base(json!({"type": "check", "base": " "})), None);
+    assert_eq!(prepared_base(json!({"type": "check"})), None);
+    assert_eq!(prepared_base(json!({"type": "symbols"})), None);
+}

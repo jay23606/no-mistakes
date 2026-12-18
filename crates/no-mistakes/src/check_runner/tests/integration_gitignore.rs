@@ -82,7 +82,10 @@ fn prepare(
         tsconfig_path,
         None,
         &Default::default(),
-        false,
+        prepared::PrepareFlags {
+            deadlines: false,
+            allow_shrink_base: None,
+        },
     )
 }
 
