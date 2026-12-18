@@ -87,6 +87,7 @@ function repositoryDocReads(includeDocsSuite = false) {
     ],
     { cwd: repoRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
   );
+  assert.equal(listed.error, undefined, "git ls-files must not be truncated");
   assert.equal(listed.status, 0, listed.stderr);
   const reads = [];
   for (const file of listed.stdout.split("\0")) {

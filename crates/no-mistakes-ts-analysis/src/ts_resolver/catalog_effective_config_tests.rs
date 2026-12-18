@@ -50,7 +50,7 @@ fn catalog_extends_merge_preserves_independent_fields() {
     first
         .apply_own(
             &serde_json::json!({
-                "compilerOptions": {"paths": {"@x/*": ["src/*"]}},
+                "compilerOptions": {"module": "NodeNext", "paths": {"@x/*": ["src/*"]}},
                 "include": ["src/**/*.ts"]
             }),
             &root.join("first.json"),
@@ -75,6 +75,10 @@ fn catalog_extends_merge_preserves_independent_fields() {
     assert_eq!(config.base_url.as_deref(), Some(root.as_path()));
     assert!(child.matcher().allow_js);
     assert!(child.verbatim_module_syntax());
+    assert_eq!(
+        child.module.as_ref().and_then(|module| module.as_deref()),
+        Some("nodenext")
+    );
     child
         .apply_own(
             &serde_json::json!({"compilerOptions": {"verbatimModuleSyntax": false}}),
@@ -121,6 +125,40 @@ fn automatic_catalog_honors_verbatim_null_reset_without_losing_aliases() {
 }
 
 #[test]
+fn automatic_catalog_honors_module_null_reset_across_multiple_bases() {
+    let root = normalize_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/tsconfig/module-reset"),
+    );
+    let importer = root.join("child/src/entry.ts");
+    let target = root.join("src/value.ts");
+    let visible = vec![
+        root.join("tsconfig.json"),
+        root.join("base.json"),
+        root.join("reset.json"),
+        root.join("child/tsconfig.json"),
+        importer.clone(),
+        target.clone(),
+    ];
+    let catalog = TsConfigCatalog::from_visible(&root, std::slice::from_ref(&root), &visible);
+    let resolver = ScopedImportResolver::unbounded(&catalog);
+
+    assert_eq!(
+        catalog.provenance_for(&importer).config,
+        Some(root.join("child/tsconfig.json"))
+    );
+    assert_eq!(resolver.compiler_module_for(&importer), None);
+    assert_eq!(
+        resolver.resolve("@app/value", &importer),
+        Some(normalize_path(&target))
+    );
+    assert!(
+        catalog.diagnostics().is_empty(),
+        "{:?}",
+        catalog.diagnostics()
+    );
+}
+
+#[test]
 fn catalog_effective_config_rejects_invalid_compiler_and_project_fields() {
     let root = workspace_tsconfig_fixture();
     let path = root.join("invalid.json");
@@ -128,6 +166,7 @@ fn catalog_effective_config_rejects_invalid_compiler_and_project_fields() {
         serde_json::json!({"compilerOptions": []}),
         serde_json::json!({"compilerOptions": {"allowJs": "yes"}}),
         serde_json::json!({"compilerOptions": {"moduleResolution": 1}}),
+        serde_json::json!({"compilerOptions": {"module": 1}}),
         serde_json::json!({"compilerOptions": {"verbatimModuleSyntax": "yes"}}),
         serde_json::json!({"files": "src/a.ts"}),
         serde_json::json!({"include": [1]}),

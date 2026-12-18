@@ -25,6 +25,10 @@ fn postgres_sql_statement_policy_scenario_manifests() {
         "spread-local",
         "spread-number",
         "spread-push",
+        "spread-computed-call",
+        "spread-computed-dynamic",
+        "spread-computed-at",
+        "spread-wrapped-call",
         "spread-assign",
         "spread-import-mutated",
         "spread-init",
@@ -104,6 +108,7 @@ fn postgres_sql_statement_policy_scenario_manifests() {
         "spread-diamond",
         "spread-shadow",
         "spread-project",
+        "spread-computed-at",
     ] {
         assert_eq!(reports[name]["exitCode"], 0, "{name}");
         assert!(reports[name]["report"]["incomplete"]
@@ -138,6 +143,21 @@ fn postgres_sql_statement_policy_scenario_manifests() {
             "spread-let",
             "spread-let-ids.mts",
             "not a const or an import",
+        ),
+        (
+            "spread-computed-call",
+            "spread-computed-call-ids.mts",
+            "changed after its declaration",
+        ),
+        (
+            "spread-computed-dynamic",
+            "spread-computed-dynamic-ids.mts",
+            "changed after its declaration",
+        ),
+        (
+            "spread-wrapped-call",
+            "spread-wrapped-call-ids.mts",
+            "changed after its declaration",
         ),
     ] {
         let message = incomplete_message(&reports[name]);
@@ -197,15 +217,25 @@ fn incomplete_message(report: &serde_json::Value) -> String {
 fn scenario_manifests_follow_scoped_imports() {
     let root = rules_path(RULE, "fixture", "scenario-manifest");
     let sibling = root.join("project/app");
+    let sibling_format = rules_path(RULE, "fixture", "scenario-manifest-format").join("app");
     let reports = assert_saved_fixture_report(
         "postgres_sql_statement_policy_manifest_sibling",
-        &[("sibling", sibling.clone(), sibling.join("sibling.yml"))],
+        &[
+            ("sibling", sibling.clone(), sibling.join("sibling.yml")),
+            (
+                "sibling-esm",
+                sibling_format.clone(),
+                sibling_format.join("sibling-esm.yml"),
+            ),
+        ],
         &[],
         &[],
     );
     assert_eq!(reports["sibling"]["exitCode"], 0, "{reports}");
+    assert_eq!(reports["sibling-esm"]["exitCode"], 0, "{reports}");
     for (case, args) in [
         ("local", &[][..]),
+        ("esm", &[][..]),
         ("commonjs", &[][..]),
         ("forced", &["--tsconfig", "forced.json"][..]),
     ] {
