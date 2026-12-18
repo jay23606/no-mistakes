@@ -10,23 +10,28 @@ use crate::yaml_document::Document;
 use crate::yaml_images::{
     visit_images_from_root, ImageTraversal, ImageVisit, YamlImageEvent, MAX_ALIAS_FINDING_BYTES,
 };
+use no_mistakes_rule_kernel::allow_usage::AuditContext;
 use no_mistakes_rule_kernel::file_diagnostics::AnalysisDiagnostics;
-use no_mistakes_rule_kernel::file_diagnostics::Unanalyzable;
 use rustc_hash::FxHashSet;
 
+/// Scan one YAML document, returning false when traversal or diagnostic
+/// budgets truncated the scan or suppression-detail exhaustion skipped image
+/// evaluation; a truncated scan must not prove exception staleness.
 pub(super) fn scan_document_with_custom_message(
     document: &Document,
     start_root: usize,
     scan_opts: &ScanOptions<'_>,
     diagnostics: &mut AnalysisDiagnostics,
-) {
+) -> bool {
     let ScanOptions {
         rel,
         policy,
         compiled: opts,
         suppression: suppression_index,
         custom_message,
+        usage,
     } = *scan_opts;
+    let audit = AuditContext::new(policy, custom_message, usage);
     let mut current_root: Option<usize> = None;
     let mut retained_bytes: usize = 0;
     let mut finding_overflow_line = None;
@@ -35,6 +40,7 @@ pub(super) fn scan_document_with_custom_message(
     let mut dropped_advisories = FxHashSet::default();
     let mut clean_ids: FxHashSet<usize> = FxHashSet::default();
     let action = super::super::gha_kind(rel) == Some(true);
+    let mut truncated = false;
     visit_images_from_root(
         document,
         start_root,
@@ -59,6 +65,7 @@ pub(super) fn scan_document_with_custom_message(
                     if directive.is_some_and(|directive| {
                         suppressed_budget.exhausted_for(directive, MAX_ALIAS_FINDING_BYTES)
                     }) {
+                        truncated = true;
                         return ImageVisit::Continue;
                     }
                     let mut staged = AnalysisDiagnostics::default();
@@ -68,8 +75,8 @@ pub(super) fn scan_document_with_custom_message(
                         &context,
                         item.image,
                         opts,
-                        policy,
                         &mut staged,
+                        audit,
                     );
                     if staged.findings.is_empty() && staged.advisories.is_empty() {
                         clean_ids.insert(item.resolved_id);
@@ -124,13 +131,14 @@ pub(super) fn scan_document_with_custom_message(
                         &context,
                         item.image,
                         opts,
-                        policy,
                         diagnostics,
+                        audit,
                     );
                 }
                 ImageVisit::Continue
             }
             YamlImageEvent::Limited { root_line } => {
+                truncated = true;
                 retained_bytes = 0;
                 if let Some(line) = finding_overflow_line.take() {
                     diagnostics.findings.push(finding(
@@ -154,6 +162,7 @@ pub(super) fn scan_document_with_custom_message(
             }
         },
     );
+    !truncated
 }
 fn evaluate_workflow_image(
     rel: &str,
@@ -161,14 +170,14 @@ fn evaluate_workflow_image(
     context: &str,
     image: Option<&str>,
     opts: &CompiledOptions,
-    policy: Unanalyzable,
     diagnostics: &mut AnalysisDiagnostics,
+    audit: AuditContext<'_>,
 ) {
     if let Some(image) = image {
-        evaluate_image(rel, line, context, image, opts, policy, diagnostics);
+        evaluate_image(rel, line, context, image, opts, diagnostics, audit);
     } else {
         diagnostics.unanalyzable(
-            policy,
+            audit.unanalyzable,
             finding(
                 rel,
                 line,

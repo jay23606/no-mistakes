@@ -1,6 +1,7 @@
 use super::options::CompiledOptions;
 use super::ContainerHost;
 use super::RULE_ID;
+use no_mistakes_rule_kernel::allow_usage::{AllowUsage, AuditContext};
 use no_mistakes_rule_kernel::file_diagnostics::Unanalyzable;
 use no_mistakes_rule_kernel::source_access;
 use no_mistakes_rule_kernel::{
@@ -18,6 +19,7 @@ struct ScanOptions<'a> {
     compiled: &'a CompiledOptions,
     suppression: Option<&'a dyn SuppressionIndex>,
     custom_message: Option<&'a str>,
+    usage: Option<&'a AllowUsage>,
 }
 
 pub(super) const YAML_IMAGE_FINDING_BUDGET_MESSAGE: &str = "YAML image findings exceeded their byte budget; simplify the registry allowlist or repeated image references.";
@@ -31,32 +33,33 @@ pub(super) fn scan_workflow_file_with_custom_message(
     rel: &str,
     sources: &impl ContainerHost,
     opts: &CompiledOptions,
-    policy: Unanalyzable,
-    custom_message: Option<&str>,
-) -> AnalysisDiagnostics {
+    audit: AuditContext<'_>,
+) -> (AnalysisDiagnostics, bool) {
     let mut diagnostics = AnalysisDiagnostics::default();
     let content = match source_access::checked_source(sources, path, root, RULE_ID) {
         Ok(source) => source,
         Err(err_finding) => {
-            diagnostics.unanalyzable(policy, *err_finding);
-            return diagnostics;
+            diagnostics.unanalyzable(audit.unanalyzable, *err_finding);
+            return (diagnostics, false);
         }
     };
     let positional = sources.positional_yaml(path, &content);
     let suppression = sources.suppression_index_for_path(path);
     let scan_opts = ScanOptions {
         rel,
-        policy,
+        policy: audit.unanalyzable,
         compiled: opts,
         suppression: suppression
             .as_ref()
             .map(|index| index as &dyn SuppressionIndex),
-        custom_message,
+        custom_message: audit.message,
+        usage: audit.usage,
     };
-    scan_document_with_custom_message(&positional.document, 0, &scan_opts, &mut diagnostics);
+    let mut scanned =
+        scan_document_with_custom_message(&positional.document, 0, &scan_opts, &mut diagnostics);
     if positional.incomplete_line.is_some() {
         if let Some(recovery) = &positional.recovery {
-            scan_document_with_custom_message(
+            scanned &= scan_document_with_custom_message(
                 recovery,
                 positional.document.roots().len(),
                 &scan_opts,
@@ -64,7 +67,7 @@ pub(super) fn scan_workflow_file_with_custom_message(
             );
         }
         diagnostics.unanalyzable(
-            policy,
+            audit.unanalyzable,
             source_access::unanalyzable_source(
                 root,
                 path,
@@ -73,7 +76,8 @@ pub(super) fn scan_workflow_file_with_custom_message(
             ),
         );
     }
-    diagnostics
+    let complete = positional.incomplete_line.is_none() && scanned;
+    (diagnostics, complete)
 }
 
 #[cfg(test)]
