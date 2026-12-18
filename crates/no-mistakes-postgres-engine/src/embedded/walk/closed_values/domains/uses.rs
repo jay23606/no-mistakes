@@ -2,8 +2,10 @@ use super::{
     find, unwrap_ts_wrappers, BindingPattern, Expression, ForOfStatement, ForStatementLeft,
     FxHashMap, FxHashSet, IdentifierReference, Statement, TSTypeQuery, TemplateLiteral,
 };
+use oxc_ast::ast::{BinaryExpression, BinaryOperator};
 use oxc_ast_visit::{walk, Visit};
 mod finds;
+mod finish;
 // Unknown uses can mutate the array through aliases, even after a function's
 // declaration. Admit only the exact reads modeled by this analysis.
 #[derive(Default)]
@@ -30,6 +32,26 @@ impl Uses {
     }
 }
 impl<'a> Visit<'a> for Uses {
+    /// Both operands of a strict equality are pure reads: neither a variable
+    /// read nor a property read can mutate the rows, so a literal comparison
+    /// guard is always a safe use.
+    fn visit_binary_expression(&mut self, expression: &BinaryExpression<'a>) {
+        if matches!(
+            expression.operator,
+            BinaryOperator::StrictEquality | BinaryOperator::StrictInequality
+        ) {
+            for operand in [&expression.left, &expression.right] {
+                match unwrap_ts_wrappers(operand) {
+                    Expression::StaticMemberExpression(member) if !member.optional => {
+                        self.allow_field(&member.object)
+                    }
+                    Expression::Identifier(_) => self.allow_field(operand),
+                    _ => {}
+                }
+            }
+        }
+        walk::walk_binary_expression(self, expression);
+    }
     fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
         if !self.safe.contains(&id.span.start) {
             self.unsafe_names.insert(id.name.to_string());
@@ -137,49 +159,6 @@ impl<'a> Visit<'a> for Uses {
         }
         self.destructured_finds(stmts, found);
         walk::walk_statements(self, stmts);
-    }
-}
-impl Uses {
-    pub(super) fn finish(
-        mut self,
-        domains: &mut super::Domains,
-        spreads: Vec<(String, String)>,
-    ) -> FxHashSet<String> {
-        for (name, start, end, array) in self.elements {
-            if self
-                .references
-                .get(&name)
-                .is_some_and(|refs| refs.range(start..end).next().is_some())
-            {
-                self.unsafe_names.insert(array);
-            }
-        }
-        for (name, id, start, end) in self.locals {
-            if !self
-                .references
-                .get(&name)
-                .is_some_and(|refs| refs.range(start..end).next().is_some())
-            {
-                domains.stable_locals.insert(id);
-            }
-        }
-        // Spreading copies references. A write through any copy invalidates
-        // the shared rows in its sources, including transitive spreads.
-        for (copy, source) in spreads.iter().rev() {
-            if domains.exported.contains(copy) {
-                domains.exported.insert(source.clone());
-            }
-            if self.unsafe_names.contains(copy) {
-                self.unsafe_names.insert(source.clone());
-            }
-        }
-        for (copy, source) in spreads {
-            if domains.exported.contains(&source) {
-                domains.exported.insert(copy);
-            }
-        }
-        domains.guards = self.guards;
-        self.unsafe_names
     }
 }
 
