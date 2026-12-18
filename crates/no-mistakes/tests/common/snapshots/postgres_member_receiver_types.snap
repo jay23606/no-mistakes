@@ -2,6 +2,130 @@
 source: crates/no-mistakes/tests/common/check_json_snapshot.rs
 ---
 {
+  "control": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "caller.ts",
+          "line": 15,
+          "message": "caller.ts:15: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.db.query('TRUNCATE before_loop')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 40,
+          "message": "caller.ts:40: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.db.query('TRUNCATE before_imported')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 47,
+          "message": "caller.ts:47: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": ";(() => c.db.query('TRUNCATE immediate_arrow'))()",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 48,
+          "message": "caller.ts:48: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": ";(function () { c.db.query('TRUNCATE immediate_function') })()",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 49,
+          "message": "caller.ts:49: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "for (c.db.query('TRUNCATE initializer'); count-- > 0;) {",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 55,
+          "message": "caller.ts:55: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "for (const item of [c.db.query('TRUNCATE iterable')]) {",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 61,
+          "message": "caller.ts:61: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "for (const key in { result: c.db.query('TRUNCATE keys') }) {",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 69,
+          "message": "caller.ts:69: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.db.query('TRUNCATE fresh_argument')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 9,
+          "message": "caller.ts:9: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.db.query('TRUNCATE opposite_branch')",
+          "target": "TRUNCATE"
+        }
+      ],
+      "unprovenMemberQuerySites": [
+        {
+          "file": "caller.ts",
+          "line": 11,
+          "receiver": "c.db",
+          "sourceLine": "c.db.query('TRUNCATE after_join')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 18,
+          "receiver": "c.db",
+          "sourceLine": "c.db.query('TRUNCATE after_loop_write')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 23,
+          "receiver": "c.db",
+          "sourceLine": "const run = () => c.db.query('TRUNCATE deferred')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 31,
+          "receiver": "c.db",
+          "sourceLine": "if (!first) c.db.query('TRUNCATE later_iteration')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 41,
+          "receiver": "c.db",
+          "sourceLine": "const run = () => c.db.query('TRUNCATE deferred_imported')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 73,
+          "receiver": "c.db",
+          "sourceLine": "c.db.query('TRUNCATE shared_argument')"
+        }
+      ],
+      "unprovenMemberQuerySql": 6,
+      "warnings": []
+    }
+  },
   "edges": {
     "exitCode": 1,
     "report": {
@@ -240,6 +364,80 @@ source: crates/no-mistakes/tests/common/check_json_snapshot.rs
         }
       ],
       "unprovenMemberQuerySql": 6,
+      "warnings": []
+    }
+  },
+  "replacement": {
+    "exitCode": 1,
+    "report": {
+      "advisories": [],
+      "codebase": [],
+      "integration": [],
+      "queues": [],
+      "react": [],
+      "rules": [
+        {
+          "file": "caller.ts",
+          "line": 13,
+          "message": "caller.ts:13: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.context.db.query('TRUNCATE before_context')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 16,
+          "message": "caller.ts:16: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.other.query('TRUNCATE outside_context')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 22,
+          "message": "caller.ts:22: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.db2.query('TRUNCATE similar_name')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 6,
+          "message": "caller.ts:6: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.db.query('TRUNCATE before_write')",
+          "target": "TRUNCATE"
+        },
+        {
+          "file": "caller.ts",
+          "line": 9,
+          "message": "caller.ts:9: executed SQL must not use TRUNCATE",
+          "rule": "postgres-sql-statement-policy",
+          "sourceLine": "c.other.query('TRUNCATE unchanged')",
+          "target": "TRUNCATE"
+        }
+      ],
+      "unprovenMemberQuerySites": [
+        {
+          "file": "caller.ts",
+          "line": 15,
+          "receiver": "c.context.db",
+          "sourceLine": "c.context.db.query('TRUNCATE after_context')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 21,
+          "receiver": "c.db",
+          "sourceLine": "c.db.query('TRUNCATE after_computed')"
+        },
+        {
+          "file": "caller.ts",
+          "line": 8,
+          "receiver": "c.db",
+          "sourceLine": "c.db.query('TRUNCATE after_write')"
+        }
+      ],
+      "unprovenMemberQuerySql": 3,
       "warnings": []
     }
   },

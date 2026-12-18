@@ -21,7 +21,7 @@ pub(super) fn record(
         .then(|| visitor.scoped.callback_owners.get(&start))
         .flatten();
     let parameters = &visitor.scoped.parameters;
-    let Some(request) = parameters.request(start, path) else {
+    let Some(request) = parameters.request(start, path.clone()) else {
         return false;
     };
     // A factory callback can independently establish executor ownership.
@@ -78,6 +78,23 @@ pub(super) fn record(
         return true;
     } else {
         push_confirmed(visitor, call, "query".into());
+    }
+    if !path.is_empty() {
+        let site = if visitor.pending_spans.contains_key(&sequence) {
+            None
+        } else {
+            visitor
+                .calls
+                .last()
+                .and_then(|recovered| super::unproven_site(visitor, call, receiver, recovered))
+        };
+        visitor.note_parameter_call(
+            start,
+            path,
+            sequence,
+            (call.span.start, call.span.end),
+            site,
+        );
     }
     visitor.note_member_call(sequence, call, receiver);
     true

@@ -15,6 +15,16 @@ impl ScopeVisitor<'_> {
                 .parents
                 .insert(proof.next_function_id, parent);
         }
+        if proof.immediate == Some(start) {
+            let parent = proof.function_ids.last().copied();
+            let (owner, outer) = parent
+                .and_then(|id| proof.immediate_owners.get(&id).copied())
+                .unwrap_or((parent, None));
+            proof.immediate_owners.insert(
+                proof.next_function_id,
+                (owner, outer.or(self.execution_loop)),
+            );
+        }
         proof.function_ids.push(proof.next_function_id);
         self.var_scopes.push(self.scopes.len().saturating_sub(1));
         self.function_scopes
@@ -65,5 +75,61 @@ impl ScopeVisitor<'_> {
             .rev()
             .find_map(|(index, scope)| scope.contains_key(name).then_some(index))
             .is_some_and(|index| index < fn_start)
+    }
+}
+
+impl ScopeVisitor<'_> {
+    // A synchronous literal callee runs in its caller's execution order.
+    // Nested closures still get their own function identity.
+    pub(in crate::embedded::walk) fn immediate_callee(
+        &mut self,
+        call: &oxc_ast::ast::CallExpression<'_>,
+    ) {
+        use oxc_ast::ast::BindingPattern;
+        let (start, params) = match unwrap_ts_wrappers(&call.callee) {
+            Expression::ArrowFunctionExpression(arrow) if !arrow.r#async => {
+                (arrow.span.start, &arrow.params)
+            }
+            Expression::FunctionExpression(function)
+                if !function.r#async && !function.generator =>
+            {
+                (function.span.start, &function.params)
+            }
+            _ => return,
+        };
+        self.member_query_proof.immediate = Some(start);
+        for (param, argument) in params.items.iter().zip(&call.arguments) {
+            // A spread ends positional correspondence.
+            let Some(value) = argument.as_expression() else {
+                break;
+            };
+            if let (BindingPattern::BindingIdentifier(id), Expression::ObjectExpression(_)) =
+                (&param.pattern, unwrap_ts_wrappers(value))
+            {
+                self.member_query_proof
+                    .fresh_parameters
+                    .insert(id.span.start);
+            }
+        }
+    }
+
+    pub(in crate::embedded::walk) fn parameter_execution(
+        &self,
+        offset: u32,
+    ) -> (Option<u32>, Option<u32>) {
+        let proof = &self.member_query_proof;
+        let function = proof.function_ids.last().copied();
+        let (owner, outer) = function
+            .and_then(|id| proof.immediate_owners.get(&id).copied())
+            .unwrap_or((function, None));
+        // Initializers and iterable expressions execute once per loop entry.
+        // An enclosing loop can still repeat the entire inner statement.
+        let repeated = outer.or(self.execution_loop).filter(|id| {
+            !proof
+                .loop_inputs
+                .get(id)
+                .is_some_and(|span| span.start <= offset && offset < span.end)
+        });
+        (owner, repeated)
     }
 }
