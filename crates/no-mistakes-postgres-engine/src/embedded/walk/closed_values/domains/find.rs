@@ -1,3 +1,4 @@
+mod alias;
 use super::{
     unwrap_ts_wrappers, Arc, BinaryOperator, BindingPattern, CallExpression, Domain, Expression,
     Row, Rows, ScopeVisitor, Statement, UnaryOperator, VariableDeclarator,
@@ -183,6 +184,7 @@ impl ScopeVisitor<'_> {
             } else {
                 rows
             };
+            self.bind_key_alias(c, id, &rows, field, after);
             self.domain_bind(
                 id.name.as_str(),
                 Domain {

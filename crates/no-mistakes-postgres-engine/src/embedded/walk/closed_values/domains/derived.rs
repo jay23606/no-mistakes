@@ -3,14 +3,17 @@
 //! over its own element: literals, templates of literals and closed fields, and
 //! conditionals on closed fields. Anything else abstains and names the callback.
 use super::{unwrap_ts_wrappers, FxHashMap};
+use bind::bind;
 use eval::{eval, too_large, Env};
+pub(in crate::embedded::walk) use join::join_text;
 use oxc_ast::ast::{
-    ArrayExpression, ArrayExpressionElement, ArrowFunctionExpression, BindingPattern,
-    CallExpression, Expression,
+    ArrayExpression, ArrayExpressionElement, ArrowFunctionExpression, CallExpression, Expression,
 };
+mod bind;
 mod chain;
 mod effects;
 mod eval;
+mod join;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Val {
@@ -75,13 +78,13 @@ fn element_values(element: &ArrayExpressionElement<'_>, ctx: &Ctx<'_>) -> Result
     }
     let expression = element.as_expression().ok_or("holes are not closed")?;
     let env = Env {
-        elem: None,
+        bound: &[],
         shared: &ctx.shared,
     };
     Ok(vec![eval(expression, env)?])
 }
 
-pub(super) use chain::{has_call_spread, note_spread, shared_roots, Chains};
+pub(super) use chain::{has_call_spread, join_root_start, note_spread, shared_roots, Chains};
 
 fn spread_values(expr: &Expression<'_>, ctx: &Ctx<'_>) -> Result<Vec<Val>, String> {
     match unwrap_ts_wrappers(expr) {
@@ -105,7 +108,6 @@ fn derive(call: &CallExpression<'_>, ctx: &Ctx<'_>) -> Result<Vec<Val>, String> 
             "array method {method} is not map, flatMap or filter"
         ));
     }
-    let source = spread_values(&member.object, ctx)?;
     let callback = match call.arguments.as_slice() {
         [argument] => match argument.as_expression().map(unwrap_ts_wrappers) {
             Some(Expression::ArrowFunctionExpression(arrow)) => arrow,
@@ -114,6 +116,11 @@ fn derive(call: &CallExpression<'_>, ctx: &Ctx<'_>) -> Result<Vec<Val>, String> 
         _ => return Err(format!("{method} needs exactly one callback")),
     };
     let snippet = snippet(ctx.source, callback.span.start, callback.span.end);
+    // The callback never runs when its array is open, but it is still named.
+    let source = spread_values(&member.object, ctx).map_err(|why| match names_callback(&why) {
+        true => why,
+        false => format!("{why}, so {method} callback {snippet} cannot run"),
+    })?;
     let mut out = Vec::new();
     for item in &source {
         let value = run(callback, item, ctx)
@@ -159,20 +166,19 @@ fn run(callback: &ArrowFunctionExpression<'_>, item: &Val, ctx: &Ctx<'_>) -> Res
     let [param] = callback.params.items.as_slice() else {
         return Err("it does not take exactly one element parameter".into());
     };
-    let BindingPattern::BindingIdentifier(name) = &param.pattern else {
-        return Err("its parameter is not a plain name".into());
-    };
     if callback.params.rest.is_some() {
         return Err("it has a rest parameter".into());
     }
     if callback.r#async {
         return Err("it has a block body".into());
     }
+    let mut bound = Vec::new();
+    bind(&param.pattern, item, &mut bound)?;
     let body = callback.body.as_expression().ok_or("it has a block body")?;
     eval(
         body,
         Env {
-            elem: Some((name.name.as_str(), item)),
+            bound: &bound,
             shared: &ctx.shared,
         },
     )
@@ -206,4 +212,9 @@ pub(super) fn rows(values: &[Val]) -> Option<super::Rows> {
         items,
         count: values.len(),
     })
+}
+
+// A receiver error that already names a callback, not a name containing the word.
+fn names_callback(why: &str) -> bool {
+    why.starts_with("callback ") || why.contains(" callback ")
 }

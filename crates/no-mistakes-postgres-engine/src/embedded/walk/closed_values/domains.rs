@@ -2,6 +2,7 @@
 use super::{unwrap_ts_wrappers, ScopeVisitor};
 use crate::embedded::walk::domain_guards::DomainGuard;
 use crate::fx::{FxHashMap, FxHashSet};
+use derived::Vals;
 use destructure::binding_names;
 use no_mistakes_ts_facts::syntax_helpers::static_property_key_name;
 use oxc_ast::ast::{
@@ -12,6 +13,7 @@ use oxc_ast::ast::{
 };
 use std::sync::Arc;
 mod arrays;
+mod assigned;
 mod column;
 mod derived;
 mod destructure;
@@ -46,6 +48,12 @@ pub(in crate::embedded::walk) struct Domains {
     // Why a derived array is not a closed set, named by its callback.
     reasons: FxHashMap<String, String>,
     pub(in crate::embedded::walk) domain_guards: Vec<DomainGuard>,
+    // The evaluated rows of every closed module-level const array.
+    values: Vals,
+    // Names assigned anywhere in the file: an equality with one proves nothing.
+    reassigned: FxHashSet<String>,
+    // Function nesting at which a find-key alias was bound, by frame and key.
+    alias_depths: FxHashMap<(usize, String), usize>,
     missing: Vec<FxHashMap<String, String>>,
 }
 impl Domains {
@@ -56,6 +64,9 @@ impl Domains {
     pub(super) fn pop(&mut self) {
         self.frames.pop();
         self.missing.pop();
+        // The scope index is reused by the next sibling, so its aliases go with it.
+        let popped = self.frames.len();
+        self.alias_depths.retain(|(scope, _), _| *scope != popped);
     }
 }
 pub(in crate::embedded::walk) struct Column {
@@ -77,6 +88,17 @@ impl ScopeVisitor<'_> {
             return None;
         }
         (self.domain_scope(name) == Some(0)).then(|| self.domains().arrays.get(name).cloned())?
+    }
+    /// `list.map(pure).join('sep')` over a closed module-level array, as text.
+    pub(in crate::embedded::walk) fn closed_join(
+        &self,
+        call: &oxc_ast::ast::CallExpression<'_>,
+    ) -> Option<String> {
+        let in_function = !self.function_scopes.is_empty();
+        derived::join_text(call, &self.domains().values, self.source, &|name| {
+            self.domain_scope(name) != Some(0)
+                || (in_function && self.domains().exported.contains(name))
+        })
     }
     fn missing_domain(&mut self, name: &str, reason: String) {
         if let Some(frame) = self.literal_objects.closed.domains.missing.last_mut() {

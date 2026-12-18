@@ -109,6 +109,10 @@ impl<'a> Visit<'a> for Uses {
         }
         walk::walk_template_literal(self, t);
     }
+    fn visit_call_expression(&mut self, call: &oxc_ast::ast::CallExpression<'a>) {
+        self.safe.extend(super::derived::join_root_start(call));
+        walk::walk_call_expression(self, call);
+    }
     fn visit_ts_type_query(&mut self, _: &TSTypeQuery<'a>) {}
     fn visit_statements(&mut self, stmts: &oxc_allocator::Vec<'a, Statement<'a>>) {
         use oxc_span::GetSpan;
