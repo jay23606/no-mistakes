@@ -47,6 +47,14 @@ assertion_line: 152
           "target": "plan-evidence"
         }
       ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
+        }
+      ],
       "warnings": []
     }
   },
@@ -232,6 +240,14 @@ assertion_line: 152
           "target": "plan-evidence"
         }
       ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
+        }
+      ],
       "warnings": []
     }
   },
@@ -313,6 +329,14 @@ assertion_line: 152
           "rule": "postgres-sql-statement-policy",
           "sourceLine": "`${flag ? \"/* plan-scenario: alpha */\" : \"/* plan-scenario: beta */\"} SELECT DISTINCT id FROM items`,",
           "target": "plan-evidence"
+        }
+      ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
         }
       ],
       "warnings": []
@@ -430,6 +454,14 @@ assertion_line: 152
           "rule": "postgres-sql-statement-policy",
           "sourceLine": "query(\"/* plan-scenario: leaf-c */ SELECT DISTINCT id FROM items\");",
           "target": "plan-evidence"
+        }
+      ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
         }
       ],
       "warnings": []
@@ -779,6 +811,14 @@ assertion_line: 152
           "target": "plan-evidence"
         }
       ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
+        }
+      ],
       "warnings": []
     }
   },
@@ -800,6 +840,14 @@ assertion_line: 152
           "target": "plan-evidence"
         }
       ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
+        }
+      ],
       "warnings": []
     }
   },
@@ -819,6 +867,14 @@ assertion_line: 152
           "rule": "postgres-sql-statement-policy",
           "sourceLine": "\"/* plan-scenario: example */ SELECT DISTINCT id FROM items GROUP BY DISTINCT ROLLUP (id)\",",
           "target": "plan-evidence"
+        }
+      ],
+      "skills": [
+        {
+          "name": "postgresql-rules",
+          "rules": [
+            "postgres-sql-statement-policy"
+          ]
         }
       ],
       "warnings": []
