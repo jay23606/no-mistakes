@@ -64,6 +64,9 @@ fn embedded(calls: Vec<EmbeddedSqlCall>) -> crate::EmbeddedSqlFileFacts {
     EmbeddedSqlFileFacts {
         lock_helper_summaries: Default::default(),
         imported_lock_helpers: Default::default(),
+        inventory_helpers: Default::default(),
+        inventory_helper_invocations: Default::default(),
+        inventory_helper_calls: Default::default(),
         transaction_callbacks: Default::default(),
         path: std::path::PathBuf::from("query.ts"),
         executor_bindings: Vec::new(),

@@ -67,6 +67,10 @@ pub use prefix_end::CallSqlPrefixEnd;
 pub struct EmbeddedSqlFileFacts {
     pub lock_helper_summaries: crate::fx::FxHashMap<String, super::walk::lock_helpers::Summary>,
     pub imported_lock_helpers: Vec<super::walk::lock_helpers::Invocation>,
+    pub inventory_helpers: super::walk::inventory_helpers::InventoryHelpers,
+    pub inventory_helper_invocations:
+        Vec<super::walk::inventory_helpers::InventoryHelperInvocation>,
+    pub inventory_helper_calls: Vec<super::walk::inventory_helpers::InventoryHelperCall>,
     #[doc(hidden)]
     pub transaction_callbacks: super::scoped_bindings::TransactionCallbacks,
     pub path: PathBuf,
@@ -157,6 +161,9 @@ impl EmbeddedSqlFileFacts {
             .iter()
             .position(|candidate| *candidate == span)
         else {
+            if let Some(query) = self.inventory_helpers.queries.get_mut(&span) {
+                *query = completed;
+            }
             return;
         };
         let call = &self.calls[index];
